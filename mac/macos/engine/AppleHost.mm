@@ -1,7 +1,9 @@
 #import <AppKit/AppKit.h>
+#import <AVFoundation/AVFoundation.h>
 #import <Foundation/Foundation.h>
 #import <ScreenCaptureKit/ScreenCaptureKit.h>
 #include <ApplicationServices/ApplicationServices.h>
+#include <IOKit/pwr_mgt/IOPMLib.h>
 #include <AudioToolbox/AudioToolbox.h>
 #include <Carbon/Carbon.h>
 #include <CoreAudio/CoreAudio.h>
@@ -478,11 +480,13 @@ struct Host {
     const CaptureConfig config;
     CGDirectDisplayID display = kCGNullDirectDisplay;
     CGRect bounds = CGDisplayBounds(display);
-    bool reconfigure = false;
+    std::atomic<bool> reconfigure{false};
     bool trackTextFocus = false;
     uint64_t lastFocusCheck = 0;
     std::atomic<bool> screenLocked{ScreenIsLocked()};
     uint64_t lastLockCheck = 0;
+    IOPMAssertionID wakeAssertion = kIOPMNullAssertionID;
+    int sckRetryAfterUnlock = 0;
     struct CursorShapeState {
         std::atomic<uint16_t> shapeId{32512};
         std::atomic<bool> inFlight{false};
@@ -581,11 +585,17 @@ struct Host {
         mbedtls_platform_zeroize(profile.authTag, sizeof(profile.authTag));
         if (source) CFRelease(source);
         if (focusedText) CFRelease(focusedText);
+        ReleaseWakeAssertion();
     }
 
     bool Stopping() const { return stop.load() || stopFromPrivacy->load() || transport.IsHostCancelled(); }
     void Run();
     void RunCapture();
+    void RunAVFoundationCapture();
+    void RunSessionLoop(bool usingAVFoundation);
+    void PopulateDisplaysFromCG();
+    void WakeDisplay();
+    void ReleaseWakeAssertion();
     bool ShowPrivacyScreen();
     void HidePrivacyScreen();
     void ResetEncoder();
@@ -652,30 +662,66 @@ API_AVAILABLE(macos(12.3))
     }
 }
 - (void)stream:(SCStream*)stream didStopWithError:(NSError*)error {
+    NSLog(@"Osmium: ScreenCaptureKit stream stopped: %@", error);
     @synchronized (self) {
         if (auto* host = self.host) {
-            if (!host->stop.exchange(true)) host->status.store(-2);
+            const bool locked = ScreenIsLocked();
+            if (locked || error.code == -3821) {
+                host->screenLocked.store(locked);
+                host->reconfigure.store(true);
+            } else if (!host->stop.exchange(true)) {
+                host->status.store(-2);
+            }
         }
+    }
+}
+@end
+
+@interface OsmiumAVCaptureOutput : NSObject <AVCaptureVideoDataOutputSampleBufferDelegate>
+@property(atomic, assign) Host* host;
+@end
+
+@implementation OsmiumAVCaptureOutput
+- (void)captureOutput:(AVCaptureOutput*)output didOutputSampleBuffer:(CMSampleBufferRef)sampleBuffer
+    fromConnection:(AVCaptureConnection*)connection {
+    (void)output;
+    (void)connection;
+    @synchronized (self) {
+        if (auto* host = self.host) host->OnSample(sampleBuffer);
     }
 }
 @end
 
 namespace {
 void Host::Run() {
-    if (@available(macOS 12.3, *)) {
-        do {
-            @autoreleasepool {
-                reconfigure = false;
-                RunCapture();
-            }
-        } while (reconfigure && !Stopping());
-    }
+    WakeDisplay();
+    do {
+        @autoreleasepool {
+            reconfigure.store(false);
+            RunCapture();
+        }
+    } while (reconfigure.load() && !Stopping());
     stop.store(true);
     for (uint16_t vk = 0; vk < keys.size(); ++vk) Key(vk, false);
     for (size_t i = 0; i < buttons.size(); ++i) if (buttons[i]) Button(i, false, Cursor());
     speakerMute.Restore();
     HidePrivacyScreen();
+    ReleaseWakeAssertion();
     if (status.load() != -2) status.store(status.load() == 0 ? -2 : -1);
+}
+
+void Host::WakeDisplay() {
+    ReleaseWakeAssertion();
+    IOPMAssertionDeclareUserActivity(CFSTR("Osmium remote session"), kIOPMUserActiveLocal, &wakeAssertion);
+    for (int i = 0; i < 15 && !Stopping() && CGDisplayPixelsWide(CGMainDisplayID()) <= 1; ++i)
+        std::this_thread::sleep_for(std::chrono::milliseconds(100));
+}
+
+void Host::ReleaseWakeAssertion() {
+    if (wakeAssertion != kIOPMNullAssertionID) {
+        IOPMAssertionRelease(wakeAssertion);
+        wakeAssertion = kIOPMNullAssertionID;
+    }
 }
 
 bool Host::ShowPrivacyScreen() {
@@ -707,6 +753,10 @@ void Host::RunCapture() {
         };
         // Remove the local overlays before switching back to an unfiltered stream.
         if (!privacyRequested) HidePrivacyScreen();
+        if (ScreenIsLocked() && !isExtendedDisplay) {
+            RunAVFoundationCapture();
+            return;
+        }
         __block SCShareableContent* content = nil;
         SCDisplay* selected = nil;
         if (isExtendedDisplay && targetDisplayId != kCGNullDirectDisplay) {
@@ -739,13 +789,19 @@ void Host::RunCapture() {
             activeDisplay = 0;
         } else {
             auto ready = dispatch_semaphore_create(0);
+            __block NSError* contentError = nil;
             [SCShareableContent getShareableContentExcludingDesktopWindows:NO onScreenWindowsOnly:!privacyRequested
-                completionHandler:^(SCShareableContent* result, NSError*) {
+                completionHandler:^(SCShareableContent* result, NSError* error) {
                     content = result;
+                    contentError = error;
                     dispatch_semaphore_signal(ready);
                 }];
             if (!wait(ready) || !content.displays.count) {
-                if (!Stopping()) status.store(-2);
+                if (contentError) NSLog(@"Osmium: SCShareableContent failed: %@", contentError);
+                if (!Stopping()) {
+                    if (!isExtendedDisplay && !hdrFallback) RunAVFoundationCapture();
+                    else status.store(-2);
+                }
                 return;
             }
             displays.clear();
@@ -830,6 +886,7 @@ void Host::RunCapture() {
         auto* stream = [[SCStream alloc] initWithFilter:filter configuration:config delegate:output];
         auto started = dispatch_semaphore_create(0);
         __block BOOL captureOK = NO;
+        __block NSError* startedError = nil;
         if ([stream addStreamOutput:output type:SCStreamOutputTypeScreen sampleHandlerQueue:samples error:nullptr]) {
             if (@available(macOS 13.0, *)) {
                 if (captureAudio) {
@@ -837,6 +894,7 @@ void Host::RunCapture() {
                 }
             }
             [stream startCaptureWithCompletionHandler:^(NSError* error) {
+                startedError = error;
                 captureOK = error == nil;
                 dispatch_semaphore_signal(started);
             }];
@@ -846,71 +904,21 @@ void Host::RunCapture() {
         if (wait(started) && captureOK && !Stopping()) {
             if (privacyRequested && !privacyScreen && !ShowPrivacyScreen()) {
                 privacyRequested = false;
-                reconfigure = true;
+                reconfigure.store(true);
             }
-            auto lastRx = MobileTransport::NowMillis();
-            auto nextStatus = lastRx;
-            std::vector<uint8_t> packet;
-            while (!Stopping() && !reconfigure) {
-                @autoreleasepool {
-                    const int received = transport.ReceiveEncrypted(packet, 25);
-                    const auto now = MobileTransport::NowMillis();
-                    if (Stopping() || received < 0 || now - lastRx >= (OnRelay() ? 35000 : 15000)) break;
-                    if (received > 0) {
-                        lastRx = now;
-                        Process(packet);
-                    }
-                    if (OnRelay() != encoderUsesRelay) {
-                        reconfigure = true;
-                        break;
-                    }
-                    if (auto* audio = audioTransport.load()) {
-                        for (int i = 0; i < 8; ++i) {
-                            if (audio->ReceiveEncrypted(packet, 0) != 1) break;
-                            ProcessAudio(*audio, packet);
-                        }
-                    }
-                    if (trackTextFocus && now - lastFocusCheck >= 300) {
-                        lastFocusCheck = now;
-                        SendTextFocus();
-                    }
-                    if (now - lastCursorCheck >= 50) {
-                        lastCursorCheck = now;
-                        if (!cursorShape->inFlight.exchange(true)) {
-                            const auto state = cursorShape;
-                            dispatch_async(dispatch_get_main_queue(), ^{
-                                state->shapeId.store(QueryMacStandardCursorIdOnMain());
-                                state->inFlight.store(false);
-                            });
-                        }
-                        const uint16_t shapeId = cursorShape->shapeId.load();
-                        if (shapeId != lastSentCursorShape) {
-                            lastSentCursorShape = shapeId;
-                            proto::HostCursorShapePayload cs{};
-                            cs.shapeId = shapeId;
-                            transport.SendEncrypted(Type::HostCursorShape, &cs, sizeof(cs));
-                        }
-                    }
-                    if (now - lastLockCheck >= 500) {
-                        lastLockCheck = now;
-                        const bool locked = ScreenIsLocked();
-                        if (locked != screenLocked.exchange(locked)) SendStatus();
-                    }
-                    if (!reconfigure && now >= nextStatus) {
-                        if (!CGPreflightScreenCaptureAccess() || (!viewOnly && !HasHostInputAccess())) {
-                            status.store(-2);
-                            break;
-                        }
-                        SendStatus();
-                        nextStatus = now + 2000;
-                    }
-                }
-            }
+            RunSessionLoop(false);
         } else if (!Stopping()) {
+            if (startedError) NSLog(@"Osmium: SCStream failed to start: %@", startedError);
             if (hdrActive && !hdrFallback) {
                 hdrFallback = true;
                 hdrActive = false;
-                reconfigure = true;
+                reconfigure.store(true);
+            } else if (!isExtendedDisplay && !hdrFallback) {
+                @synchronized (output) { output.host = nullptr; }
+                [stream stopCaptureWithCompletionHandler:nil];
+                ResetEncoder();
+                RunAVFoundationCapture();
+                return;
             } else {
                 status.store(-2);
             }
@@ -919,7 +927,178 @@ void Host::RunCapture() {
         [stream stopCaptureWithCompletionHandler:nil];
         dispatch_sync(audioSamples, ^{ audioUsed = 0; });
         ResetEncoder();
+    } else {
+        RunAVFoundationCapture();
     }
+}
+
+void Host::RunSessionLoop(bool usingAVFoundation) {
+    auto lastRx = MobileTransport::NowMillis();
+    auto nextStatus = lastRx;
+    uint64_t sckUpgradeAtMs = 0;
+    std::vector<uint8_t> packet;
+    while (!Stopping() && !reconfigure.load()) {
+        @autoreleasepool {
+            const int received = transport.ReceiveEncrypted(packet, 25);
+            const auto now = MobileTransport::NowMillis();
+            if (Stopping() || received < 0 || now - lastRx >= (OnRelay() ? 35000 : 15000)) break;
+            if (received > 0) {
+                lastRx = now;
+                Process(packet);
+            }
+            if (OnRelay() != encoderUsesRelay) {
+                reconfigure.store(true);
+                break;
+            }
+            if (auto* audio = audioTransport.load()) {
+                for (int i = 0; i < 8; ++i) {
+                    if (audio->ReceiveEncrypted(packet, 0) != 1) break;
+                    ProcessAudio(*audio, packet);
+                }
+            }
+            if (trackTextFocus && now - lastFocusCheck >= 300) {
+                lastFocusCheck = now;
+                SendTextFocus();
+            }
+            if (now - lastCursorCheck >= 50) {
+                lastCursorCheck = now;
+                if (!cursorShape->inFlight.exchange(true)) {
+                    const auto state = cursorShape;
+                    dispatch_async(dispatch_get_main_queue(), ^{
+                        state->shapeId.store(QueryMacStandardCursorIdOnMain());
+                        state->inFlight.store(false);
+                    });
+                }
+                const uint16_t shapeId = cursorShape->shapeId.load();
+                if (shapeId != lastSentCursorShape) {
+                    lastSentCursorShape = shapeId;
+                    proto::HostCursorShapePayload cs{};
+                    cs.shapeId = shapeId;
+                    transport.SendEncrypted(Type::HostCursorShape, &cs, sizeof(cs));
+                }
+            }
+            if (now - lastLockCheck >= 500) {
+                lastLockCheck = now;
+                const bool locked = ScreenIsLocked();
+                const bool wasLocked = screenLocked.exchange(locked);
+                if (locked != wasLocked) {
+                    SendStatus();
+                    if (usingAVFoundation && wasLocked && !locked) {
+                        sckRetryAfterUnlock = 0;
+                        sckUpgradeAtMs = now + 1000;
+                    }
+                }
+            }
+            if (usingAVFoundation) {
+                if (!sckUpgradeAtMs && !screenLocked.load() && sckRetryAfterUnlock < 2)
+                    sckUpgradeAtMs = lastRx + 3000;
+                if (sckUpgradeAtMs && now >= sckUpgradeAtMs && !screenLocked.load()) {
+                    ++sckRetryAfterUnlock;
+                    reconfigure.store(true);
+                    break;
+                }
+            }
+            if (!reconfigure.load() && now >= nextStatus) {
+                if (!CGPreflightScreenCaptureAccess() || (!viewOnly && !HasHostInputAccess())) {
+                    status.store(-2);
+                    break;
+                }
+                SendStatus();
+                nextStatus = now + 2000;
+            }
+        }
+    }
+}
+
+void Host::PopulateDisplaysFromCG() {
+    displays.clear();
+    uint32_t count = 0;
+    CGGetActiveDisplayList(0, nullptr, &count);
+    if (count > 0) {
+        std::vector<CGDirectDisplayID> active(count);
+        if (CGGetActiveDisplayList(count, active.data(), &count) == kCGErrorSuccess)
+            displays.assign(active.begin(), active.begin() + count);
+    }
+    if (displays.empty()) displays.push_back(CGMainDisplayID());
+    const auto primary = CGMainDisplayID();
+    std::sort(displays.begin(), displays.end(), [primary](auto a, auto b) {
+        if (a == b) return false;
+        if (a == primary || b == primary) return a == primary;
+        const auto lhs = CGDisplayBounds(a).origin, rhs = CGDisplayBounds(b).origin;
+        if (lhs.x != rhs.x) return lhs.x < rhs.x;
+        if (lhs.y != rhs.y) return lhs.y < rhs.y;
+        return a < b;
+    });
+    if (display == kCGNullDirectDisplay && config.displayIndex >= 0 &&
+        static_cast<size_t>(config.displayIndex) < displays.size()) {
+        display = displays[config.displayIndex];
+    }
+    if (std::find(displays.begin(), displays.end(), display) == displays.end()) display = displays.front();
+    activeDisplay = static_cast<int>(std::find(displays.begin(), displays.end(), display) - displays.begin());
+}
+
+void Host::RunAVFoundationCapture() {
+    HidePrivacyScreen();
+    privacyRequested = false;
+    PopulateDisplaysFromCG();
+    hostHdrEnabled = false;
+    hdrActive = false;
+    bounds = CGDisplayBounds(display);
+    if (!SetupEncoder()) {
+        ResetEncoder();
+        status.store(-2);
+        return;
+    }
+    AVCaptureSession* session = [AVCaptureSession new];
+    AVCaptureVideoDataOutput* videoOutput = nil;
+    auto* outputDelegate = [OsmiumAVCaptureOutput new];
+    outputDelegate.host = this;
+    BOOL configured = NO;
+    @autoreleasepool {
+#pragma clang diagnostic push
+#pragma clang diagnostic ignored "-Wdeprecated-declarations"
+        AVCaptureScreenInput* input = [[AVCaptureScreenInput alloc] initWithDisplayID:display];
+        if (input) {
+            input.minFrameDuration = CMTimeMake(1, fps);
+            input.capturesCursor = showCursor;
+            input.capturesMouseClicks = NO;
+            videoOutput = [AVCaptureVideoDataOutput new];
+            videoOutput.videoSettings = @{
+                (__bridge NSString*)kCVPixelBufferPixelFormatTypeKey: @(kCVPixelFormatType_420YpCbCr8BiPlanarVideoRange),
+                (__bridge NSString*)kCVPixelBufferWidthKey: @(width),
+                (__bridge NSString*)kCVPixelBufferHeightKey: @(height),
+            };
+            videoOutput.alwaysDiscardsLateVideoFrames = YES;
+            [videoOutput setSampleBufferDelegate:outputDelegate queue:samples];
+            if ([session canAddInput:input] && [session canAddOutput:videoOutput]) {
+                [session addInput:input];
+                [session addOutput:videoOutput];
+                configured = YES;
+            }
+        }
+#pragma clang diagnostic pop
+    }
+    if (!configured) {
+        @synchronized (outputDelegate) { outputDelegate.host = nullptr; }
+        [videoOutput setSampleBufferDelegate:nil queue:nil];
+        [session stopRunning];
+        ResetEncoder();
+        status.store(-2);
+        return;
+    }
+    NSLog(@"Osmium: starting AVFoundation fallback capture (display=%u %dx%d@%dfps locked=%d)",
+        display, width, height, fps, screenLocked.load() ? 1 : 0);
+    [session startRunning];
+    if (session.isRunning && !Stopping()) {
+        RunSessionLoop(true);
+    } else if (!Stopping()) {
+        NSLog(@"Osmium: AVFoundation capture session failed to start");
+        status.store(-2);
+    }
+    @synchronized (outputDelegate) { outputDelegate.host = nullptr; }
+    [videoOutput setSampleBufferDelegate:nil queue:nil];
+    [session stopRunning];
+    ResetEncoder();
 }
 
 void Host::ResetEncoder() {
@@ -1048,9 +1227,13 @@ void Host::OnSample(CMSampleBufferRef sample) {
     if (!image) return;
     auto attachments = CMSampleBufferGetSampleAttachmentsArray(sample, false);
     if (attachments && CFArrayGetCount(attachments)) {
-        auto* info = (__bridge NSDictionary*)CFArrayGetValueAtIndex(attachments, 0);
-        auto* status = (NSNumber*)info[SCStreamFrameInfoStatus];
-        if (status && status.integerValue != SCFrameStatusComplete) return;
+        if (@available(macOS 12.3, *)) {
+            auto* info = (__bridge NSDictionary*)CFArrayGetValueAtIndex(attachments, 0);
+            if (info) {
+                auto* status = (NSNumber*)info[SCStreamFrameInfoStatus];
+                if (status && status.integerValue != SCFrameStatusComplete) return;
+            }
+        }
     }
     CVPixelBufferRetain(image);
     if (lastImage) CVPixelBufferRelease(lastImage);
@@ -1469,7 +1652,7 @@ void Host::Process(const std::vector<uint8_t>& packet) {
             for (size_t i = 0; i < buttons.size(); ++i) if (buttons[i]) Button(i, false, Cursor());
             display = displays[index];
             hdrFallback = false;
-            reconfigure = true;
+            reconfigure.store(true);
         }
     } else if (type == Type::ControlVideoParams && len == sizeof(proto::ControlVideoParamsPayload)) {
         const auto* params = reinterpret_cast<const proto::ControlVideoParamsPayload*>(data);
@@ -1482,7 +1665,7 @@ void Host::Process(const std::vector<uint8_t>& packet) {
         if (hdrChanged) hdrFallback = false;
         const bool captureChanged = w != profile.desiredWidth || h != profile.desiredHeight ||
             f != profile.desiredFps || hdrChanged;
-        if (captureChanged) reconfigure = true;
+        if (captureChanged) reconfigure.store(true);
         else if (b != profile.desiredBitrateKbps) updatedBitrateLimit.store(VideoBitrateLimit(b, OnRelay()));
         profile.desiredWidth = w;
         profile.desiredHeight = h;
@@ -1495,7 +1678,7 @@ void Host::Process(const std::vector<uint8_t>& packet) {
         if (!trackTextFocus) SendTextFocus();
     } else if (type == Type::ControlMouseMode && !viewOnly && len == sizeof(proto::ControlMouseModePayload)) {
         const bool visible = allowCursor && !reinterpret_cast<const proto::ControlMouseModePayload*>(data)->hideHostCursor;
-        reconfigure = visible != showCursor;
+        if (visible != showCursor) reconfigure.store(true);
         showCursor = visible;
         lastSentCursorShape = 0xFFFF;
     } else if (type == Type::AuxData && !viewOnly && len > sizeof(*hdr) && len <= sizeof(*hdr) + auxCapacity) {
@@ -1532,12 +1715,12 @@ void Host::Process(const std::vector<uint8_t>& packet) {
         if (action == static_cast<int32_t>(proto::SystemActionId::EnablePrivacyScreen) && allowPrivacyScreen) {
             if (!privacyRequested) {
                 privacyRequested = true;
-                reconfigure = true;
+                reconfigure.store(true);
             }
         } else if (action == static_cast<int32_t>(proto::SystemActionId::DisablePrivacyScreen)) {
             if (privacyRequested) {
                 privacyRequested = false;
-                reconfigure = true;
+                reconfigure.store(true);
             }
         } else if (action == static_cast<int32_t>(proto::SystemActionId::OpenTaskManager)) {
             dispatch_async(dispatch_get_main_queue(), ^{

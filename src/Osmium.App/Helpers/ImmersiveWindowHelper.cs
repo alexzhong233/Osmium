@@ -4,6 +4,12 @@ using Microsoft.UI;
 using Microsoft.UI.Windowing;
 using Microsoft.UI.Xaml;
 using WinRT.Interop;
+using Windows.Win32;
+using Windows.Win32.Foundation;
+using FoundationRect = Windows.Win32.Foundation.RECT;
+using Windows.Win32.Graphics.Dwm;
+using Windows.Win32.Graphics.Gdi;
+using Windows.Win32.UI.WindowsAndMessaging;
 
 namespace Osmium.App.Helpers;
 
@@ -61,49 +67,50 @@ public static class ImmersiveWindowHelper
     private static readonly ConcurrentDictionary<IntPtr, bool> WindowDarkModes = new();
     private static readonly ConcurrentDictionary<IntPtr, bool> CloseMinimizeBlockedWindows = new();
 
-    [DllImport("user32.dll")]
-    private static extern IntPtr GetSystemMenu(IntPtr hWnd, [MarshalAs(UnmanagedType.Bool)] bool bRevert);
+    private static IntPtr GetSystemMenu(IntPtr hWnd, bool bRevert) => (IntPtr)PInvoke.GetSystemMenu((HWND)hWnd, bRevert);
 
-    [DllImport("user32.dll")]
-    [return: MarshalAs(UnmanagedType.Bool)]
-    private static extern bool EnableMenuItem(IntPtr hMenu, uint uIDEnableItem, uint uEnable);
+    private static bool EnableMenuItem(IntPtr hMenu, uint uIDEnableItem, uint uEnable) =>
+        PInvoke.EnableMenuItem((HMENU)hMenu, uIDEnableItem, (MENU_ITEM_FLAGS)uEnable);
 
-    [DllImport("dwmapi.dll")]
-    private static extern int DwmSetWindowAttribute(IntPtr hwnd, int attribute, ref int attributeValue, int size);
+    private static unsafe int DwmSetWindowAttribute(IntPtr hwnd, int attribute, ref int attributeValue, int size)
+    {
+        fixed (int* pAttributeValue = &attributeValue)
+        {
+            return (int)PInvoke.DwmSetWindowAttribute((HWND)hwnd, (DWMWINDOWATTRIBUTE)attribute, (void*)pAttributeValue, (uint)size);
+        }
+    }
 
-    [DllImport("user32.dll")]
-    private static extern IntPtr GetActiveWindow();
+    private static IntPtr GetActiveWindow() => (IntPtr)PInvoke.GetActiveWindow();
 
-    [DllImport("user32.dll", CharSet = CharSet.Unicode)]
-    private static extern IntPtr SendMessage(IntPtr hWnd, uint msg, IntPtr wParam, IntPtr lParam);
+    private static IntPtr SendMessage(IntPtr hWnd, uint msg, IntPtr wParam, IntPtr lParam) =>
+        (IntPtr)PInvoke.SendMessageW((HWND)hWnd, msg, (WPARAM)(nuint)wParam, (LPARAM)lParam);
 
-    [DllImport("user32.dll", EntryPoint = "GetWindowLongPtrW")]
-    private static extern IntPtr GetWindowLongPtr64(IntPtr hWnd, int nIndex);
+    private static IntPtr GetWindowLongPtr64(IntPtr hWnd, int nIndex) =>
+        (IntPtr)PInvoke.GetWindowLongPtrW((HWND)hWnd, (WINDOW_LONG_PTR_INDEX)nIndex);
 
-    [DllImport("user32.dll", EntryPoint = "GetWindowLongW")]
-    private static extern int GetWindowLong32(IntPtr hWnd, int nIndex);
+    private static int GetWindowLong32(IntPtr hWnd, int nIndex) =>
+        PInvoke.GetWindowLongW((HWND)hWnd, (WINDOW_LONG_PTR_INDEX)nIndex);
 
-    [DllImport("user32.dll", EntryPoint = "SetWindowLongPtrW")]
-    private static extern IntPtr SetWindowLongPtr64(IntPtr hWnd, int nIndex, IntPtr dwNewLong);
+    private static IntPtr SetWindowLongPtr64(IntPtr hWnd, int nIndex, IntPtr dwNewLong) =>
+        (IntPtr)PInvoke.SetWindowLongPtrW((HWND)hWnd, (WINDOW_LONG_PTR_INDEX)nIndex, (nint)dwNewLong);
 
-    [DllImport("user32.dll", EntryPoint = "SetWindowLongW")]
-    private static extern int SetWindowLong32(IntPtr hWnd, int nIndex, int dwNewLong);
+    private static int SetWindowLong32(IntPtr hWnd, int nIndex, int dwNewLong) =>
+        PInvoke.SetWindowLongW((HWND)hWnd, (WINDOW_LONG_PTR_INDEX)nIndex, dwNewLong);
 
-    [DllImport("user32.dll", EntryPoint = "CallWindowProcW")]
-    private static extern IntPtr CallWindowProc(IntPtr lpPrevWndFunc, IntPtr hWnd, uint msg, IntPtr wParam,
-        IntPtr lParam);
+    private static unsafe IntPtr CallWindowProc(IntPtr lpPrevWndFunc, IntPtr hWnd, uint msg, IntPtr wParam,
+        IntPtr lParam) =>
+        (IntPtr)PInvoke.CallWindowProcW(
+            (delegate* unmanaged[Stdcall]<HWND, uint, WPARAM, LPARAM, LRESULT>)lpPrevWndFunc, (HWND)hWnd, msg,
+            (WPARAM)(nuint)wParam, (LPARAM)lParam);
 
-    [DllImport("user32.dll", EntryPoint = "DefWindowProcW")]
-    private static extern IntPtr DefWindowProc(IntPtr hWnd, uint msg, IntPtr wParam, IntPtr lParam);
+    private static IntPtr DefWindowProc(IntPtr hWnd, uint msg, IntPtr wParam, IntPtr lParam) =>
+        (IntPtr)PInvoke.DefWindowProcW((HWND)hWnd, msg, (WPARAM)(nuint)wParam, (LPARAM)lParam);
 
-    [DllImport("user32.dll")]
-    [return: MarshalAs(UnmanagedType.Bool)]
-    private static extern bool IsZoomed(IntPtr hWnd);
+    private static bool IsZoomed(IntPtr hWnd) => PInvoke.IsZoomed((HWND)hWnd);
 
-    [DllImport("user32.dll")]
-    [return: MarshalAs(UnmanagedType.Bool)]
-    private static extern bool SetWindowPos(IntPtr hWnd, IntPtr hWndInsertAfter, int x, int y, int cx, int cy,
-        uint uFlags);
+    private static bool SetWindowPos(IntPtr hWnd, IntPtr hWndInsertAfter, int x, int y, int cx, int cy,
+        uint uFlags) =>
+        PInvoke.SetWindowPos((HWND)hWnd, (HWND)hWndInsertAfter, x, y, cx, cy, (SET_WINDOW_POS_FLAGS)uFlags);
 
     private static IntPtr GetWindowLongPtr(IntPtr hWnd, int nIndex)
         => IntPtr.Size == 8 ? GetWindowLongPtr64(hWnd, nIndex) : new IntPtr(GetWindowLong32(hWnd, nIndex));
@@ -430,41 +437,60 @@ public static class ImmersiveWindowHelper
             public uint flags;
         }
 
-        [DllImport("user32.dll")]
-        internal static extern IntPtr GetParent(IntPtr hWnd);
+        internal static IntPtr GetParent(IntPtr hWnd) => (IntPtr)PInvoke.GetParent((HWND)hWnd);
 
-        [DllImport("user32.dll")]
-        internal static extern IntPtr GetWindow(IntPtr hWnd, uint uCmd);
+        internal static IntPtr GetWindow(IntPtr hWnd, uint uCmd) =>
+            (IntPtr)PInvoke.GetWindow((HWND)hWnd, (GET_WINDOW_CMD)uCmd);
 
-        [DllImport("user32.dll")]
-        [return: MarshalAs(UnmanagedType.Bool)]
-        internal static extern bool GetClientRect(IntPtr hWnd, out RECT lpRect);
+        internal static unsafe bool GetClientRect(IntPtr hWnd, out RECT lpRect)
+        {
+            lpRect = default;
+            fixed (RECT* pLpRect = &lpRect)
+            {
+                return PInvoke.GetClientRect((HWND)hWnd, (FoundationRect*)pLpRect);
+            }
+        }
 
-        [DllImport("user32.dll")]
-        [return: MarshalAs(UnmanagedType.Bool)]
-        internal static extern bool GetWindowRect(IntPtr hWnd, out RECT lpRect);
+        internal static unsafe bool GetWindowRect(IntPtr hWnd, out RECT lpRect)
+        {
+            lpRect = default;
+            fixed (RECT* pLpRect = &lpRect)
+            {
+                return PInvoke.GetWindowRect((HWND)hWnd, (FoundationRect*)pLpRect);
+            }
+        }
 
-        [DllImport("user32.dll")]
-        [return: MarshalAs(UnmanagedType.Bool)]
-        internal static extern bool ScreenToClient(IntPtr hWnd, ref POINT lpPoint);
+        internal static unsafe bool ScreenToClient(IntPtr hWnd, ref POINT lpPoint)
+        {
+            fixed (POINT* pLpPoint = &lpPoint)
+            {
+                return PInvoke.ScreenToClient((HWND)hWnd, (global::System.Drawing.Point*)pLpPoint);
+            }
+        }
 
-        [DllImport("user32.dll", EntryPoint = "GetClassNameW", CharSet = CharSet.Unicode)]
-        internal static extern int GetClassName(IntPtr hWnd, [Out] char[] lpClassName, int nMaxCount);
+        internal static unsafe int GetClassName(IntPtr hWnd, char[] lpClassName, int nMaxCount)
+        {
+            fixed (char* pLpClassName = lpClassName)
+            {
+                return PInvoke.GetClassNameW((HWND)hWnd, new PWSTR(pLpClassName), nMaxCount);
+            }
+        }
 
-        [DllImport("user32.dll")]
-        [return: MarshalAs(UnmanagedType.Bool)]
-        internal static extern bool InvalidateRect(IntPtr hWnd, IntPtr lpRect,
-            [MarshalAs(UnmanagedType.Bool)] bool bErase);
+        internal static unsafe bool InvalidateRect(IntPtr hWnd, IntPtr lpRect,
+            bool bErase) =>
+            PInvoke.InvalidateRect((HWND)hWnd, (FoundationRect*)lpRect, bErase);
 
-        [DllImport("gdi32.dll")]
-        internal static extern IntPtr CreateSolidBrush(uint crColor);
+        internal static IntPtr CreateSolidBrush(uint crColor) => (IntPtr)PInvoke.CreateSolidBrush((COLORREF)crColor);
 
-        [DllImport("user32.dll")]
-        internal static extern int FillRect(IntPtr hDC, [In] ref RECT lprc, IntPtr hbr);
+        internal static unsafe int FillRect(IntPtr hDC, ref RECT lprc, IntPtr hbr)
+        {
+            fixed (RECT* pLprc = &lprc)
+            {
+                return PInvoke.FillRect((HDC)hDC, (FoundationRect*)pLprc, (HBRUSH)hbr);
+            }
+        }
 
-        [DllImport("gdi32.dll")]
-        [return: MarshalAs(UnmanagedType.Bool)]
-        internal static extern bool DeleteObject(IntPtr hObject);
+        internal static bool DeleteObject(IntPtr hObject) => PInvoke.DeleteObject((HGDIOBJ)hObject);
     }
 
     public static void EnsureTopInsetFixAttached(IntPtr hwnd)

@@ -207,134 +207,6 @@ function Test-DuplicateEnvironment {
     return $false
 }
 
-function Initialize-CleanLauncher {
-    if (([System.Management.Automation.PSTypeName]'BuildRunner').Type) { return }
-    $source = @'
-using System;
-using System.Collections.Generic;
-using System.ComponentModel;
-using System.Runtime.InteropServices;
-using System.Text;
-
-public static class BuildRunner
-{
-    [DllImport("kernel32.dll", SetLastError = true)]
-    private static extern IntPtr GetEnvironmentStringsW();
-
-    [DllImport("kernel32.dll", SetLastError = true)]
-    private static extern bool FreeEnvironmentStringsW(IntPtr block);
-
-    [DllImport("kernel32.dll", CharSet = CharSet.Unicode, SetLastError = true)]
-    private static extern bool CreateProcessW(string app, StringBuilder cmd, IntPtr pa, IntPtr ta,
-        bool inherit, uint flags, IntPtr env, string cwd, ref STARTUPINFO si, out PROCESS_INFORMATION pi);
-
-    [DllImport("kernel32.dll", SetLastError = true)]
-    private static extern uint WaitForSingleObject(IntPtr h, uint ms);
-
-    [DllImport("kernel32.dll", SetLastError = true)]
-    private static extern bool GetExitCodeProcess(IntPtr h, out uint code);
-
-    [DllImport("kernel32.dll", SetLastError = true)]
-    private static extern bool CloseHandle(IntPtr h);
-
-    [StructLayout(LayoutKind.Sequential, CharSet = CharSet.Unicode)]
-    private struct STARTUPINFO
-    {
-        public int cb;
-        public string lpReserved;
-        public string lpDesktop;
-        public string lpTitle;
-        public int dwX;
-        public int dwY;
-        public int dwXSize;
-        public int dwYSize;
-        public int dwXCountChars;
-        public int dwYCountChars;
-        public int dwFillAttribute;
-        public int dwFlags;
-        public short wShowWindow;
-        public short cbReserved2;
-        public IntPtr lpReserved2;
-        public IntPtr hStdInput;
-        public IntPtr hStdOutput;
-        public IntPtr hStdError;
-    }
-
-    [StructLayout(LayoutKind.Sequential)]
-    private struct PROCESS_INFORMATION
-    {
-        public IntPtr hProcess;
-        public IntPtr hThread;
-        public int dwProcessId;
-        public int dwThreadId;
-    }
-
-    public static int Exec(string exe, string commandLine, string workDir)
-    {
-        IntPtr src = GetEnvironmentStringsW();
-        if (src == IntPtr.Zero) throw new Win32Exception(Marshal.GetLastWin32Error());
-
-        HashSet<string> seen = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
-        StringBuilder sb = new StringBuilder();
-        long p = src.ToInt64();
-        while (true)
-        {
-            string entry = Marshal.PtrToStringUni(new IntPtr(p));
-            if (entry == null || entry.Length == 0) break;
-            int eq = entry.IndexOf('=');
-            string key = (eq > 0) ? entry.Substring(0, eq) : entry;
-            if (seen.Add(key))
-            {
-                sb.Append(entry);
-                sb.Append('\0');
-            }
-            p += (entry.Length + 1) * 2L;
-        }
-        FreeEnvironmentStringsW(src);
-        sb.Append('\0');
-
-        IntPtr envBlock = Marshal.StringToHGlobalUni(sb.ToString());
-        STARTUPINFO si = new STARTUPINFO();
-        si.cb = Marshal.SizeOf(typeof(STARTUPINFO));
-        StringBuilder cmd = new StringBuilder(commandLine);
-        PROCESS_INFORMATION pi;
-        const uint CREATE_UNICODE_ENVIRONMENT = 0x00000400;
-        bool ok = CreateProcessW(exe, cmd, IntPtr.Zero, IntPtr.Zero, true,
-            CREATE_UNICODE_ENVIRONMENT, envBlock, workDir, ref si, out pi);
-        if (!ok)
-        {
-            int err = Marshal.GetLastWin32Error();
-            Marshal.FreeHGlobal(envBlock);
-            throw new Win32Exception(err);
-        }
-
-        WaitForSingleObject(pi.hProcess, 0xFFFFFFFF);
-        uint code;
-        GetExitCodeProcess(pi.hProcess, out code);
-        CloseHandle(pi.hThread);
-        CloseHandle(pi.hProcess);
-        Marshal.FreeHGlobal(envBlock);
-        return (int)code;
-    }
-}
-'@
-    Add-Type -TypeDefinition $source -Language CSharp
-}
-
-function ConvertTo-CommandLine {
-    param([string[]]$Items)
-    $parts = @()
-    foreach ($item in $Items) {
-        if ($item -match '[\s"]') {
-            $parts += '"' + ($item -replace '"', '\"') + '"'
-        }
-        else {
-            $parts += $item
-        }
-    }
-    return ($parts -join ' ')
-}
-
 function Invoke-Exe {
     param(
         [Parameter(Mandatory = $true)][string]$Exe,
@@ -344,10 +216,12 @@ function Invoke-Exe {
     )
 
     if ($CleanEnvironment) {
-        Initialize-CleanLauncher
-        $line = '"' + $Exe + '" ' + (ConvertTo-CommandLine -Items $Arguments)
+        $launchSpec = @($Exe, $WorkingDirectory) + $Arguments
+        $launchJson = ConvertTo-Json -Compress -InputObject $launchSpec
+        $launchPayload = [Convert]::ToBase64String([Text.Encoding]::UTF8.GetBytes($launchJson))
         Write-Host "    (clean environment) $Exe" -ForegroundColor DarkGray
-        return [BuildRunner]::Exec($Exe, $line, $WorkingDirectory)
+        & $dotnet $cleanEnvironmentLauncher $launchPayload | Out-Host
+        return [int]$LASTEXITCODE
     }
 
     Push-Location $WorkingDirectory
@@ -412,6 +286,11 @@ Write-Ok "ISCC    : $iscc"
 $needsCleanEnv = Test-DuplicateEnvironment
 if ($needsCleanEnv) {
     Write-Note "Duplicate environment variables found; children run with a de-duplicated block."
+    $launcherProject = Join-Path $PSScriptRoot "CleanEnvironmentLauncher\CleanEnvironmentLauncher.csproj"
+    $launcherOutput = Join-Path $PSScriptRoot "CleanEnvironmentLauncher\bin\Release"
+    $cleanEnvironmentLauncher = Join-Path $launcherOutput "CleanEnvironmentLauncher.dll"
+    & $dotnet build $launcherProject --configuration Release --output $launcherOutput --nologo | Out-Host
+    if ($LASTEXITCODE -ne 0) { Fail "The clean-environment launcher could not be built." }
 }
 
 if ($Clean) {

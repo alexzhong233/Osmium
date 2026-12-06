@@ -1,6 +1,10 @@
 using System.Runtime.InteropServices;
 using Microsoft.UI.Input;
 using WinRT;
+using Windows.Win32;
+using Windows.Win32.Foundation;
+using Windows.Win32.Graphics.Gdi;
+using Windows.Win32.UI.WindowsAndMessaging;
 
 namespace Osmium.App.Helpers;
 
@@ -279,62 +283,90 @@ internal static class Win32CursorHelper
         public uint color1;
     }
 
-    [DllImport("user32.dll", CharSet = CharSet.Unicode)]
-    private static extern IntPtr LoadCursorW(IntPtr hInstance, IntPtr lpCursorName);
+    private static unsafe IntPtr LoadCursorW(IntPtr hInstance, IntPtr lpCursorName) =>
+        (IntPtr)PInvoke.LoadCursorW((HINSTANCE)hInstance, new PCWSTR((char*)lpCursorName));
 
-    [DllImport("user32.dll")]
-    [return: MarshalAs(UnmanagedType.Bool)]
-    private static extern bool GetIconInfo(IntPtr hIcon, out IconInfo piconinfo);
+    private static unsafe bool GetIconInfo(IntPtr hIcon, out IconInfo piconinfo)
+    {
+        piconinfo = default;
+        fixed (IconInfo* pPiconinfo = &piconinfo)
+        {
+            return PInvoke.GetIconInfo((HICON)hIcon, (ICONINFO*)pPiconinfo);
+        }
+    }
 
-    [DllImport("user32.dll")]
-    private static extern IntPtr CreateIconIndirect(ref IconInfo piconinfo);
+    private static unsafe IntPtr CreateIconIndirect(ref IconInfo piconinfo)
+    {
+        fixed (IconInfo* pPiconinfo = &piconinfo)
+        {
+            return (IntPtr)PInvoke.CreateIconIndirect((ICONINFO*)pPiconinfo);
+        }
+    }
 
-    [DllImport("user32.dll")]
-    [return: MarshalAs(UnmanagedType.Bool)]
-    private static extern bool DestroyCursor(IntPtr hCursor);
+    private static bool DestroyCursor(IntPtr hCursor) => PInvoke.DestroyCursor((HCURSOR)hCursor);
 
-    [DllImport("user32.dll")]
-    private static extern IntPtr GetDC(IntPtr hWnd);
+    private static IntPtr GetDC(IntPtr hWnd) => (IntPtr)PInvoke.GetDC((HWND)hWnd);
 
-    [DllImport("user32.dll")]
-    private static extern int ReleaseDC(IntPtr hWnd, IntPtr hDC);
+    private static int ReleaseDC(IntPtr hWnd, IntPtr hDC) => PInvoke.ReleaseDC((HWND)hWnd, (HDC)hDC);
 
-    [DllImport("gdi32.dll", EntryPoint = "GetObjectW")]
-    private static extern int GetObjectBitmap(IntPtr hObject, int cbBuffer, out NativeBitmap lpvObject);
+    private static unsafe int GetObjectBitmap(IntPtr hObject, int cbBuffer, out NativeBitmap lpvObject)
+    {
+        lpvObject = default;
+        fixed (NativeBitmap* pLpvObject = &lpvObject)
+        {
+            return PInvoke.GetObjectW((HGDIOBJ)hObject, cbBuffer, (void*)pLpvObject);
+        }
+    }
 
-    [DllImport("gdi32.dll", EntryPoint = "GetDIBits")]
-    private static extern int GetDIBits1Bpp(
+    private static unsafe int GetDIBits1Bpp(
         IntPtr hdc,
         IntPtr hbm,
         uint start,
         uint cLines,
         IntPtr lpvBits,
         ref BitmapInfo1Bpp lpbmi,
-        uint usage);
+        uint usage)
+    {
+        fixed (BitmapInfo1Bpp* pLpbmi = &lpbmi)
+        {
+            return PInvoke.GetDIBits((HDC)hdc, (HBITMAP)hbm, start, cLines, (void*)lpvBits, (BITMAPINFO*)pLpbmi, (DIB_USAGE)usage);
+        }
+    }
 
-    [DllImport("gdi32.dll", EntryPoint = "GetDIBits")]
-    private static extern int GetDIBits32(
+    private static unsafe int GetDIBits32(
         IntPtr hdc,
         IntPtr hbm,
         uint start,
         uint cLines,
         IntPtr lpvBits,
         ref BitmapInfoHeader lpbmi,
-        uint usage);
+        uint usage)
+    {
+        fixed (BitmapInfoHeader* pLpbmi = &lpbmi)
+        {
+            return PInvoke.GetDIBits((HDC)hdc, (HBITMAP)hbm, start, cLines, (void*)lpvBits, (BITMAPINFO*)pLpbmi, (DIB_USAGE)usage);
+        }
+    }
 
-    [DllImport("gdi32.dll")]
-    private static extern IntPtr CreateBitmap(int nWidth, int nHeight, uint nPlanes, uint nBitCount, IntPtr lpBits);
+    private static unsafe IntPtr CreateBitmap(int nWidth, int nHeight, uint nPlanes, uint nBitCount, IntPtr lpBits) =>
+        (IntPtr)PInvoke.CreateBitmap(nWidth, nHeight, nPlanes, nBitCount, (void*)lpBits);
 
-    [DllImport("gdi32.dll")]
-    private static extern IntPtr CreateDIBSection(
+    private static unsafe IntPtr CreateDIBSection(
         IntPtr hdc,
         ref BitmapInfoHeader pbmi,
         uint usage,
         out IntPtr ppvBits,
         IntPtr hSection,
-        uint offset);
+        uint offset)
+    {
+        ppvBits = default;
+        fixed (BitmapInfoHeader* pPbmi = &pbmi)
+        fixed (IntPtr* pPpvBits = &ppvBits)
+        {
+            return (IntPtr)PInvoke.CreateDIBSection(
+                (HDC)hdc, (BITMAPINFO*)pPbmi, (DIB_USAGE)usage, (void**)pPpvBits, (HANDLE)hSection, offset);
+        }
+    }
 
-    [DllImport("gdi32.dll")]
-    [return: MarshalAs(UnmanagedType.Bool)]
-    private static extern bool DeleteObject(IntPtr ho);
+    private static bool DeleteObject(IntPtr ho) => PInvoke.DeleteObject((HGDIOBJ)ho);
 }

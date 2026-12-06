@@ -33,6 +33,7 @@
         <Nullable>enable</Nullable>
         <ImplicitUsings>enable</ImplicitUsings>
         <AllowUnsafeBlocks>true</AllowUnsafeBlocks>
+        <CsWin32RunAsBuildTask>true</CsWin32RunAsBuildTask>
     </PropertyGroup>
 
     <ItemGroup>
@@ -40,19 +41,23 @@
           <PrivateAssets>all</PrivateAssets>
           <IncludeAssets>runtime; build; native; contentfiles; analyzers; buildtransitive</IncludeAssets>
         </PackageReference>
-        <PackageReference Include="Microsoft.WindowsAppSDK" Version="2.7.0"/>
-        <PackageReference Include="Microsoft.Windows.SDK.BuildTools" Version="10.0.29648.1000-preview"/>
-        <PackageReference Include="SSH.NET" Version="2026.0.0"/>
+        <PackageReference Include="Microsoft.Windows.SDK.BuildTools.MSIX" Version="1.7.261119100">
+          <PrivateAssets>all</PrivateAssets>
+          <IncludeAssets>runtime; build; native; contentfiles; analyzers; buildtransitive</IncludeAssets>
+        </PackageReference>
+        <PackageReference Include="Microsoft.WindowsAppSDK" Version="2.7.0" />
+        <PackageReference Include="Microsoft.Windows.SDK.BuildTools" Version="10.0.29648.1000-preview" />
+        <PackageReference Include="SSH.NET" Version="2026.0.0" />
     </ItemGroup>
 
     <ItemGroup>
-        <ProjectReference Include="..\Osmium.Core\Osmium.Core.csproj"/>
-        <EmbeddedResource Include="Strings\zh-CN\Resources.resw" LogicalName="Osmium.Strings.zh-CN"/>
-        <EmbeddedResource Include="Strings\en-US\Resources.resw" LogicalName="Osmium.Strings.en-US"/>
+        <ProjectReference Include="..\Osmium.Core\Osmium.Core.csproj" />
+        <EmbeddedResource Include="Strings\zh-CN\Resources.resw" LogicalName="Osmium.Strings.zh-CN" />
+        <EmbeddedResource Include="Strings\en-US\Resources.resw" LogicalName="Osmium.Strings.en-US" />
     </ItemGroup>
 
     <ItemGroup>
-        <Content Include="Assets\Shell\**\*" CopyToOutputDirectory="PreserveNewest" CopyToPublishDirectory="PreserveNewest"/>
+        <Content Include="Assets\Shell\**\*" CopyToOutputDirectory="PreserveNewest" CopyToPublishDirectory="PreserveNewest" />
         <Content Include="..\..\assets\osmium.ico">
             <Link>Assets\osmium.ico</Link>
             <CopyToOutputDirectory>PreserveNewest</CopyToOutputDirectory>
@@ -99,21 +104,13 @@
     </ItemGroup>
 
     <Target Name="GenerateGitBuildInfo" BeforeTargets="BeforeCompile;CoreCompile">
-        <Exec Command="git -C &quot;$(MSBuildProjectDirectory)\..\..&quot; rev-parse --abbrev-ref HEAD"
-              ConsoleToMSBuild="true"
-              IgnoreExitCode="true"
-              StandardOutputImportance="Low"
-              StandardErrorImportance="Low">
-            <Output TaskParameter="ConsoleOutput" PropertyName="_OsmiumGitBranchRaw"/>
-            <Output TaskParameter="ExitCode" PropertyName="_OsmiumGitBranchExit"/>
+        <Exec Command="git -C &quot;$(MSBuildProjectDirectory)\..\..&quot; rev-parse --abbrev-ref HEAD" ConsoleToMSBuild="true" IgnoreExitCode="true" StandardOutputImportance="Low" StandardErrorImportance="Low">
+            <Output TaskParameter="ConsoleOutput" PropertyName="_OsmiumGitBranchRaw" />
+            <Output TaskParameter="ExitCode" PropertyName="_OsmiumGitBranchExit" />
         </Exec>
-        <Exec Command="git -C &quot;$(MSBuildProjectDirectory)\..\..&quot; rev-parse HEAD"
-              ConsoleToMSBuild="true"
-              IgnoreExitCode="true"
-              StandardOutputImportance="Low"
-              StandardErrorImportance="Low">
-            <Output TaskParameter="ConsoleOutput" PropertyName="_OsmiumGitHashRaw"/>
-            <Output TaskParameter="ExitCode" PropertyName="_OsmiumGitHashExit"/>
+        <Exec Command="git -C &quot;$(MSBuildProjectDirectory)\..\..&quot; rev-parse HEAD" ConsoleToMSBuild="true" IgnoreExitCode="true" StandardOutputImportance="Low" StandardErrorImportance="Low">
+            <Output TaskParameter="ConsoleOutput" PropertyName="_OsmiumGitHashRaw" />
+            <Output TaskParameter="ExitCode" PropertyName="_OsmiumGitHashExit" />
         </Exec>
         <PropertyGroup>
             <_OsmiumGitBranch Condition="'$(_OsmiumGitBranchExit)' == '0' and '$(_OsmiumGitBranchRaw)' != ''">$(_OsmiumGitBranchRaw.Trim())</_OsmiumGitBranch>
@@ -125,24 +122,20 @@
             <_OsmiumGitHash Condition="'$(_OsmiumGitHash)' == '' and '$(GITHUB_SHA)' != ''">$(GITHUB_SHA.Trim())</_OsmiumGitHash>
             <_OsmiumGitHash Condition="'$(_OsmiumGitHash)' == ''">unknown</_OsmiumGitHash>
 
-            <_OsmiumGitBranchEsc>$(_OsmiumGitBranch.Replace('\', '\\').Replace('&quot;', '\&quot;'))</_OsmiumGitBranchEsc>
-            <_OsmiumGitHashEsc>$(_OsmiumGitHash.Replace('\', '\\').Replace('&quot;', '\&quot;'))</_OsmiumGitHashEsc>
+            <_OsmiumGitBranchEsc>$(_OsmiumGitBranch.Replace('\', '\\').Replace('"', '\"'))</_OsmiumGitBranchEsc>
+            <_OsmiumGitHashEsc>$(_OsmiumGitHash.Replace('\', '\\').Replace('"', '\"'))</_OsmiumGitHashEsc>
             <_OsmiumGitInfoFile>$(IntermediateOutputPath)OsmiumGitInfo.g.cs</_OsmiumGitInfoFile>
         </PropertyGroup>
         <ItemGroup>
-            <_OsmiumGitInfoLine Include="// Auto-generated at build time"/>
-            <_OsmiumGitInfoLine Include="[assembly: global::System.Reflection.AssemblyMetadataAttribute(&quot;GitBranch&quot;, &quot;$(_OsmiumGitBranchEsc)&quot;)]"/>
-            <_OsmiumGitInfoLine Include="[assembly: global::System.Reflection.AssemblyMetadataAttribute(&quot;GitCommitHash&quot;, &quot;$(_OsmiumGitHashEsc)&quot;)]"/>
+            <_OsmiumGitInfoLine Include="// Auto-generated at build time" />
+            <_OsmiumGitInfoLine Include="[assembly: global::System.Reflection.AssemblyMetadataAttribute(&quot;GitBranch&quot;, &quot;$(_OsmiumGitBranchEsc)&quot;)]" />
+            <_OsmiumGitInfoLine Include="[assembly: global::System.Reflection.AssemblyMetadataAttribute(&quot;GitCommitHash&quot;, &quot;$(_OsmiumGitHashEsc)&quot;)]" />
         </ItemGroup>
-        <WriteLinesToFile File="$(_OsmiumGitInfoFile)"
-                          Lines="@(_OsmiumGitInfoLine)"
-                          Overwrite="true"
-                          WriteOnlyWhenDifferent="true"
-                          Encoding="UTF-8"/>
+        <WriteLinesToFile File="$(_OsmiumGitInfoFile)" Lines="@(_OsmiumGitInfoLine)" Overwrite="true" WriteOnlyWhenDifferent="true" Encoding="UTF-8" />
         <ItemGroup>
-            <Compile Remove="$(_OsmiumGitInfoFile)"/>
-            <Compile Include="$(_OsmiumGitInfoFile)"/>
-            <FileWrites Include="$(_OsmiumGitInfoFile)"/>
+            <Compile Remove="$(_OsmiumGitInfoFile)" />
+            <Compile Include="$(_OsmiumGitInfoFile)" />
+            <FileWrites Include="$(_OsmiumGitInfoFile)" />
         </ItemGroup>
     </Target>
 
@@ -155,88 +148,59 @@
             <OsmiumNativeBinDir Condition="'$(OsmiumNativeBinDir)' == '' and '$(OsmiumNativePlatform)' == 'x64'">..\..\native\build\bin\Release</OsmiumNativeBinDir>
         </PropertyGroup>
         <ItemGroup Condition="Exists('$(OsmiumNativeBinDir)\OsmiumEngine.dll')">
-            <None Include="$(OsmiumNativeBinDir)\OsmiumEngine.dll"
-                  Link="OsmiumEngine.dll"
-                  CopyToOutputDirectory="PreserveNewest"
-                  CopyToPublishDirectory="PreserveNewest"/>
-            <None Include="$(OsmiumNativeBinDir)\SDL3.dll"
-                  Condition="Exists('$(OsmiumNativeBinDir)\SDL3.dll')"
-                  Link="SDL3.dll"
-                  CopyToOutputDirectory="PreserveNewest"
-                  CopyToPublishDirectory="PreserveNewest"/>
-            <None Include="$(OsmiumNativeBinDir)\avcodec-62.dll"
-                  Condition="Exists('$(OsmiumNativeBinDir)\avcodec-62.dll')"
-                  Link="avcodec-62.dll"
-                  CopyToOutputDirectory="PreserveNewest"
-                  CopyToPublishDirectory="PreserveNewest"/>
-            <None Include="$(OsmiumNativeBinDir)\avutil-60.dll"
-                  Condition="Exists('$(OsmiumNativeBinDir)\avutil-60.dll')"
-                  Link="avutil-60.dll"
-                  CopyToOutputDirectory="PreserveNewest"
-                  CopyToPublishDirectory="PreserveNewest"/>
-            <None Include="$(OsmiumNativeBinDir)\swscale-9.dll"
-                  Condition="Exists('$(OsmiumNativeBinDir)\swscale-9.dll')"
-                  Link="swscale-9.dll"
-                  CopyToOutputDirectory="PreserveNewest"
-                  CopyToPublishDirectory="PreserveNewest"/>
-            <None Include="$(OsmiumNativeBinDir)\swresample-6.dll"
-                  Condition="Exists('$(OsmiumNativeBinDir)\swresample-6.dll')"
-                  Link="swresample-6.dll"
-                  CopyToOutputDirectory="PreserveNewest"
-                  CopyToPublishDirectory="PreserveNewest"/>
-            <None Include="$(OsmiumNativeBinDir)\gamecontrollerdb.txt"
-                  Condition="Exists('$(OsmiumNativeBinDir)\gamecontrollerdb.txt')"
-                  Link="gamecontrollerdb.txt"
-                  CopyToOutputDirectory="PreserveNewest"
-                  CopyToPublishDirectory="PreserveNewest"/>
-            <NativeDriverAsset Include="$(OsmiumNativeBinDir)\drivers\**\*.*"
-                               Condition="Exists('$(OsmiumNativeBinDir)\drivers')"/>
-            <None Include="@(NativeDriverAsset)"
-                  Link="drivers\%(RecursiveDir)%(Filename)%(Extension)"
-                  CopyToOutputDirectory="PreserveNewest"
-                  CopyToPublishDirectory="PreserveNewest"/>
+            <None Include="$(OsmiumNativeBinDir)\OsmiumEngine.dll" Link="OsmiumEngine.dll" CopyToOutputDirectory="PreserveNewest" CopyToPublishDirectory="PreserveNewest" />
+            <None Include="$(OsmiumNativeBinDir)\SDL3.dll" Condition="Exists('$(OsmiumNativeBinDir)\SDL3.dll')" Link="SDL3.dll" CopyToOutputDirectory="PreserveNewest" CopyToPublishDirectory="PreserveNewest" />
+            <None Include="$(OsmiumNativeBinDir)\avcodec-62.dll" Condition="Exists('$(OsmiumNativeBinDir)\avcodec-62.dll')" Link="avcodec-62.dll" CopyToOutputDirectory="PreserveNewest" CopyToPublishDirectory="PreserveNewest" />
+            <None Include="$(OsmiumNativeBinDir)\avutil-60.dll" Condition="Exists('$(OsmiumNativeBinDir)\avutil-60.dll')" Link="avutil-60.dll" CopyToOutputDirectory="PreserveNewest" CopyToPublishDirectory="PreserveNewest" />
+            <None Include="$(OsmiumNativeBinDir)\swscale-9.dll" Condition="Exists('$(OsmiumNativeBinDir)\swscale-9.dll')" Link="swscale-9.dll" CopyToOutputDirectory="PreserveNewest" CopyToPublishDirectory="PreserveNewest" />
+            <None Include="$(OsmiumNativeBinDir)\swresample-6.dll" Condition="Exists('$(OsmiumNativeBinDir)\swresample-6.dll')" Link="swresample-6.dll" CopyToOutputDirectory="PreserveNewest" CopyToPublishDirectory="PreserveNewest" />
+            <None Include="$(OsmiumNativeBinDir)\gamecontrollerdb.txt" Condition="Exists('$(OsmiumNativeBinDir)\gamecontrollerdb.txt')" Link="gamecontrollerdb.txt" CopyToOutputDirectory="PreserveNewest" CopyToPublishDirectory="PreserveNewest" />
+            <NativeDriverAsset Include="$(OsmiumNativeBinDir)\drivers\**\*.*" Condition="Exists('$(OsmiumNativeBinDir)\drivers')" />
+            <None Include="@(NativeDriverAsset)" Link="drivers\%(RecursiveDir)%(Filename)%(Extension)" CopyToOutputDirectory="PreserveNewest" CopyToPublishDirectory="PreserveNewest" />
         </ItemGroup>
     </Target>
 
     <Target Name="RemoveUnwantedBuildArtifacts" AfterTargets="Build">
+        <Delete Files="$(OutDir)onnxruntime.dll;$(OutDir)DirectML.dll" />
+
         <ItemGroup Condition="Exists('$(OutDir)runtimes')">
-            <_BuildAllRuntimeDirs Include="$([System.IO.Directory]::GetDirectories('$(OutDir)runtimes'))"/>
-            <_BuildWinRuntimeDirs Include="$([System.IO.Directory]::GetDirectories('$(OutDir)runtimes', 'win*'))"/>
-            <_BuildRuntimeDirsToDelete Include="@(_BuildAllRuntimeDirs)" Exclude="@(_BuildWinRuntimeDirs)"/>
+            <_BuildAllRuntimeDirs Include="$([System.IO.Directory]::GetDirectories('$(OutDir)runtimes'))" />
+            <_BuildWinRuntimeDirs Include="$([System.IO.Directory]::GetDirectories('$(OutDir)runtimes', 'win*'))" />
+            <_BuildRuntimeDirsToDelete Include="@(_BuildAllRuntimeDirs)" Exclude="@(_BuildWinRuntimeDirs)" />
         </ItemGroup>
-        <RemoveDir Directories="@(_BuildRuntimeDirsToDelete)" Condition="'@(_BuildRuntimeDirsToDelete)' != ''"/>
+        <RemoveDir Directories="@(_BuildRuntimeDirsToDelete)" Condition="'@(_BuildRuntimeDirsToDelete)' != ''" />
 
         <ItemGroup>
-            <_BuildLangResourceFiles Include="$(OutDir)*\*.mui;$(OutDir)*\Microsoft.ui.xaml*.pri;$(OutDir)Microsoft.UI.Xaml\*\*.mui;$(OutDir)Microsoft.UI.Xaml\*\*.pri"
-                                     Exclude="$(OutDir)zh-CN\*;$(OutDir)zh-Hans\*;$(OutDir)en-US\*;$(OutDir)Microsoft.UI.Xaml\zh-CN\*;$(OutDir)Microsoft.UI.Xaml\zh-Hans\*;$(OutDir)Microsoft.UI.Xaml\en-US\*"/>
-            <_BuildLangDirsRaw Include="@(_BuildLangResourceFiles->'%(RootDir)%(Directory)')"/>
+            <_BuildLangResourceFiles Include="$(OutDir)*\*.mui;$(OutDir)*\Microsoft.ui.xaml*.pri;$(OutDir)Microsoft.UI.Xaml\*\*.mui;$(OutDir)Microsoft.UI.Xaml\*\*.pri" Exclude="$(OutDir)zh-CN\*;$(OutDir)zh-Hans\*;$(OutDir)en-US\*;$(OutDir)Microsoft.UI.Xaml\zh-CN\*;$(OutDir)Microsoft.UI.Xaml\zh-Hans\*;$(OutDir)Microsoft.UI.Xaml\en-US\*" />
+            <_BuildLangDirsRaw Include="@(_BuildLangResourceFiles->'%(RootDir)%(Directory)')" />
         </ItemGroup>
         <RemoveDuplicates Inputs="@(_BuildLangDirsRaw)">
-            <Output TaskParameter="Filtered" ItemName="_BuildLangDirsToDelete"/>
+            <Output TaskParameter="Filtered" ItemName="_BuildLangDirsToDelete" />
         </RemoveDuplicates>
-        <RemoveDir Directories="@(_BuildLangDirsToDelete)" Condition="'@(_BuildLangDirsToDelete)' != ''"/>
+        <RemoveDir Directories="@(_BuildLangDirsToDelete)" Condition="'@(_BuildLangDirsToDelete)' != ''" />
 
-        <Message Text="build清理完成" Importance="high"/>
+        <Message Text="build清理完成" Importance="high" />
     </Target>
 
     <Target Name="RemoveUnwantedPublishArtifacts" AfterTargets="Publish" Condition="'$(PublishDir)' != '' and Exists('$(PublishDir)')">
+        <Delete Files="$(PublishDir)onnxruntime.dll;$(PublishDir)DirectML.dll" />
+
         <ItemGroup Condition="Exists('$(PublishDir)runtimes')">
-            <_PublishAllRuntimeDirs Include="$([System.IO.Directory]::GetDirectories('$(PublishDir)runtimes'))"/>
-            <_PublishWinRuntimeDirs Include="$([System.IO.Directory]::GetDirectories('$(PublishDir)runtimes', 'win*'))"/>
-            <_PublishRuntimeDirsToDelete Include="@(_PublishAllRuntimeDirs)" Exclude="@(_PublishWinRuntimeDirs)"/>
+            <_PublishAllRuntimeDirs Include="$([System.IO.Directory]::GetDirectories('$(PublishDir)runtimes'))" />
+            <_PublishWinRuntimeDirs Include="$([System.IO.Directory]::GetDirectories('$(PublishDir)runtimes', 'win*'))" />
+            <_PublishRuntimeDirsToDelete Include="@(_PublishAllRuntimeDirs)" Exclude="@(_PublishWinRuntimeDirs)" />
         </ItemGroup>
-        <RemoveDir Directories="@(_PublishRuntimeDirsToDelete)" Condition="'@(_PublishRuntimeDirsToDelete)' != ''"/>
+        <RemoveDir Directories="@(_PublishRuntimeDirsToDelete)" Condition="'@(_PublishRuntimeDirsToDelete)' != ''" />
 
         <ItemGroup>
-            <_PublishLangResourceFiles Include="$(PublishDir)*\*.mui;$(PublishDir)*\Microsoft.ui.xaml*.pri;$(PublishDir)Microsoft.UI.Xaml\*\*.mui;$(PublishDir)Microsoft.UI.Xaml\*\*.pri"
-                                       Exclude="$(PublishDir)zh-CN\*;$(PublishDir)zh-Hans\*;$(PublishDir)en-US\*;$(PublishDir)Microsoft.UI.Xaml\zh-CN\*;$(PublishDir)Microsoft.UI.Xaml\zh-Hans\*;$(PublishDir)Microsoft.UI.Xaml\en-US\*"/>
-            <_PublishLangDirsRaw Include="@(_PublishLangResourceFiles->'%(RootDir)%(Directory)')"/>
+            <_PublishLangResourceFiles Include="$(PublishDir)*\*.mui;$(PublishDir)*\Microsoft.ui.xaml*.pri;$(PublishDir)Microsoft.UI.Xaml\*\*.mui;$(PublishDir)Microsoft.UI.Xaml\*\*.pri" Exclude="$(PublishDir)zh-CN\*;$(PublishDir)zh-Hans\*;$(PublishDir)en-US\*;$(PublishDir)Microsoft.UI.Xaml\zh-CN\*;$(PublishDir)Microsoft.UI.Xaml\zh-Hans\*;$(PublishDir)Microsoft.UI.Xaml\en-US\*" />
+            <_PublishLangDirsRaw Include="@(_PublishLangResourceFiles->'%(RootDir)%(Directory)')" />
         </ItemGroup>
         <RemoveDuplicates Inputs="@(_PublishLangDirsRaw)">
-            <Output TaskParameter="Filtered" ItemName="_PublishLangDirsToDelete"/>
+            <Output TaskParameter="Filtered" ItemName="_PublishLangDirsToDelete" />
         </RemoveDuplicates>
-        <RemoveDir Directories="@(_PublishLangDirsToDelete)" Condition="'@(_PublishLangDirsToDelete)' != ''"/>
+        <RemoveDir Directories="@(_PublishLangDirsToDelete)" Condition="'@(_PublishLangDirsToDelete)' != ''" />
 
-        <Message Text="清理完成" Importance="high"/>
+        <Message Text="清理完成" Importance="high" />
     </Target>
 </Project>

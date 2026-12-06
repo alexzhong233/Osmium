@@ -7,6 +7,14 @@ using Osmium.Core.Models;
 using Osmium.Core.Network;
 using Windows.Graphics.Imaging;
 using Windows.Storage.Streams;
+using Windows.Win32;
+using Windows.Win32.Foundation;
+using Windows.Win32.Graphics.Gdi;
+using Windows.Win32.System.Diagnostics.ToolHelp;
+using Windows.Win32.System.Threading;
+using Windows.Win32.UI.WindowsAndMessaging;
+using Windows.Win32.Storage.FileSystem;
+using Windows.Win32.UI.Shell;
 
 namespace Osmium.Core.Services;
 
@@ -1269,11 +1277,11 @@ public sealed class QuickLaunchHostService : IDisposable
 
             if (hIcon == IntPtr.Zero)
             {
-                var shfi = new ShFileInfo();
-                if (SHGetFileInfoW(exePath, 0, ref shfi, (uint)Marshal.SizeOf<ShFileInfo>(),
+                var shfi = new SHFILEINFOW();
+                if (SHGetFileInfoW(exePath, 0, ref shfi, (uint)Marshal.SizeOf<SHFILEINFOW>(),
                         ShgfiIcon | ShgfiLargeIcon) != IntPtr.Zero)
                 {
-                    hIcon = shfi.hIcon;
+                    hIcon = (IntPtr)shfi.hIcon;
                 }
             }
 
@@ -1486,7 +1494,7 @@ public sealed class QuickLaunchHostService : IDisposable
 
         try
         {
-            var entry = new ProcessEntry32 { dwSize = (uint)Marshal.SizeOf<ProcessEntry32>() };
+            var entry = new PROCESSENTRY32W { dwSize = (uint)Marshal.SizeOf<PROCESSENTRY32W>() };
             if (Process32FirstW(snap, ref entry))
             {
                 do
@@ -1584,20 +1592,6 @@ public sealed class QuickLaunchHostService : IDisposable
 
     private delegate bool EnumWindowsProc(IntPtr hWnd, IntPtr lParam);
 
-    [StructLayout(LayoutKind.Sequential, CharSet = CharSet.Unicode)]
-    private struct ShFileInfo
-    {
-        public IntPtr hIcon;
-        public int iIcon;
-        public uint dwAttributes;
-
-        [MarshalAs(UnmanagedType.ByValTStr, SizeConst = 260)]
-        public string szDisplayName;
-
-        [MarshalAs(UnmanagedType.ByValTStr, SizeConst = 80)]
-        public string szTypeName;
-    }
-
     [StructLayout(LayoutKind.Sequential)]
     private struct BitmapInfoHeader
     {
@@ -1621,23 +1615,6 @@ public sealed class QuickLaunchHostService : IDisposable
         public uint bmiColors;
     }
 
-    [StructLayout(LayoutKind.Sequential, CharSet = CharSet.Unicode)]
-    private struct ProcessEntry32
-    {
-        public uint dwSize;
-        public uint cntUsage;
-        public uint th32ProcessID;
-        public IntPtr th32DefaultHeapID;
-        public uint th32ModuleID;
-        public uint cntThreads;
-        public uint th32ParentProcessID;
-        public int pcPriClassBase;
-        public uint dwFlags;
-
-        [MarshalAs(UnmanagedType.ByValTStr, SizeConst = 260)]
-        public string szExeFile;
-    }
-
     [StructLayout(LayoutKind.Sequential)]
     private struct Rect
     {
@@ -1647,30 +1624,39 @@ public sealed class QuickLaunchHostService : IDisposable
         public int Bottom;
     }
 
-    [DllImport("user32.dll", CharSet = CharSet.Unicode)]
-    private static extern uint PrivateExtractIconsW(
+    private static unsafe uint PrivateExtractIconsW(
         string szFileName,
         int nIconIndex,
         int cxIcon,
         int cyIcon,
-        [Out] IntPtr[] phicon,
-        [Out] uint[] piconid,
+        IntPtr[] phicon,
+        uint[] piconid,
         uint nIcons,
-        uint flags);
+        uint flags)
+    {
+        fixed (char* pSzFileName = szFileName)
+        fixed (IntPtr* pPhicon = phicon)
+        fixed (uint* pPiconid = piconid)
+        {
+            return PInvoke.PrivateExtractIconsW(
+                new PCWSTR(pSzFileName), nIconIndex, cxIcon, cyIcon, (HICON*)pPhicon, pPiconid, nIcons, flags);
+        }
+    }
 
-    [DllImport("shell32.dll", CharSet = CharSet.Unicode)]
-    private static extern IntPtr SHGetFileInfoW(
-        string pszPath,
-        uint dwFileAttributes,
-        ref ShFileInfo psfi,
-        uint cbFileInfo,
-        uint uFlags);
+    private static unsafe IntPtr SHGetFileInfoW(
+        string path, uint fileAttributes, ref SHFILEINFOW info, uint size, uint flags)
+    {
+        fixed (char* pathPointer = path)
+        fixed (SHFILEINFOW* infoPointer = &info)
+        {
+            return (IntPtr)PInvoke.SHGetFileInfoW(new PCWSTR(pathPointer),
+                (FILE_FLAGS_AND_ATTRIBUTES)fileAttributes, infoPointer, size, (SHGFI_FLAGS)flags);
+        }
+    }
 
-    [DllImport("user32.dll")]
-    private static extern bool DestroyIcon(IntPtr hIcon);
+    private static bool DestroyIcon(IntPtr hIcon) => PInvoke.DestroyIcon((HICON)hIcon);
 
-    [DllImport("user32.dll")]
-    private static extern bool DrawIconEx(
+    private static bool DrawIconEx(
         IntPtr hdc,
         int xLeft,
         int yTop,
@@ -1679,72 +1665,115 @@ public sealed class QuickLaunchHostService : IDisposable
         int cyWidth,
         uint istepIfAniCur,
         IntPtr hbrFlickerFreeDraw,
-        uint diFlags);
+        uint diFlags) =>
+        PInvoke.DrawIconEx(
+            (HDC)hdc, xLeft, yTop, (HICON)hIcon, cxWidth, cyWidth, istepIfAniCur, (HBRUSH)hbrFlickerFreeDraw,
+            (DI_FLAGS)diFlags);
 
-    [DllImport("gdi32.dll")]
-    private static extern IntPtr CreateCompatibleDC(IntPtr hdc);
+    private static IntPtr CreateCompatibleDC(IntPtr hdc) => (IntPtr)PInvoke.CreateCompatibleDC((HDC)hdc);
 
-    [DllImport("gdi32.dll")]
-    private static extern bool DeleteDC(IntPtr hdc);
+    private static bool DeleteDC(IntPtr hdc) => PInvoke.DeleteDC((HDC)hdc);
 
-    [DllImport("gdi32.dll")]
-    private static extern IntPtr CreateDIBSection(
+    private static unsafe IntPtr CreateDIBSection(
         IntPtr hdc,
         in BitmapInfo pbmi,
         uint usage,
         out IntPtr ppvBits,
         IntPtr hSection,
-        uint offset);
+        uint offset)
+    {
+        ppvBits = default;
+        fixed (BitmapInfo* pPbmi = &pbmi)
+        fixed (IntPtr* pPpvBits = &ppvBits)
+        {
+            return (IntPtr)PInvoke.CreateDIBSection(
+                (HDC)hdc, (BITMAPINFO*)pPbmi, (DIB_USAGE)usage, (void**)pPpvBits, (HANDLE)hSection, offset);
+        }
+    }
 
-    [DllImport("gdi32.dll")]
-    private static extern IntPtr SelectObject(IntPtr hdc, IntPtr h);
+    private static IntPtr SelectObject(IntPtr hdc, IntPtr h) => (IntPtr)PInvoke.SelectObject((HDC)hdc, (HGDIOBJ)h);
 
-    [DllImport("gdi32.dll")]
-    private static extern bool DeleteObject(IntPtr ho);
+    private static bool DeleteObject(IntPtr ho) => PInvoke.DeleteObject((HGDIOBJ)ho);
 
-    [DllImport("user32.dll")]
-    private static extern IntPtr GetForegroundWindow();
+    private static IntPtr GetForegroundWindow() => (IntPtr)PInvoke.GetForegroundWindow();
 
-    [DllImport("user32.dll")]
-    private static extern bool IsWindowVisible(IntPtr hWnd);
+    private static bool IsWindowVisible(IntPtr hWnd) => PInvoke.IsWindowVisible((HWND)hWnd);
 
-    [DllImport("user32.dll")]
-    private static extern bool IsIconic(IntPtr hWnd);
+    private static bool IsIconic(IntPtr hWnd) => PInvoke.IsIconic((HWND)hWnd);
 
-    [DllImport("user32.dll")]
-    private static extern bool ShowWindow(IntPtr hWnd, int nCmdShow);
+    private static bool ShowWindow(IntPtr hWnd, int nCmdShow) => PInvoke.ShowWindow((HWND)hWnd, (SHOW_WINDOW_CMD)nCmdShow);
 
-    [DllImport("user32.dll")]
-    private static extern bool SetForegroundWindow(IntPtr hWnd);
+    private static bool SetForegroundWindow(IntPtr hWnd) => PInvoke.SetForegroundWindow((HWND)hWnd);
 
-    [DllImport("user32.dll")]
-    private static extern uint GetWindowThreadProcessId(IntPtr hWnd, out uint lpdwProcessId);
+    private static unsafe uint GetWindowThreadProcessId(IntPtr hWnd, out uint lpdwProcessId)
+    {
+        lpdwProcessId = default;
+        fixed (uint* pLpdwProcessId = &lpdwProcessId)
+        {
+            return PInvoke.GetWindowThreadProcessId((HWND)hWnd, pLpdwProcessId);
+        }
+    }
 
-    [DllImport("user32.dll")]
-    private static extern bool EnumWindows(EnumWindowsProc lpEnumFunc, IntPtr lParam);
+    private static unsafe bool EnumWindows(EnumWindowsProc lpEnumFunc, IntPtr lParam)
+    {
+        bool result = PInvoke.EnumWindows(
+            (delegate* unmanaged[Stdcall]<HWND, LPARAM, BOOL>)Marshal.GetFunctionPointerForDelegate(lpEnumFunc),
+            (LPARAM)lParam);
+        GC.KeepAlive(lpEnumFunc);
+        return result;
+    }
 
-    [DllImport("user32.dll")]
-    private static extern int GetWindowLongW(IntPtr hWnd, int nIndex);
+    private static int GetWindowLongW(IntPtr hWnd, int nIndex) =>
+        PInvoke.GetWindowLongW((HWND)hWnd, (WINDOW_LONG_PTR_INDEX)nIndex);
 
-    [DllImport("user32.dll")]
-    private static extern bool GetWindowRect(IntPtr hWnd, out Rect lpRect);
+    private static unsafe bool GetWindowRect(IntPtr hWnd, out Rect lpRect)
+    {
+        lpRect = default;
+        fixed (Rect* pLpRect = &lpRect)
+        {
+            return PInvoke.GetWindowRect((HWND)hWnd, (RECT*)pLpRect);
+        }
+    }
 
-    [DllImport("kernel32.dll", SetLastError = true)]
-    private static extern IntPtr CreateToolhelp32Snapshot(uint dwFlags, uint th32ProcessID);
+    private static IntPtr CreateToolhelp32Snapshot(uint dwFlags, uint th32ProcessID) =>
+        (IntPtr)PInvoke.CreateToolhelp32Snapshot((CREATE_TOOLHELP_SNAPSHOT_FLAGS)dwFlags, th32ProcessID);
 
-    [DllImport("kernel32.dll", CharSet = CharSet.Unicode)]
-    private static extern bool Process32FirstW(IntPtr hSnapshot, ref ProcessEntry32 lppe);
+    private static unsafe bool Process32FirstW(IntPtr snapshot, ref PROCESSENTRY32W entry)
+    {
+        fixed (PROCESSENTRY32W* entryPointer = &entry)
+        {
+            return PInvoke.Process32FirstW((HANDLE)snapshot, entryPointer);
+        }
+    }
 
-    [DllImport("kernel32.dll", CharSet = CharSet.Unicode)]
-    private static extern bool Process32NextW(IntPtr hSnapshot, ref ProcessEntry32 lppe);
+    private static unsafe bool Process32NextW(IntPtr snapshot, ref PROCESSENTRY32W entry)
+    {
+        fixed (PROCESSENTRY32W* entryPointer = &entry)
+        {
+            return PInvoke.Process32NextW((HANDLE)snapshot, entryPointer);
+        }
+    }
 
-    [DllImport("kernel32.dll", SetLastError = true)]
-    private static extern IntPtr OpenProcess(uint dwDesiredAccess, bool bInheritHandle, uint dwProcessId);
+    private static IntPtr OpenProcess(uint dwDesiredAccess, bool bInheritHandle, uint dwProcessId) =>
+        (IntPtr)PInvoke.OpenProcess((PROCESS_ACCESS_RIGHTS)dwDesiredAccess, bInheritHandle, dwProcessId);
 
-    [DllImport("kernel32.dll", CharSet = CharSet.Unicode, SetLastError = true)]
-    private static extern bool QueryFullProcessImageNameW(IntPtr hProcess, uint dwFlags, StringBuilder lpExeName,
-        ref uint lpdwSize);
+    private static unsafe bool QueryFullProcessImageNameW(IntPtr hProcess, uint dwFlags, StringBuilder lpExeName,
+        ref uint lpdwSize)
+    {
+        char[] buffer = new char[checked((int)lpdwSize)];
+        fixed (char* pBuffer = buffer)
+        fixed (uint* pLpdwSize = &lpdwSize)
+        {
+            bool result = PInvoke.QueryFullProcessImageNameW(
+                (HANDLE)hProcess, (PROCESS_NAME_FORMAT)dwFlags, new PWSTR(pBuffer), pLpdwSize);
+            if (result)
+            {
+                lpExeName.Clear();
+                lpExeName.Append(buffer, 0, (int)lpdwSize);
+            }
+            return result;
+        }
+    }
 
-    [DllImport("kernel32.dll", SetLastError = true)]
-    private static extern bool CloseHandle(IntPtr hObject);
+    private static bool CloseHandle(IntPtr hObject) => PInvoke.CloseHandle((HANDLE)hObject);
 }

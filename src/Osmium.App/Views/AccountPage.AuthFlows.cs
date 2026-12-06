@@ -1,4 +1,3 @@
-using System.Runtime.InteropServices;
 using System.Runtime.InteropServices.WindowsRuntime;
 using Microsoft.UI.Xaml;
 using Microsoft.UI.Xaml.Controls;
@@ -15,6 +14,9 @@ using Windows.Graphics.Imaging;
 using Windows.Storage;
 using Windows.Storage.Streams;
 using Windows.System;
+using Windows.Win32;
+using Windows.Win32.Foundation;
+using Windows.Win32.UI.Controls.Dialogs;
 
 namespace Osmium.App.Views;
 
@@ -1120,60 +1122,37 @@ public sealed partial class AccountPage : Page
         }
     }
 
-    private static string? PickImageFileWin32()
+    private static unsafe string? PickImageFileWin32()
     {
         IntPtr hwnd = App.MainWindowInstance != null
             ? WinRT.Interop.WindowNative.GetWindowHandle(App.MainWindowInstance)
             : IntPtr.Zero;
 
-        var ofn = new OpenFileName
+        const string filter = "Images\0*.png;*.jpg;*.jpeg;*.webp;*.bmp\0\0";
+        Span<char> file = stackalloc char[520];
+        file.Clear();
+        fixed (char* filterPointer = filter)
+        fixed (char* filePointer = file)
         {
-            lStructSize = Marshal.SizeOf<OpenFileName>(),
-            hwndOwner = hwnd,
-            lpstrFilter = "Images\0*.png;*.jpg;*.jpeg;*.webp;*.bmp\0\0",
-            lpstrFile = new string('\0', 520),
-            nMaxFile = 520,
-            Flags = 0x00080000 | 0x00001000 | 0x00000800 | 0x00000008
-        };
-        if (GetOpenFileNameW(ref ofn))
-        {
-            int nul = ofn.lpstrFile.IndexOf('\0');
-            return nul >= 0 ? ofn.lpstrFile[..nul] : ofn.lpstrFile;
+            var dialog = new OPENFILENAMEW
+            {
+                lStructSize = (uint)sizeof(OPENFILENAMEW),
+                hwndOwner = (HWND)hwnd,
+                lpstrFilter = new PCWSTR(filterPointer),
+                lpstrFile = new PWSTR(filePointer),
+                nMaxFile = (uint)file.Length,
+                Flags = OPEN_FILENAME_FLAGS.OFN_EXPLORER | OPEN_FILENAME_FLAGS.OFN_FILEMUSTEXIST |
+                        OPEN_FILENAME_FLAGS.OFN_PATHMUSTEXIST | OPEN_FILENAME_FLAGS.OFN_NOCHANGEDIR
+            };
+            if (!PInvoke.GetOpenFileNameW(&dialog))
+            {
+                return null;
+            }
+
+            int end = file.IndexOf('\0');
+            return new string(end >= 0 ? file[..end] : file);
         }
-
-        return null;
     }
-
-    [StructLayout(LayoutKind.Sequential, CharSet = CharSet.Unicode)]
-    private struct OpenFileName
-    {
-        public int lStructSize;
-        public IntPtr hwndOwner;
-        public IntPtr hInstance;
-        public string lpstrFilter;
-        public string? lpstrCustomFilter;
-        public int nMaxCustFilter;
-        public int nFilterIndex;
-        public string lpstrFile;
-        public int nMaxFile;
-        public string? lpstrFileTitle;
-        public int nMaxFileTitle;
-        public string? lpstrInitialDir;
-        public string? lpstrTitle;
-        public int Flags;
-        public short nFileOffset;
-        public short nFileExtension;
-        public string? lpstrDefExt;
-        public IntPtr lCustData;
-        public IntPtr lpfnHook;
-        public string? lpTemplateName;
-        public IntPtr pvReserved;
-        public int dwReserved;
-        public int FlagsEx;
-    }
-
-    [DllImport("comdlg32.dll", CharSet = CharSet.Unicode, SetLastError = true)]
-    private static extern bool GetOpenFileNameW(ref OpenFileName lpofn);
 
     private async void BtnSaveUsername_Click(object sender, RoutedEventArgs e)
     {

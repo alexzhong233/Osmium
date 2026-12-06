@@ -1,0 +1,6 @@
+CloseHandle
+CreateProcessW
+FreeEnvironmentStringsW
+GetEnvironmentStringsW
+GetExitCodeProcess
+WaitForSingleObject

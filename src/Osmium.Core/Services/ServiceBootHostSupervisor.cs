@@ -1,5 +1,9 @@
 using System.Diagnostics;
 using System.Runtime.InteropServices;
+using Windows.Win32;
+using Windows.Win32.Foundation;
+using Windows.Win32.Security;
+using Windows.Win32.System.Threading;
 
 namespace Osmium.Core.Services;
 
@@ -47,94 +51,103 @@ public sealed class ServiceBootHostSupervisor : IDisposable
         public LuidAndAttributes Privileges;
     }
 
-    [StructLayout(LayoutKind.Sequential, CharSet = CharSet.Unicode)]
-    private struct StartupInfo
+    private static unsafe bool OpenProcessToken(IntPtr processHandle, uint desiredAccess, out IntPtr tokenHandle)
     {
-        public int Cb;
-        public string? Reserved;
-        public string? Desktop;
-        public string? Title;
-        public int X;
-        public int Y;
-        public int XSize;
-        public int YSize;
-        public int XCountChars;
-        public int YCountChars;
-        public int FillAttribute;
-        public int Flags;
-        public short ShowWindow;
-        public short CbReserved2;
-        public IntPtr Reserved2;
-        public IntPtr StdInput;
-        public IntPtr StdOutput;
-        public IntPtr StdError;
+        tokenHandle = default;
+        fixed (IntPtr* pTokenHandle = &tokenHandle)
+        {
+            return PInvoke.OpenProcessToken((HANDLE)processHandle, (TOKEN_ACCESS_MASK)desiredAccess, (HANDLE*)pTokenHandle);
+        }
     }
 
-    [StructLayout(LayoutKind.Sequential)]
-    private struct ProcessInformation
+    private static unsafe bool LookupPrivilegeValueW(string? lpSystemName, string lpName, out Luid lpLuid)
     {
-        public IntPtr Process;
-        public IntPtr Thread;
-        public uint ProcessId;
-        public uint ThreadId;
+        lpLuid = default;
+        fixed (char* pLpSystemName = lpSystemName)
+        fixed (char* pLpName = lpName)
+        fixed (Luid* pLpLuid = &lpLuid)
+        {
+            return PInvoke.LookupPrivilegeValueW(new PCWSTR(pLpSystemName), new PCWSTR(pLpName), (LUID*)pLpLuid);
+        }
     }
 
-    [DllImport("kernel32.dll")]
-    private static extern uint WTSGetActiveConsoleSessionId();
-
-    [DllImport("advapi32.dll", SetLastError = true)]
-    private static extern bool OpenProcessToken(IntPtr processHandle, uint desiredAccess, out IntPtr tokenHandle);
-
-    [DllImport("advapi32.dll", SetLastError = true, CharSet = CharSet.Unicode)]
-    private static extern bool LookupPrivilegeValueW(string? lpSystemName, string lpName, out Luid lpLuid);
-
-    [DllImport("advapi32.dll", SetLastError = true)]
-    private static extern bool AdjustTokenPrivileges(
+    private static unsafe bool AdjustTokenPrivileges(
         IntPtr tokenHandle,
         bool disableAllPrivileges,
         ref TokenPrivileges newState,
         uint bufferLength,
         IntPtr previousState,
-        IntPtr returnLength);
+        IntPtr returnLength)
+    {
+        fixed (TokenPrivileges* pNewState = &newState)
+        {
+            return PInvoke.AdjustTokenPrivileges(
+                (HANDLE)tokenHandle, disableAllPrivileges, (TOKEN_PRIVILEGES*)pNewState, bufferLength,
+                (TOKEN_PRIVILEGES*)previousState, (uint*)returnLength);
+        }
+    }
 
-    [DllImport("advapi32.dll", SetLastError = true)]
-    private static extern bool DuplicateTokenEx(
+    private static unsafe bool DuplicateTokenEx(
         IntPtr existingToken,
         uint desiredAccess,
         IntPtr tokenAttributes,
         int impersonationLevel,
         int tokenType,
-        out IntPtr newToken);
+        out IntPtr newToken)
+    {
+        newToken = default;
+        fixed (IntPtr* pNewToken = &newToken)
+        {
+            return PInvoke.DuplicateTokenEx(
+                (HANDLE)existingToken, (TOKEN_ACCESS_MASK)desiredAccess, (SECURITY_ATTRIBUTES*)tokenAttributes,
+                (SECURITY_IMPERSONATION_LEVEL)impersonationLevel, (TOKEN_TYPE)tokenType, (HANDLE*)pNewToken);
+        }
+    }
 
-    [DllImport("advapi32.dll", SetLastError = true)]
-    private static extern bool SetTokenInformation(
+    private static unsafe bool SetTokenInformation(
         IntPtr tokenHandle,
         int tokenInformationClass,
         ref uint tokenInformation,
-        uint tokenInformationLength);
+        uint tokenInformationLength)
+    {
+        fixed (uint* pTokenInformation = &tokenInformation)
+        {
+            return PInvoke.SetTokenInformation(
+                (HANDLE)tokenHandle, (TOKEN_INFORMATION_CLASS)tokenInformationClass, (void*)pTokenInformation,
+                tokenInformationLength);
+        }
+    }
 
-    [DllImport("advapi32.dll", SetLastError = true, CharSet = CharSet.Unicode)]
-    private static extern bool CreateProcessAsUserW(
-        IntPtr token,
-        string? applicationName,
-        string commandLine,
-        IntPtr processAttributes,
-        IntPtr threadAttributes,
-        bool inheritHandles,
-        uint creationFlags,
-        IntPtr environment,
-        string? currentDirectory,
-        ref StartupInfo startupInfo,
-        out ProcessInformation processInfo);
+    private static unsafe bool CreateServiceHostProcess(IntPtr token, string application, string commandLine, string? directory, out PROCESS_INFORMATION process)
+    {
+        const string desktop = @"winsta0\default";
+        char[] mutableCommandLine = (commandLine + '\0').ToCharArray();
+        process = default;
+        fixed (char* desktopPointer = desktop)
+        fixed (char* applicationPointer = application)
+        fixed (char* commandLinePointer = mutableCommandLine)
+        fixed (char* directoryPointer = directory)
+        fixed (PROCESS_INFORMATION* processPointer = &process)
+        {
+            var startup = new STARTUPINFOW
+            {
+                cb = (uint)sizeof(STARTUPINFOW),
+                lpDesktop = new PWSTR(desktopPointer)
+            };
+            return PInvoke.CreateProcessAsUserW((HANDLE)token, new PCWSTR(applicationPointer),
+                new PWSTR(commandLinePointer), null, null, false,
+                (PROCESS_CREATION_FLAGS)(CreateNoWindow | NormalPriorityClass), null,
+                new PCWSTR(directoryPointer), &startup, processPointer);
+        }
+    }
 
-    [DllImport("kernel32.dll", SetLastError = true)]
-    private static extern uint WaitForSingleObject(IntPtr handle, uint milliseconds);
+    private static uint WaitForSingleObject(IntPtr handle, uint milliseconds) =>
+        (uint)PInvoke.WaitForSingleObject((HANDLE)handle, milliseconds);
 
-    [DllImport("kernel32.dll", SetLastError = true)]
-    private static extern bool TerminateProcess(IntPtr processHandle, uint exitCode);
+    private static bool TerminateProcess(IntPtr processHandle, uint exitCode) =>
+        PInvoke.TerminateProcess((HANDLE)processHandle, exitCode);
 
-    [DllImport("kernel32.dll", SetLastError = true)]
-    private static extern bool CloseHandle(IntPtr handle);
+    private static bool CloseHandle(IntPtr handle) => PInvoke.CloseHandle((HANDLE)handle);
 
     public void Start()
     {
@@ -183,7 +196,7 @@ public sealed class ServiceBootHostSupervisor : IDisposable
                         }
                         else
                         {
-                            uint activeSid = WTSGetActiveConsoleSessionId();
+                            uint activeSid = PInvoke.WTSGetActiveConsoleSessionId();
                             if (activeSid != 0 && activeSid != 0xFFFFFFFF)
                             {
                                 bool alive = IsChildAlive();
@@ -314,27 +327,10 @@ public sealed class ServiceBootHostSupervisor : IDisposable
             string cmdLine = $"\"{exePath}\" --service-host --data-dir \"{dataDir}\"";
             string? workDir = Path.GetDirectoryName(exePath);
 
-            var si = new StartupInfo
+            if (CreateServiceHostProcess(dupToken, exePath, cmdLine, workDir, out var pi))
             {
-                Cb = Marshal.SizeOf<StartupInfo>(),
-                Desktop = @"winsta0\default"
-            };
-
-            if (CreateProcessAsUserW(
-                    dupToken,
-                    exePath,
-                    cmdLine,
-                    IntPtr.Zero,
-                    IntPtr.Zero,
-                    false,
-                    CreateNoWindow | NormalPriorityClass,
-                    IntPtr.Zero,
-                    workDir,
-                    ref si,
-                    out var pi))
-            {
-                if (pi.Thread != IntPtr.Zero) CloseHandle(pi.Thread);
-                _hostProcessHandle = pi.Process;
+                if ((IntPtr)pi.hThread != IntPtr.Zero) CloseHandle((IntPtr)pi.hThread);
+                _hostProcessHandle = (IntPtr)pi.hProcess;
                 _hostSessionId = sessionId;
             }
         }

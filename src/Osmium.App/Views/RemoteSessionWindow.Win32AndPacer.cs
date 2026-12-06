@@ -25,6 +25,11 @@ using Windows.System;
 using WinRT;
 using WinRT.Interop;
 using DispatcherQueueTimer = Microsoft.UI.Dispatching.DispatcherQueueTimer;
+using Windows.Win32;
+using Windows.Win32.Foundation;
+using Windows.Win32.UI.Input;
+using Windows.Win32.UI.Input.KeyboardAndMouse;
+using Windows.Win32.UI.WindowsAndMessaging;
 
 namespace Osmium.App.Views;
 
@@ -34,7 +39,7 @@ public sealed partial class RemoteSessionWindow : Window
     {
         if (_mousePacerThread != null) return;
         _mousePacerStop = false;
-        _timerPeriodActive = timeBeginPeriod(1) == 0;
+        _timerPeriodActive = PInvoke.timeBeginPeriod(1) == 0;
         _mousePacerThread = new Thread(MousePacerLoop)
         {
             IsBackground = true,
@@ -57,7 +62,7 @@ public sealed partial class RemoteSessionWindow : Window
         if (_timerPeriodActive)
         {
             _timerPeriodActive = false;
-            timeEndPeriod(1);
+            PInvoke.timeEndPeriod(1);
         }
     }
 
@@ -583,107 +588,155 @@ public sealed partial class RemoteSessionWindow : Window
         public UIntPtr ExtraInfo;
     }
 
-    [DllImport("user32.dll")]
-    private static extern short GetAsyncKeyState(int vKey);
+    private static short GetAsyncKeyState(int key) => PInvoke.GetAsyncKeyState(key);
 
-    [DllImport("user32.dll", EntryPoint = "MapVirtualKeyW")]
-    private static extern uint MapVirtualKey(uint code, uint mapType);
+    private static bool SetCursorPos(int x, int y) => PInvoke.SetCursorPos(x, y);
 
-    [DllImport("user32.dll")]
-    private static extern bool ClientToScreen(IntPtr hWnd, ref NativePoint pt);
+    private static uint MapVirtualKey(uint code, uint mapType) =>
+        PInvoke.MapVirtualKeyW(code, (MAP_VIRTUAL_KEY_TYPE)mapType);
 
-    [DllImport("user32.dll")]
-    private static extern bool ScreenToClient(IntPtr hWnd, ref NativePoint pt);
+    private static unsafe bool ClientToScreen(IntPtr hWnd, ref NativePoint pt)
+    {
+        fixed (NativePoint* pPt = &pt)
+        {
+            return PInvoke.ClientToScreen((HWND)hWnd, (global::System.Drawing.Point*)pPt);
+        }
+    }
 
-    [DllImport("user32.dll")]
-    private static extern bool GetCursorPos(out NativePoint pt);
+    private static unsafe bool ScreenToClient(IntPtr hWnd, ref NativePoint pt)
+    {
+        fixed (NativePoint* pPt = &pt)
+        {
+            return PInvoke.ScreenToClient((HWND)hWnd, (global::System.Drawing.Point*)pPt);
+        }
+    }
 
-    [DllImport("user32.dll")]
-    private static extern bool SetCursorPos(int x, int y);
+    private static unsafe bool GetCursorPos(out NativePoint pt)
+    {
+        pt = default;
+        fixed (NativePoint* pPt = &pt)
+        {
+            return PInvoke.GetCursorPos((global::System.Drawing.Point*)pPt);
+        }
+    }
 
-    [DllImport("user32.dll")]
-    private static extern IntPtr WindowFromPoint(NativePoint pt);
+    private static IntPtr WindowFromPoint(NativePoint pt) =>
+        (IntPtr)PInvoke.WindowFromPoint(new global::System.Drawing.Point(pt.X, pt.Y));
 
-    [DllImport("user32.dll")]
-    private static extern IntPtr GetAncestor(IntPtr hwnd, uint gaFlags);
+    private static IntPtr GetAncestor(IntPtr hwnd, uint gaFlags) =>
+        (IntPtr)PInvoke.GetAncestor((HWND)hwnd, (GET_ANCESTOR_FLAGS)gaFlags);
 
-    [DllImport("user32.dll")]
-    private static extern bool ClipCursor(ref NativeRect rect);
+    private static unsafe bool ClipCursor(ref NativeRect rect)
+    {
+        fixed (NativeRect* pRect = &rect)
+        {
+            return PInvoke.ClipCursor((RECT*)pRect);
+        }
+    }
 
-    [DllImport("user32.dll")]
-    private static extern bool ClipCursor(IntPtr rectNull);
+    private static unsafe bool ClipCursor(IntPtr rectNull) => PInvoke.ClipCursor((RECT*)rectNull);
 
-    [DllImport("user32.dll")]
-    private static extern bool GetClipCursor(out NativeRect rect);
+    private static unsafe bool GetClipCursor(out NativeRect rect)
+    {
+        rect = default;
+        fixed (NativeRect* pRect = &rect)
+        {
+            return PInvoke.GetClipCursor((RECT*)pRect);
+        }
+    }
 
-    [DllImport("user32.dll")]
-    private static extern int ShowCursor(bool show);
+    private static int ShowCursor(bool show) => PInvoke.ShowCursor(show);
 
-    [DllImport("user32.dll")]
-    private static extern IntPtr SetCursor(IntPtr hCursor);
+    private static IntPtr SetCursor(IntPtr hCursor) => (IntPtr)PInvoke.SetCursor((HCURSOR)hCursor);
 
-    [DllImport("user32.dll", SetLastError = true)]
-    private static extern IntPtr CreateCursor(IntPtr hInst, int xHotSpot, int yHotSpot, int nWidth, int nHeight,
-        byte[] pvANDPlane, byte[] pvXORPlane);
+    private static unsafe IntPtr CreateCursor(IntPtr hInst, int xHotSpot, int yHotSpot, int nWidth, int nHeight,
+        byte[] pvANDPlane, byte[] pvXORPlane)
+    {
+        fixed (byte* pPvANDPlane = pvANDPlane)
+        fixed (byte* pPvXORPlane = pvXORPlane)
+        {
+            return (IntPtr)PInvoke.CreateCursor(
+                (HINSTANCE)hInst, xHotSpot, yHotSpot, nWidth, nHeight, (void*)pPvANDPlane, (void*)pPvXORPlane);
+        }
+    }
 
-    [DllImport("user32.dll", SetLastError = true)]
-    private static extern bool DestroyCursor(IntPtr hCursor);
+    private static bool DestroyCursor(IntPtr hCursor) => PInvoke.DestroyCursor((HCURSOR)hCursor);
 
-    [DllImport("user32.dll", EntryPoint = "LoadCursorW")]
-    private static extern IntPtr LoadCursor(IntPtr hInstance, IntPtr lpCursorName);
+    private static unsafe IntPtr LoadCursor(IntPtr hInstance, IntPtr lpCursorName) =>
+        (IntPtr)PInvoke.LoadCursorW((HINSTANCE)hInstance, new PCWSTR((char*)lpCursorName));
 
-    [DllImport("user32.dll")]
-    private static extern bool EnumChildWindows(IntPtr hWndParent, EnumWindowsProc lpEnumFunc, IntPtr lParam);
+    private static unsafe bool EnumChildWindows(IntPtr hWndParent, EnumWindowsProc lpEnumFunc, IntPtr lParam)
+    {
+        bool result = PInvoke.EnumChildWindows(
+            (HWND)hWndParent,
+            (delegate* unmanaged[Stdcall]<HWND, LPARAM, BOOL>)Marshal.GetFunctionPointerForDelegate(lpEnumFunc),
+            (LPARAM)lParam);
+        GC.KeepAlive(lpEnumFunc);
+        return result;
+    }
 
-    [DllImport("user32.dll")]
-    private static extern bool IsWindow(IntPtr hWnd);
+    private static bool IsWindow(IntPtr hWnd) => PInvoke.IsWindow((HWND)hWnd);
 
-    [DllImport("user32.dll")]
-    private static extern bool IsIconic(IntPtr hWnd);
+    private static bool IsIconic(IntPtr hWnd) => PInvoke.IsIconic((HWND)hWnd);
 
-    [DllImport("user32.dll")]
-    private static extern bool IsWindowVisible(IntPtr hWnd);
+    private static bool IsWindowVisible(IntPtr hWnd) => PInvoke.IsWindowVisible((HWND)hWnd);
 
-    [DllImport("user32.dll")]
-    private static extern uint GetWindowThreadProcessId(IntPtr hWnd, out uint lpdwProcessId);
+    private static unsafe uint GetWindowThreadProcessId(IntPtr hWnd, out uint lpdwProcessId)
+    {
+        lpdwProcessId = default;
+        fixed (uint* pLpdwProcessId = &lpdwProcessId)
+        {
+            return PInvoke.GetWindowThreadProcessId((HWND)hWnd, pLpdwProcessId);
+        }
+    }
 
-    [DllImport("user32.dll")]
-    private static extern IntPtr GetForegroundWindow();
+    private static IntPtr GetForegroundWindow() => (IntPtr)PInvoke.GetForegroundWindow();
 
-    [DllImport("user32.dll")]
-    private static extern bool SetForegroundWindow(IntPtr hWnd);
+    private static bool SetForegroundWindow(IntPtr hWnd) => PInvoke.SetForegroundWindow((HWND)hWnd);
 
-    [DllImport("user32.dll", SetLastError = true)]
-    private static extern bool RegisterRawInputDevices(RawInputDevice[] devices, uint numDevices, uint size);
+    private static unsafe bool RegisterRawInputDevices(RawInputDevice[] devices, uint numDevices, uint size)
+    {
+        fixed (RawInputDevice* pDevices = devices)
+        {
+            return PInvoke.RegisterRawInputDevices((RAWINPUTDEVICE*)pDevices, numDevices, size);
+        }
+    }
 
-    [DllImport("user32.dll", SetLastError = true)]
-    private static extern uint GetRawInputData(IntPtr hRawInput, uint command, IntPtr data, ref uint size,
-        uint sizeHeader);
+    private static unsafe uint GetRawInputData(IntPtr hRawInput, uint command, IntPtr data, ref uint size,
+        uint sizeHeader)
+    {
+        fixed (uint* pSize = &size)
+        {
+            return PInvoke.GetRawInputData((HRAWINPUT)hRawInput, (RAW_INPUT_DATA_COMMAND_FLAGS)command, (void*)data, pSize, sizeHeader);
+        }
+    }
 
-    [DllImport("user32.dll", EntryPoint = "GetWindowLongPtrW")]
-    private static extern IntPtr GetWindowLongPtr64(IntPtr hWnd, int nIndex);
+    private static IntPtr GetWindowLongPtr64(IntPtr hWnd, int nIndex) =>
+        (IntPtr)PInvoke.GetWindowLongPtrW((HWND)hWnd, (WINDOW_LONG_PTR_INDEX)nIndex);
 
-    [DllImport("user32.dll", EntryPoint = "GetWindowLongW")]
-    private static extern int GetWindowLong32(IntPtr hWnd, int nIndex);
+    private static int GetWindowLong32(IntPtr hWnd, int nIndex) =>
+        PInvoke.GetWindowLongW((HWND)hWnd, (WINDOW_LONG_PTR_INDEX)nIndex);
 
-    [DllImport("user32.dll", EntryPoint = "SetWindowLongPtrW")]
-    private static extern IntPtr SetWindowLongPtr64(IntPtr hWnd, int nIndex, IntPtr dwNewLong);
+    private static IntPtr SetWindowLongPtr64(IntPtr hWnd, int nIndex, IntPtr dwNewLong) =>
+        (IntPtr)PInvoke.SetWindowLongPtrW((HWND)hWnd, (WINDOW_LONG_PTR_INDEX)nIndex, (nint)dwNewLong);
 
-    [DllImport("user32.dll", EntryPoint = "SetWindowLongW")]
-    private static extern int SetWindowLong32(IntPtr hWnd, int nIndex, int dwNewLong);
+    private static int SetWindowLong32(IntPtr hWnd, int nIndex, int dwNewLong) =>
+        PInvoke.SetWindowLongW((HWND)hWnd, (WINDOW_LONG_PTR_INDEX)nIndex, dwNewLong);
 
-    [DllImport("user32.dll", EntryPoint = "SetClassLongPtrW")]
-    private static extern IntPtr SetClassLongPtr64(IntPtr hWnd, int nIndex, IntPtr dwNewLong);
+    private static IntPtr SetClassLongPtr64(IntPtr hWnd, int nIndex, IntPtr dwNewLong) =>
+        unchecked((nint)PInvoke.SetClassLongPtrW((HWND)hWnd, (GET_CLASS_LONG_INDEX)nIndex, (nint)dwNewLong));
 
-    [DllImport("user32.dll", EntryPoint = "SetClassLongW")]
-    private static extern int SetClassLong32(IntPtr hWnd, int nIndex, int dwNewLong);
+    private static int SetClassLong32(IntPtr hWnd, int nIndex, int dwNewLong) =>
+        unchecked((int)PInvoke.SetClassLongW((HWND)hWnd, (GET_CLASS_LONG_INDEX)nIndex, dwNewLong));
 
-    [DllImport("user32.dll", EntryPoint = "CallWindowProcW")]
-    private static extern IntPtr CallWindowProc(IntPtr lpPrevWndFunc, IntPtr hWnd, uint msg, IntPtr wParam,
-        IntPtr lParam);
+    private static unsafe IntPtr CallWindowProc(IntPtr lpPrevWndFunc, IntPtr hWnd, uint msg, IntPtr wParam,
+        IntPtr lParam) =>
+        (IntPtr)PInvoke.CallWindowProcW(
+            (delegate* unmanaged[Stdcall]<HWND, uint, WPARAM, LPARAM, LRESULT>)lpPrevWndFunc, (HWND)hWnd, msg,
+            (WPARAM)(nuint)wParam, (LPARAM)lParam);
 
-    [DllImport("user32.dll", EntryPoint = "DefWindowProcW")]
-    private static extern IntPtr DefWindowProc(IntPtr hWnd, uint msg, IntPtr wParam, IntPtr lParam);
+    private static IntPtr DefWindowProc(IntPtr hWnd, uint msg, IntPtr wParam, IntPtr lParam) =>
+        (IntPtr)PInvoke.DefWindowProcW((HWND)hWnd, msg, (WPARAM)(nuint)wParam, (LPARAM)lParam);
 
     private static IntPtr GetWindowLongPtr(IntPtr hWnd, int nIndex)
         => IntPtr.Size == 8 ? GetWindowLongPtr64(hWnd, nIndex) : new IntPtr(GetWindowLong32(hWnd, nIndex));
@@ -698,42 +751,54 @@ public sealed partial class RemoteSessionWindow : Window
             ? SetClassLongPtr64(hWnd, nIndex, dwNewLong)
             : new IntPtr(SetClassLong32(hWnd, nIndex, dwNewLong.ToInt32()));
 
-    [DllImport("user32.dll", CharSet = CharSet.Unicode, SetLastError = true)]
-    private static extern IntPtr SetWindowsHookEx(int idHook, LowLevelKeyboardProc lpfn, IntPtr hMod, uint dwThreadId);
+    private static unsafe IntPtr SetWindowsHookEx(int idHook, LowLevelKeyboardProc lpfn, IntPtr hMod, uint dwThreadId)
+    {
+        IntPtr result = (IntPtr)PInvoke.SetWindowsHookExW(
+            (WINDOWS_HOOK_ID)idHook,
+            (delegate* unmanaged[Stdcall]<int, WPARAM, LPARAM, LRESULT>)Marshal.GetFunctionPointerForDelegate(lpfn),
+            (HINSTANCE)hMod, dwThreadId);
+        GC.KeepAlive(lpfn);
+        return result;
+    }
 
-    [DllImport("user32.dll", SetLastError = true)]
-    private static extern bool UnhookWindowsHookEx(IntPtr hhk);
+    private static bool UnhookWindowsHookEx(IntPtr hhk) => PInvoke.UnhookWindowsHookEx((HHOOK)hhk);
 
-    [DllImport("user32.dll")]
-    private static extern IntPtr CallNextHookEx(IntPtr hhk, int nCode, IntPtr wParam, IntPtr lParam);
+    private static IntPtr CallNextHookEx(IntPtr hhk, int nCode, IntPtr wParam, IntPtr lParam) =>
+        (IntPtr)PInvoke.CallNextHookEx((HHOOK)hhk, nCode, (WPARAM)(nuint)wParam, (LPARAM)lParam);
 
-    [DllImport("kernel32.dll", CharSet = CharSet.Unicode)]
-    private static extern IntPtr GetModuleHandle(string? moduleName);
+    private static unsafe IntPtr GetModuleHandle(string? moduleName)
+    {
+        fixed (char* pModuleName = moduleName)
+        {
+            return (IntPtr)PInvoke.GetModuleHandleW(new PCWSTR(pModuleName));
+        }
+    }
 
-    [DllImport("user32.dll")]
-    private static extern uint GetDpiForWindow(IntPtr hwnd);
+    private static uint GetDpiForWindow(IntPtr hwnd) => PInvoke.GetDpiForWindow((HWND)hwnd);
 
-    [DllImport("user32.dll")]
-    private static extern bool GetWindowRect(IntPtr hWnd, out NativeRect lpRect);
+    private static unsafe bool GetWindowRect(IntPtr hWnd, out NativeRect lpRect)
+    {
+        lpRect = default;
+        fixed (NativeRect* pLpRect = &lpRect)
+        {
+            return PInvoke.GetWindowRect((HWND)hWnd, (RECT*)pLpRect);
+        }
+    }
 
-    [DllImport("user32.dll")]
-    private static extern bool GetClientRect(IntPtr hWnd, out NativeRect lpRect);
+    private static unsafe bool GetClientRect(IntPtr hWnd, out NativeRect lpRect)
+    {
+        lpRect = default;
+        fixed (NativeRect* pLpRect = &lpRect)
+        {
+            return PInvoke.GetClientRect((HWND)hWnd, (RECT*)pLpRect);
+        }
+    }
 
-    [DllImport("user32.dll")]
-    private static extern bool SetWindowPos(IntPtr hWnd, IntPtr hWndInsertAfter, int X, int Y, int cx, int cy,
-        uint uFlags);
+    private static bool SetWindowPos(IntPtr hWnd, IntPtr hWndInsertAfter, int X, int Y, int cx, int cy,
+        uint uFlags) =>
+        PInvoke.SetWindowPos((HWND)hWnd, (HWND)hWndInsertAfter, X, Y, cx, cy, (SET_WINDOW_POS_FLAGS)uFlags);
 
-    [DllImport("winmm.dll")]
-    private static extern uint timeBeginPeriod(uint uPeriod);
+    private static bool AddClipboardFormatListener(IntPtr hwnd) => PInvoke.AddClipboardFormatListener((HWND)hwnd);
 
-    [DllImport("winmm.dll")]
-    private static extern uint timeEndPeriod(uint uPeriod);
-
-    [DllImport("user32.dll", SetLastError = true)]
-    [return: MarshalAs(UnmanagedType.Bool)]
-    private static extern bool AddClipboardFormatListener(IntPtr hwnd);
-
-    [DllImport("user32.dll", SetLastError = true)]
-    [return: MarshalAs(UnmanagedType.Bool)]
-    private static extern bool RemoveClipboardFormatListener(IntPtr hwnd);
+    private static bool RemoveClipboardFormatListener(IntPtr hwnd) => PInvoke.RemoveClipboardFormatListener((HWND)hwnd);
 }

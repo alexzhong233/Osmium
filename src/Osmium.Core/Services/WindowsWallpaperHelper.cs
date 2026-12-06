@@ -3,6 +3,8 @@ using System.Runtime.InteropServices.WindowsRuntime;
 using Microsoft.Win32;
 using Windows.Graphics.Imaging;
 using Windows.Storage.Streams;
+using Windows.Win32;
+using Windows.Win32.UI.WindowsAndMessaging;
 
 namespace Osmium.Core.Services;
 
@@ -289,11 +291,17 @@ public static class WindowsWallpaperHelper
         }
     }
 
-    [DllImport("user32.dll", CharSet = CharSet.Unicode, SetLastError = true)]
-    [return: MarshalAs(UnmanagedType.Bool)]
-    private static extern bool SystemParametersInfoW(
+    private static unsafe bool SystemParametersInfoW(
         uint uiAction,
         uint uiParam,
-        [Out] char[] pvParam,
-        uint fWinIni);
+        char[] pvParam,
+        uint fWinIni)
+    {
+        fixed (char* pPvParam = pvParam)
+        {
+            return PInvoke.SystemParametersInfoW(
+                (SYSTEM_PARAMETERS_INFO_ACTION)uiAction, uiParam, (void*)pPvParam,
+                (SYSTEM_PARAMETERS_INFO_UPDATE_FLAGS)fWinIni);
+        }
+    }
 }

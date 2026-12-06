@@ -4,6 +4,11 @@ using System.Runtime.InteropServices;
 using System.Text;
 using Windows.Graphics.Imaging;
 using Windows.Storage.Streams;
+using Windows.Win32;
+using Windows.Win32.Foundation;
+using Windows.Win32.System.Memory;
+using Windows.Win32.UI.Shell;
+using Windows.Win32.UI.WindowsAndMessaging;
 
 namespace Osmium.Core.Services;
 
@@ -26,7 +31,7 @@ public static class WindowsClipboardHelper
         get;
     } = Path.Combine(Path.GetTempPath(), "OsmiumFileTransfer");
 
-    public static uint GetSequenceNumber() => GetClipboardSequenceNumber();
+    public static uint GetSequenceNumber() => PInvoke.GetClipboardSequenceNumber();
 
     public static bool HasDropFiles() => IsClipboardFormatAvailable(CfHDrop);
 
@@ -185,7 +190,7 @@ public static class WindowsClipboardHelper
                 return false;
             }
 
-            onBeforeClose?.Invoke(GetClipboardSequenceNumber());
+            onBeforeClose?.Invoke(PInvoke.GetClipboardSequenceNumber());
             return true;
         }
         catch
@@ -257,7 +262,7 @@ public static class WindowsClipboardHelper
                 TryWriteFormatLocked(CfPng, pngBytes);
             }
 
-            onBeforeClose?.Invoke(GetClipboardSequenceNumber());
+            onBeforeClose?.Invoke(PInvoke.GetClipboardSequenceNumber());
             return true;
         }
         catch
@@ -505,7 +510,7 @@ public static class WindowsClipboardHelper
 
             if (result.Count == 0) return false;
             paths = result;
-            sequence = GetClipboardSequenceNumber();
+            sequence = PInvoke.GetClipboardSequenceNumber();
             return true;
         }
         catch
@@ -524,7 +529,7 @@ public static class WindowsClipboardHelper
         try
         {
             if (!EmptyClipboard() || !TryWriteFormatLocked(CfOsmiumFileOffer, [1])) return null;
-            uint sequence = GetClipboardSequenceNumber();
+            uint sequence = PInvoke.GetClipboardSequenceNumber();
             onBeforeClose(sequence);
             return sequence;
         }
@@ -540,8 +545,8 @@ public static class WindowsClipboardHelper
         if (!TryOpenClipboardForWrite(out IntPtr owner)) return;
         try
         {
-            if (GetClipboardSequenceNumber() == sequence && EmptyClipboard())
-                onBeforeClose(GetClipboardSequenceNumber());
+            if (PInvoke.GetClipboardSequenceNumber() == sequence && EmptyClipboard())
+                onBeforeClose(PInvoke.GetClipboardSequenceNumber());
         }
         finally
         {
@@ -582,7 +587,7 @@ public static class WindowsClipboardHelper
         if (!TryOpenClipboardForWrite(out IntPtr owner)) return false;
         try
         {
-            if (expectedSequence.HasValue && GetClipboardSequenceNumber() != expectedSequence.Value) return false;
+            if (expectedSequence.HasValue && PInvoke.GetClipboardSequenceNumber() != expectedSequence.Value) return false;
             if (!EmptyClipboard()) return false;
 
             IntPtr hDrop = GlobalAlloc(GmemMoveable | GmemZeroInit, (UIntPtr)totalBytes);
@@ -648,7 +653,7 @@ public static class WindowsClipboardHelper
                 }
             }
 
-            onBeforeClose?.Invoke(GetClipboardSequenceNumber());
+            onBeforeClose?.Invoke(PInvoke.GetClipboardSequenceNumber());
             return true;
         }
         catch
@@ -730,52 +735,64 @@ public static class WindowsClipboardHelper
         public int FWide;
     }
 
-    [DllImport("user32.dll", SetLastError = true)]
-    private static extern bool OpenClipboard(IntPtr hWndNewOwner);
+    private static bool OpenClipboard(IntPtr hWndNewOwner) => PInvoke.OpenClipboard((HWND)hWndNewOwner);
 
-    [DllImport("user32.dll", CharSet = CharSet.Unicode, ExactSpelling = true)]
-    private static extern IntPtr CreateWindowExW(uint exStyle, string className, string? name, uint style,
-        int x, int y, int width, int height, IntPtr parent, IntPtr menu, IntPtr instance, IntPtr parameter);
+    private static unsafe IntPtr CreateWindowExW(uint exStyle, string className, string? name, uint style,
+        int x, int y, int width, int height, IntPtr parent, IntPtr menu, IntPtr instance, IntPtr parameter)
+    {
+        fixed (char* pClassName = className)
+        fixed (char* pName = name)
+        {
+            return (IntPtr)PInvoke.CreateWindowExW(
+                (WINDOW_EX_STYLE)exStyle, new PCWSTR(pClassName), new PCWSTR(pName), (WINDOW_STYLE)style, x, y,
+                width, height, (HWND)parent, (HMENU)menu, (HINSTANCE)instance, (void*)parameter);
+        }
+    }
 
-    [DllImport("user32.dll")]
-    private static extern bool DestroyWindow(IntPtr window);
+    private static bool DestroyWindow(IntPtr window) => PInvoke.DestroyWindow((HWND)window);
 
-    [DllImport("user32.dll", SetLastError = true)]
-    private static extern bool CloseClipboard();
+    private static bool CloseClipboard() => PInvoke.CloseClipboard();
 
-    [DllImport("user32.dll", SetLastError = true)]
-    private static extern bool EmptyClipboard();
+    private static bool EmptyClipboard() => PInvoke.EmptyClipboard();
 
-    [DllImport("user32.dll")]
-    private static extern IntPtr GetClipboardData(uint uFormat);
+    private static IntPtr GetClipboardData(uint uFormat) => (IntPtr)PInvoke.GetClipboardData(uFormat);
 
-    [DllImport("user32.dll", SetLastError = true)]
-    private static extern IntPtr SetClipboardData(uint uFormat, IntPtr hMem);
+    private static IntPtr SetClipboardData(uint uFormat, IntPtr hMem) =>
+        (IntPtr)PInvoke.SetClipboardData(uFormat, (HANDLE)hMem);
 
-    [DllImport("user32.dll")]
-    private static extern bool IsClipboardFormatAvailable(uint format);
+    private static bool IsClipboardFormatAvailable(uint format) => PInvoke.IsClipboardFormatAvailable(format);
 
-    [DllImport("user32.dll")]
-    private static extern uint GetClipboardSequenceNumber();
+    private static unsafe uint RegisterClipboardFormatW(string lpszFormat)
+    {
+        fixed (char* pLpszFormat = lpszFormat)
+        {
+            return PInvoke.RegisterClipboardFormatW(new PCWSTR(pLpszFormat));
+        }
+    }
 
-    [DllImport("user32.dll", CharSet = CharSet.Unicode, SetLastError = true)]
-    private static extern uint RegisterClipboardFormatW(string lpszFormat);
+    private static unsafe uint DragQueryFileW(IntPtr hDrop, uint iFile, StringBuilder? lpszFile, uint cch)
+    {
+        char[] buffer = lpszFile is null ? [] : new char[checked((int)cch)];
+        fixed (char* pBuffer = buffer)
+        {
+            uint result = PInvoke.DragQueryFileW((HDROP)hDrop, iFile, new PWSTR(pBuffer), cch);
+            if (lpszFile is not null && result > 0)
+            {
+                lpszFile.Clear();
+                lpszFile.Append(buffer, 0, (int)result);
+            }
+            return result;
+        }
+    }
 
-    [DllImport("shell32.dll", CharSet = CharSet.Unicode)]
-    private static extern uint DragQueryFileW(IntPtr hDrop, uint iFile, StringBuilder? lpszFile, uint cch);
+    private static IntPtr GlobalAlloc(uint uFlags, UIntPtr dwBytes) =>
+        (IntPtr)PInvoke.GlobalAlloc((GLOBAL_ALLOC_FLAGS)uFlags, (nuint)dwBytes);
 
-    [DllImport("kernel32.dll", SetLastError = true)]
-    private static extern IntPtr GlobalAlloc(uint uFlags, UIntPtr dwBytes);
+    private static unsafe IntPtr GlobalLock(IntPtr hMem) => (IntPtr)PInvoke.GlobalLock((HGLOBAL)hMem);
 
-    [DllImport("kernel32.dll", SetLastError = true)]
-    private static extern IntPtr GlobalLock(IntPtr hMem);
+    private static bool GlobalUnlock(IntPtr hMem) => PInvoke.GlobalUnlock((HGLOBAL)hMem);
 
-    [DllImport("kernel32.dll", SetLastError = true)]
-    private static extern bool GlobalUnlock(IntPtr hMem);
+    private static IntPtr GlobalFree(IntPtr hMem) => (IntPtr)PInvoke.GlobalFree((HGLOBAL)hMem);
 
-    [DllImport("kernel32.dll", SetLastError = true)]
-    private static extern IntPtr GlobalFree(IntPtr hMem);
-
-    [DllImport("kernel32.dll")]
-    private static extern nuint GlobalSize(IntPtr hMem);
+    private static nuint GlobalSize(IntPtr hMem) => PInvoke.GlobalSize((HGLOBAL)hMem);
 }

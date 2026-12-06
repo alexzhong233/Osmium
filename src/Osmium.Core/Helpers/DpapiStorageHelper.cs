@@ -1,4 +1,7 @@
 using System.Runtime.InteropServices;
+using Windows.Win32;
+using Windows.Win32.Foundation;
+using Windows.Win32.Security.Cryptography;
 
 namespace Osmium.Core.Helpers;
 
@@ -14,28 +17,48 @@ public static class DpapiStorageHelper
     private const uint CryptProtectUiForbidden = 0x01;
     private const uint CryptProtectLocalMachine = 0x04;
 
-    [DllImport("crypt32.dll", SetLastError = true, CharSet = CharSet.Unicode)]
-    private static extern bool CryptProtectData(
+    private static unsafe bool CryptProtectData(
         in DataBlob dataIn,
         string? dataDescr,
         in DataBlob optionalEntropy,
         IntPtr reserved,
         IntPtr promptStruct,
         uint flags,
-        out DataBlob dataOut);
+        out DataBlob dataOut)
+    {
+        dataOut = default;
+        fixed (DataBlob* pDataIn = &dataIn)
+        fixed (char* pDataDescr = dataDescr)
+        fixed (DataBlob* pOptionalEntropy = &optionalEntropy)
+        fixed (DataBlob* pDataOut = &dataOut)
+        {
+            return PInvoke.CryptProtectData(
+                (CRYPT_INTEGER_BLOB*)pDataIn, new PCWSTR(pDataDescr), (CRYPT_INTEGER_BLOB*)pOptionalEntropy,
+                (void*)reserved, (CRYPTPROTECT_PROMPTSTRUCT*)promptStruct, flags, (CRYPT_INTEGER_BLOB*)pDataOut);
+        }
+    }
 
-    [DllImport("crypt32.dll", SetLastError = true, CharSet = CharSet.Unicode)]
-    private static extern bool CryptUnprotectData(
+    private static unsafe bool CryptUnprotectData(
         in DataBlob dataIn,
         IntPtr dataDescr,
         in DataBlob optionalEntropy,
         IntPtr reserved,
         IntPtr promptStruct,
         uint flags,
-        out DataBlob dataOut);
+        out DataBlob dataOut)
+    {
+        dataOut = default;
+        fixed (DataBlob* pDataIn = &dataIn)
+        fixed (DataBlob* pOptionalEntropy = &optionalEntropy)
+        fixed (DataBlob* pDataOut = &dataOut)
+        {
+            return PInvoke.CryptUnprotectData(
+                (CRYPT_INTEGER_BLOB*)pDataIn, (PWSTR*)dataDescr, (CRYPT_INTEGER_BLOB*)pOptionalEntropy,
+                (void*)reserved, (CRYPTPROTECT_PROMPTSTRUCT*)promptStruct, flags, (CRYPT_INTEGER_BLOB*)pDataOut);
+        }
+    }
 
-    [DllImport("kernel32.dll")]
-    private static extern IntPtr LocalFree(IntPtr hMem);
+    private static IntPtr LocalFree(IntPtr hMem) => (IntPtr)PInvoke.LocalFree((HLOCAL)hMem);
 
     public static unsafe byte[]? ProtectBytes(byte[] plain, byte[] entropy, string description, bool localMachineScope)
     {

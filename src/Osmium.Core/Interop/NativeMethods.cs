@@ -1,4 +1,6 @@
+using System.Runtime.CompilerServices;
 using System.Runtime.InteropServices;
+using System.Runtime.InteropServices.Marshalling;
 
 namespace Osmium.Core.Interop;
 
@@ -399,56 +401,67 @@ public struct OsmiumAdvancedTuning
     public int HostCaptureMode;
 }
 
-public static class NativeMethods
+public static partial class NativeMethods
 {
     private const string DllName = "OsmiumEngine.dll";
 
-    [DllImport(DllName, CallingConvention = CallingConvention.Cdecl)]
-    public static extern int Osmium_Init(
-        [MarshalAs(UnmanagedType.LPUTF8Str)] string? gameControllerDbPath,
-        OsmiumLogDelegate? logCallback);
+    public static int Osmium_Init(
+        string? gameControllerDbPath,
+        OsmiumLogDelegate? logCallback) =>
+        InitBinding.Value(gameControllerDbPath, logCallback);
 
-    [DllImport(DllName, CallingConvention = CallingConvention.Cdecl)]
-    public static extern void Osmium_Shutdown();
+    [LibraryImport(DllName)]
+    [UnmanagedCallConv(CallConvs = [typeof(CallConvCdecl)])]
+    public static partial void Osmium_Shutdown();
 
-    [DllImport(DllName, CallingConvention = CallingConvention.Cdecl)]
-    public static extern int Osmium_ProbeCapabilities(out OsmiumCapabilities outCaps);
+    public static int Osmium_ProbeCapabilities(out OsmiumCapabilities outCaps) =>
+        ProbeCapabilitiesBinding.Value(out outCaps);
 
-    [DllImport(DllName, CallingConvention = CallingConvention.Cdecl)]
-    public static extern int Osmium_EnumDisplays([Out] OsmiumDisplayInfo[] outDisplays, int maxCount);
+    [LibraryImport(DllName)]
+    [UnmanagedCallConv(CallConvs = [typeof(CallConvCdecl)])]
+    public static partial int Osmium_EnumDisplays([Out, MarshalUsing(CountElementName = nameof(maxCount))] OsmiumDisplayInfo[] outDisplays, int maxCount);
 
-    [DllImport(DllName, CallingConvention = CallingConvention.Cdecl)]
-    public static extern int Osmium_EnumMicDevices([Out] OsmiumAudioDeviceInfo[] outDevices, int maxCount);
+    [LibraryImport(DllName)]
+    [UnmanagedCallConv(CallConvs = [typeof(CallConvCdecl)])]
+    public static partial int Osmium_EnumMicDevices([Out, MarshalUsing(CountElementName = nameof(maxCount))] OsmiumAudioDeviceInfo[] outDevices, int maxCount);
 
-    [DllImport(DllName, CallingConvention = CallingConvention.Cdecl)]
-    public static extern int Osmium_EnumGpus([Out] OsmiumGpuInfo[] outGpus, int maxCount);
+    [LibraryImport(DllName)]
+    [UnmanagedCallConv(CallConvs = [typeof(CallConvCdecl)])]
+    public static partial int Osmium_EnumGpus([Out, MarshalUsing(CountElementName = nameof(maxCount))] OsmiumGpuInfo[] outGpus, int maxCount);
 
-    [DllImport(DllName, CallingConvention = CallingConvention.Cdecl)]
-    public static extern int Osmium_GetDriverStatus(
+    [LibraryImport(DllName)]
+    [UnmanagedCallConv(CallConvs = [typeof(CallConvCdecl)])]
+    public static partial int Osmium_GetDriverStatus(
         out int outHasUsbIp,
         out int outIsElevated,
         out int outIsSystem);
 
-    [DllImport(DllName, CallingConvention = CallingConvention.Cdecl)]
-    public static extern int Osmium_InstallVirtualDrivers();
+    [LibraryImport(DllName)]
+    [UnmanagedCallConv(CallConvs = [typeof(CallConvCdecl)])]
+    public static partial int Osmium_InstallVirtualDrivers();
 
-    [DllImport(DllName, CallingConvention = CallingConvention.Cdecl)]
-    public static extern int Osmium_UninstallVirtualDrivers();
+    [LibraryImport(DllName)]
+    [UnmanagedCallConv(CallConvs = [typeof(CallConvCdecl)])]
+    public static partial int Osmium_UninstallVirtualDrivers();
 
-    [DllImport(DllName, CallingConvention = CallingConvention.Cdecl)]
-    public static extern int Osmium_GetVirtualDisplayDriverStatus(
+    [LibraryImport(DllName)]
+    [UnmanagedCallConv(CallConvs = [typeof(CallConvCdecl)])]
+    public static partial int Osmium_GetVirtualDisplayDriverStatus(
         out int outInstalled,
         out int outReady,
         out int outActiveCount);
 
-    [DllImport(DllName, CallingConvention = CallingConvention.Cdecl)]
-    public static extern int Osmium_InstallVirtualDisplayDriver();
+    [LibraryImport(DllName)]
+    [UnmanagedCallConv(CallConvs = [typeof(CallConvCdecl)])]
+    public static partial int Osmium_InstallVirtualDisplayDriver();
 
-    [DllImport(DllName, CallingConvention = CallingConvention.Cdecl)]
-    public static extern int Osmium_UninstallVirtualDisplayDriver();
+    [LibraryImport(DllName)]
+    [UnmanagedCallConv(CallConvs = [typeof(CallConvCdecl)])]
+    public static partial int Osmium_UninstallVirtualDisplayDriver();
 
-    [DllImport(DllName, CallingConvention = CallingConvention.Cdecl)]
-    public static extern int Osmium_PlugVirtualDisplay(
+    [LibraryImport(DllName)]
+    [UnmanagedCallConv(CallConvs = [typeof(CallConvCdecl)])]
+    public static partial int Osmium_PlugVirtualDisplay(
         int width,
         int height,
         int refreshHz,
@@ -456,60 +469,73 @@ public static class NativeMethods
         int physicalHeightMm,
         out OsmiumVirtualDisplayInfo outInfo);
 
-    [DllImport(DllName, CallingConvention = CallingConvention.Cdecl)]
-    public static extern int Osmium_UnplugVirtualDisplay(uint slotId);
+    [LibraryImport(DllName)]
+    [UnmanagedCallConv(CallConvs = [typeof(CallConvCdecl)])]
+    public static partial int Osmium_UnplugVirtualDisplay(uint slotId);
 
-    [DllImport(DllName, CallingConvention = CallingConvention.Cdecl)]
-    public static extern void Osmium_UnplugAllVirtualDisplays();
+    [LibraryImport(DllName)]
+    [UnmanagedCallConv(CallConvs = [typeof(CallConvCdecl)])]
+    public static partial void Osmium_UnplugAllVirtualDisplays();
 
-    [DllImport(DllName, CallingConvention = CallingConvention.Cdecl)]
-    public static extern int Osmium_RunSystemService();
+    [LibraryImport(DllName)]
+    [UnmanagedCallConv(CallConvs = [typeof(CallConvCdecl)])]
+    public static partial int Osmium_RunSystemService();
 
-    [DllImport(DllName, CallingConvention = CallingConvention.Cdecl)]
-    public static extern int Osmium_RunOneShotSasService();
+    [LibraryImport(DllName)]
+    [UnmanagedCallConv(CallConvs = [typeof(CallConvCdecl)])]
+    public static partial int Osmium_RunOneShotSasService();
 
-    [DllImport(DllName, CallingConvention = CallingConvention.Cdecl)]
-    public static extern int Osmium_RunInputAgent();
+    [LibraryImport(DllName)]
+    [UnmanagedCallConv(CallConvs = [typeof(CallConvCdecl)])]
+    public static partial int Osmium_RunInputAgent();
 
-    [DllImport(DllName, CallingConvention = CallingConvention.Cdecl)]
-    public static extern int Osmium_InstallSystemService();
+    [LibraryImport(DllName)]
+    [UnmanagedCallConv(CallConvs = [typeof(CallConvCdecl)])]
+    public static partial int Osmium_InstallSystemService();
 
-    [DllImport(DllName, CallingConvention = CallingConvention.Cdecl)]
-    public static extern int Osmium_UninstallSystemService();
+    [LibraryImport(DllName)]
+    [UnmanagedCallConv(CallConvs = [typeof(CallConvCdecl)])]
+    public static partial int Osmium_UninstallSystemService();
 
-    [DllImport(DllName, CallingConvention = CallingConvention.Cdecl)]
-    public static extern int Osmium_IsSystemServiceRunning();
+    [LibraryImport(DllName)]
+    [UnmanagedCallConv(CallConvs = [typeof(CallConvCdecl)])]
+    public static partial int Osmium_IsSystemServiceRunning();
 
-    [DllImport(DllName, CallingConvention = CallingConvention.Cdecl)]
-    public static extern int Osmium_GetConnectedGamepads([Out] OsmiumGamepadInfo[] outGamepads, int maxCount);
+    public static int Osmium_GetConnectedGamepads(OsmiumGamepadInfo[] outGamepads, int maxCount) =>
+        GetConnectedGamepadsBinding.Value(outGamepads, maxCount);
 
-    [DllImport(DllName, CallingConvention = CallingConvention.Cdecl)]
-    public static extern int Osmium_PollGamepadState(int joystickIndex, out OsmiumGamepadLiveState outState);
+    [LibraryImport(DllName)]
+    [UnmanagedCallConv(CallConvs = [typeof(CallConvCdecl)])]
+    public static partial int Osmium_PollGamepadState(int joystickIndex, out OsmiumGamepadLiveState outState);
 
-    [DllImport(DllName, CallingConvention = CallingConvention.Cdecl)]
-    public static extern int Osmium_AddGamepadMapping(
-        [MarshalAs(UnmanagedType.LPUTF8Str)] string mappingString);
+    [LibraryImport(DllName, StringMarshalling = StringMarshalling.Utf8)]
+    [UnmanagedCallConv(CallConvs = [typeof(CallConvCdecl)])]
+    public static partial int Osmium_AddGamepadMapping(
+        string mappingString);
 
-    [DllImport(DllName, CallingConvention = CallingConvention.Cdecl, CharSet = CharSet.Ansi)]
-    public static extern int Osmium_CreateTransport(
+    public static int Osmium_CreateTransport(
         string? stunHost,
         ushort stunPort,
         out IntPtr outTransport,
         System.Text.StringBuilder outLocalCandidatesJson,
-        int jsonBufLen);
+        int jsonBufLen) =>
+        CreateTransportBinding.Value(stunHost, stunPort, out outTransport, outLocalCandidatesJson, jsonBufLen);
 
-    [DllImport(DllName, CallingConvention = CallingConvention.Cdecl)]
-    public static extern int Osmium_CreateLocalTransport(
-        out IntPtr outTransport, System.Text.StringBuilder outLocalCandidatesJson, int jsonBufLen);
+    public static int Osmium_CreateLocalTransport(
+        out IntPtr outTransport, System.Text.StringBuilder outLocalCandidatesJson, int jsonBufLen) =>
+        CreateLocalTransportBinding.Value(out outTransport, outLocalCandidatesJson, jsonBufLen);
 
-    [DllImport(DllName, CallingConvention = CallingConvention.Cdecl)]
-    public static extern void Osmium_SetNatPunchConservative(int enabled);
+    [LibraryImport(DllName)]
+    [UnmanagedCallConv(CallConvs = [typeof(CallConvCdecl)])]
+    public static partial void Osmium_SetNatPunchConservative(int enabled);
 
-    [DllImport(DllName, CallingConvention = CallingConvention.Cdecl)]
-    public static extern void Osmium_SetAdvancedTuning(in OsmiumAdvancedTuning tuning);
+    [LibraryImport(DllName)]
+    [UnmanagedCallConv(CallConvs = [typeof(CallConvCdecl)])]
+    public static partial void Osmium_SetAdvancedTuning(in OsmiumAdvancedTuning tuning);
 
-    [DllImport(DllName, CallingConvention = CallingConvention.Cdecl, CharSet = CharSet.Ansi)]
-    public static extern void Osmium_ConfigureTransportP2pUpgrade(
+    [LibraryImport(DllName, StringMarshalling = StringMarshalling.Custom, StringMarshallingCustomType = typeof(AnsiStringMarshaller))]
+    [UnmanagedCallConv(CallConvs = [typeof(CallConvCdecl)])]
+    public static partial void Osmium_ConfigureTransportP2pUpgrade(
         IntPtr transport,
         int enabled,
         string? stunHost,
@@ -517,23 +543,319 @@ public static class NativeMethods
         int initialDelayMs,
         int intervalMs);
 
-    [DllImport(DllName, CallingConvention = CallingConvention.Cdecl)]
-    public static extern int Osmium_GetTransportRoute(IntPtr transport);
+    [LibraryImport(DllName)]
+    [UnmanagedCallConv(CallConvs = [typeof(CallConvCdecl)])]
+    public static partial int Osmium_GetTransportRoute(IntPtr transport);
 
-    [DllImport(DllName, CallingConvention = CallingConvention.Cdecl)]
-    public static extern int Osmium_GetDirectRecoveryState(IntPtr transport);
+    [LibraryImport(DllName)]
+    [UnmanagedCallConv(CallConvs = [typeof(CallConvCdecl)])]
+    public static partial int Osmium_GetDirectRecoveryState(IntPtr transport);
 
-    [DllImport(DllName, CallingConvention = CallingConvention.Cdecl)]
-    public static extern void Osmium_SetTransportPunchHint(IntPtr transport, int punchDelayMs, int samePublicNetwork);
+    [LibraryImport(DllName)]
+    [UnmanagedCallConv(CallConvs = [typeof(CallConvCdecl)])]
+    public static partial void Osmium_SetTransportPunchHint(IntPtr transport, int punchDelayMs, int samePublicNetwork);
 
-    [DllImport(DllName, CallingConvention = CallingConvention.Cdecl)]
-    public static extern void Osmium_CloseTransport(IntPtr transport);
+    [LibraryImport(DllName)]
+    [UnmanagedCallConv(CallConvs = [typeof(CallConvCdecl)])]
+    public static partial void Osmium_CloseTransport(IntPtr transport);
 
-    [DllImport(DllName, CallingConvention = CallingConvention.Cdecl)]
-    public static extern void Osmium_DestroyTransport(IntPtr transport);
+    [LibraryImport(DllName)]
+    [UnmanagedCallConv(CallConvs = [typeof(CallConvCdecl)])]
+    public static partial void Osmium_DestroyTransport(IntPtr transport);
 
-    [DllImport(DllName, CallingConvention = CallingConvention.Cdecl, CharSet = CharSet.Ansi)]
-    public static extern int Osmium_ConnectPeerP2P(
+    public static int Osmium_ConnectPeerP2P(
+        IntPtr transport,
+        byte[] sessionToken16,
+        int localRole,
+        string peerCandidatesJson,
+        int punchTimeoutMs,
+        out int outTransportRoute,
+        System.Text.StringBuilder outActiveEndpoint,
+        int endpointBufLen) =>
+        ConnectPeerP2PBinding.Value(transport, sessionToken16, localRole, peerCandidatesJson, punchTimeoutMs, out outTransportRoute, outActiveEndpoint, endpointBufLen);
+
+    public static int Osmium_EnableTransportRelay(
+        IntPtr transport,
+        byte[] sessionToken16,
+        int localRole,
+        OsmiumRelaySendDelegate onSendRelay,
+        string? relayEndpointLabel) =>
+        EnableTransportRelayBinding.Value(transport, sessionToken16, localRole, onSendRelay, relayEndpointLabel);
+
+    [LibraryImport(DllName)]
+    [UnmanagedCallConv(CallConvs = [typeof(CallConvCdecl)])]
+    public static partial int Osmium_PushTransportRelayPacket(
+        IntPtr transport,
+        byte[] data,
+        int length);
+
+    [LibraryImport(DllName)]
+    [UnmanagedCallConv(CallConvs = [typeof(CallConvCdecl)])]
+    public static partial int Osmium_PushTransportRelayBatch(
+        IntPtr transport,
+        byte[] batchData,
+        int batchLength);
+
+    [LibraryImport(DllName)]
+    [UnmanagedCallConv(CallConvs = [typeof(CallConvCdecl)])]
+    public static partial int Osmium_SetTransportKey(IntPtr transport, byte[] aesKey32);
+
+    [LibraryImport(DllName)]
+    [UnmanagedCallConv(CallConvs = [typeof(CallConvCdecl)])]
+    public static partial int Osmium_SetTransportEncryption(IntPtr transport, int enableEncryption);
+
+    [LibraryImport(DllName)]
+    [UnmanagedCallConv(CallConvs = [typeof(CallConvCdecl)])]
+    public static partial int Osmium_SetTransportKcpEnabled(IntPtr transport, int enableKcp);
+
+    [LibraryImport(DllName)]
+    [UnmanagedCallConv(CallConvs = [typeof(CallConvCdecl)])]
+    public static partial int Osmium_TransportGetKcpWaitSnd(IntPtr transport);
+
+    [LibraryImport(DllName)]
+    [UnmanagedCallConv(CallConvs = [typeof(CallConvCdecl)])]
+    public static partial int Osmium_TransportSendPacket(
+        IntPtr transport,
+        byte packetType,
+        byte[]? payload,
+        int payloadLen);
+
+    [LibraryImport(DllName)]
+    [UnmanagedCallConv(CallConvs = [typeof(CallConvCdecl)])]
+    public static partial int Osmium_TransportReceivePacket(
+        IntPtr transport,
+        out byte outPacketType,
+        [Out, MarshalUsing(CountElementName = nameof(maxPayloadLen))] byte[] outPayload,
+        int maxPayloadLen,
+        int timeoutMs,
+        out int outPayloadLen);
+
+    public static int Osmium_AuthenticateClient(
+        IntPtr transport,
+        byte[] authTag32,
+        in OsmiumClientConfig requestedProfile,
+        int timeoutMs) =>
+        AuthenticateClientBinding.Value(transport, authTag32, in requestedProfile, timeoutMs);
+
+    public static int Osmium_WaitClientAuthHost(
+        IntPtr transport,
+        byte[] expectedTempTag32,
+        byte[] expectedFixedTag32,
+        int hasFixedCode,
+        int timeoutMs,
+        out OsmiumClientConfig outNegotiatedProfile) =>
+        WaitClientAuthHostBinding.Value(transport, expectedTempTag32, expectedFixedTag32, hasFixedCode, timeoutMs, out outNegotiatedProfile);
+
+    public static int Osmium_StartHostSession(
+        IntPtr transport,
+        in OsmiumHostConfig config,
+        in OsmiumClientConfig negotiatedClientProfile,
+        in OsmiumHostCallbacks callbacks,
+        out IntPtr outHostHandle) =>
+        StartHostSessionBinding.Value(transport, in config, in negotiatedClientProfile, in callbacks, out outHostHandle);
+
+    [LibraryImport(DllName)]
+    [UnmanagedCallConv(CallConvs = [typeof(CallConvCdecl)])]
+    public static partial void Osmium_StopHostSession(IntPtr hostHandle);
+
+    [LibraryImport(DllName)]
+    [UnmanagedCallConv(CallConvs = [typeof(CallConvCdecl)])]
+    public static partial int Osmium_AttachHostAudioTransport(IntPtr hostHandle, IntPtr audioTransport);
+
+    [LibraryImport(DllName, StringMarshalling = StringMarshalling.Utf16)]
+    [UnmanagedCallConv(CallConvs = [typeof(CallConvCdecl)])]
+    public static partial void Osmium_HostAllowPrivacyScreen(IntPtr hostHandle, string? wallpaperPath);
+
+    [LibraryImport(DllName)]
+    [UnmanagedCallConv(CallConvs = [typeof(CallConvCdecl)])]
+    public static partial int Osmium_HostSendAuxData(IntPtr hostHandle, byte[] data, int length);
+
+    public static int Osmium_StartClientEmbedded(
+        IntPtr transport,
+        IntPtr swapChainPanelIUnknown,
+        int initialWidth,
+        int initialHeight,
+        float dpiScale,
+        in OsmiumClientConfig config,
+        in OsmiumClientCallbacks callbacks,
+        out IntPtr outClientHandle) =>
+        StartClientEmbeddedBinding.Value(transport, swapChainPanelIUnknown, initialWidth, initialHeight, dpiScale, in config, in callbacks, out outClientHandle);
+
+    [LibraryImport(DllName)]
+    [UnmanagedCallConv(CallConvs = [typeof(CallConvCdecl)])]
+    public static partial void Osmium_StopClientEmbedded(IntPtr clientHandle);
+
+    [LibraryImport(DllName)]
+    [UnmanagedCallConv(CallConvs = [typeof(CallConvCdecl)])]
+    public static partial int Osmium_AttachClientAudioTransport(IntPtr clientHandle, IntPtr audioTransport);
+
+    [LibraryImport(DllName)]
+    [UnmanagedCallConv(CallConvs = [typeof(CallConvCdecl)])]
+    public static partial void Osmium_ClientResize(IntPtr clientHandle, int width, int height, float dpiScale);
+
+    [LibraryImport(DllName)]
+    [UnmanagedCallConv(CallConvs = [typeof(CallConvCdecl)])]
+    public static partial void Osmium_ClientSetDisplayMode(IntPtr clientHandle, int mode);
+
+    [LibraryImport(DllName)]
+    [UnmanagedCallConv(CallConvs = [typeof(CallConvCdecl)])]
+    public static partial void Osmium_ClientSetViewPan(IntPtr clientHandle, float panX, float panY);
+
+    [LibraryImport(DllName)]
+    [UnmanagedCallConv(CallConvs = [typeof(CallConvCdecl)])]
+    public static partial void Osmium_ClientSetViewRotation(IntPtr clientHandle, int quarterTurns);
+
+    [LibraryImport(DllName)]
+    [UnmanagedCallConv(CallConvs = [typeof(CallConvCdecl)])]
+    public static partial void Osmium_ClientSwitchDisplay(IntPtr clientHandle, int displayIndex);
+
+    [LibraryImport(DllName)]
+    [UnmanagedCallConv(CallConvs = [typeof(CallConvCdecl)])]
+    public static partial void Osmium_ClientSetHostDisplaySetting(IntPtr clientHandle, uint displayToken,
+        int displayIndex, int setting, int value);
+
+    [LibraryImport(DllName)]
+    [UnmanagedCallConv(CallConvs = [typeof(CallConvCdecl)])]
+    public static partial void Osmium_ClientUpdateVideoParams(
+        IntPtr clientHandle,
+        int targetWidth,
+        int targetHeight,
+        int fps,
+        int bitrateKbps,
+        int enableHdr,
+        int enableYuv444);
+
+    [LibraryImport(DllName)]
+    [UnmanagedCallConv(CallConvs = [typeof(CallConvCdecl)])]
+    public static partial void Osmium_ClientSetMouseMode(IntPtr clientHandle, int mouseMode, int hideHostCursor);
+
+    public static void Osmium_ClientSetCursorShapeCallback(IntPtr clientHandle,
+        OsmiumClientCursorShapeDelegate? callback) =>
+        ClientSetCursorShapeCallbackBinding.Value(clientHandle, callback);
+
+    [LibraryImport(DllName, StringMarshalling = StringMarshalling.Utf8)]
+    [UnmanagedCallConv(CallConvs = [typeof(CallConvCdecl)])]
+    public static partial void Osmium_ClientSetVirtualAudio(
+        IntPtr clientHandle,
+        int virtualSpeaker,
+        int virtualMic,
+        string? localMicDeviceId);
+
+    [LibraryImport(DllName)]
+    [UnmanagedCallConv(CallConvs = [typeof(CallConvCdecl)])]
+    public static partial void Osmium_ClientSendSystemAction(IntPtr clientHandle, int action);
+
+    [LibraryImport(DllName)]
+    [UnmanagedCallConv(CallConvs = [typeof(CallConvCdecl)])]
+    public static partial void Osmium_ClientSendKey(IntPtr clientHandle, ushort vkCode, ushort scanCode, int isDown,
+        int isExtended);
+
+    [LibraryImport(DllName)]
+    [UnmanagedCallConv(CallConvs = [typeof(CallConvCdecl)])]
+    public static partial void Osmium_ClientSendMouseMove(IntPtr clientHandle, int isAbsolute, float xOrDeltaX,
+        float yOrDeltaY);
+
+    [LibraryImport(DllName)]
+    [UnmanagedCallConv(CallConvs = [typeof(CallConvCdecl)])]
+    public static partial void Osmium_ClientSendMouseButton(IntPtr clientHandle, byte button, int isDown);
+
+    [LibraryImport(DllName)]
+    [UnmanagedCallConv(CallConvs = [typeof(CallConvCdecl)])]
+    public static partial void Osmium_ClientReleaseHeldInput(IntPtr clientHandle, int includeKeys);
+
+    [LibraryImport(DllName)]
+    [UnmanagedCallConv(CallConvs = [typeof(CallConvCdecl)])]
+    public static partial void Osmium_ClientSendMouseWheel(IntPtr clientHandle, short deltaX, short deltaY);
+
+    [LibraryImport(DllName)]
+    [UnmanagedCallConv(CallConvs = [typeof(CallConvCdecl)])]
+    public static partial void Osmium_ClientPollInput(IntPtr clientHandle, int windowFocused);
+
+    [LibraryImport(DllName)]
+    [UnmanagedCallConv(CallConvs = [typeof(CallConvCdecl)])]
+    public static partial void Osmium_ClientSetOverlayVisible(IntPtr clientHandle, int visible);
+
+    [LibraryImport(DllName)]
+    [UnmanagedCallConv(CallConvs = [typeof(CallConvCdecl)])]
+    public static partial void Osmium_ClientSetVsync(IntPtr clientHandle, int enableVsync);
+
+    [LibraryImport(DllName)]
+    [UnmanagedCallConv(CallConvs = [typeof(CallConvCdecl)])]
+    public static partial void Osmium_ClientSetMute(IntPtr clientHandle, int muted);
+
+    /// <summary>
+    /// Local playback volume in [0, 1]. Applied on this machine only; the host
+    /// keeps capturing and sending audio unchanged.
+    /// </summary>
+    [LibraryImport(DllName)]
+    [UnmanagedCallConv(CallConvs = [typeof(CallConvCdecl)])]
+    public static partial void Osmium_ClientSetOutputVolume(IntPtr clientHandle, float volume);
+
+    [LibraryImport(DllName)]
+    [UnmanagedCallConv(CallConvs = [typeof(CallConvCdecl)])]
+    public static partial int Osmium_ClientSendAuxData(IntPtr clientHandle, byte[] data, int length);
+
+    public static int Osmium_RunClientSession(
+        IntPtr transport,
+        in OsmiumClientConfig config,
+        in OsmiumClientCallbacks callbacks) =>
+        RunClientSessionBinding.Value(transport, in config, in callbacks);
+
+    [LibraryImport(DllName)]
+    [UnmanagedCallConv(CallConvs = [typeof(CallConvCdecl)])]
+    public static partial void Osmium_StopClientSession();
+
+    [LibraryImport(DllName)]
+    [UnmanagedCallConv(CallConvs = [typeof(CallConvCdecl)])]
+    public static partial void Osmium_ToggleClientOverlay();
+
+    // These exports use the runtime marshaler for legacy structs, callbacks, or writable strings.
+    private static readonly Lazy<IntPtr> EngineModule = new(() =>
+        NativeLibrary.Load(DllName, typeof(NativeMethods).Assembly, null));
+
+    private static T GetEngineExport<T>(string name) where T : Delegate =>
+        Marshal.GetDelegateForFunctionPointer<T>(NativeLibrary.GetExport(EngineModule.Value, name));
+
+    [UnmanagedFunctionPointer(CallingConvention.Cdecl)]
+    private delegate int InitExport(
+        [MarshalAs(UnmanagedType.LPUTF8Str)] string? gameControllerDbPath,
+        OsmiumLogDelegate? logCallback);
+
+    private static readonly Lazy<InitExport> InitBinding =
+        new(() => GetEngineExport<InitExport>(nameof(Osmium_Init)));
+
+    [UnmanagedFunctionPointer(CallingConvention.Cdecl)]
+    private delegate int ProbeCapabilitiesExport(out OsmiumCapabilities outCaps);
+
+    private static readonly Lazy<ProbeCapabilitiesExport> ProbeCapabilitiesBinding =
+        new(() => GetEngineExport<ProbeCapabilitiesExport>(nameof(Osmium_ProbeCapabilities)));
+
+    [UnmanagedFunctionPointer(CallingConvention.Cdecl)]
+    private delegate int GetConnectedGamepadsExport([Out] OsmiumGamepadInfo[] outGamepads, int maxCount);
+
+    private static readonly Lazy<GetConnectedGamepadsExport> GetConnectedGamepadsBinding =
+        new(() => GetEngineExport<GetConnectedGamepadsExport>(nameof(Osmium_GetConnectedGamepads)));
+
+    [UnmanagedFunctionPointer(CallingConvention.Cdecl, CharSet = CharSet.Ansi)]
+    private delegate int CreateTransportExport(
+        string? stunHost,
+        ushort stunPort,
+        out IntPtr outTransport,
+        System.Text.StringBuilder outLocalCandidatesJson,
+        int jsonBufLen);
+
+    private static readonly Lazy<CreateTransportExport> CreateTransportBinding =
+        new(() => GetEngineExport<CreateTransportExport>(nameof(Osmium_CreateTransport)));
+
+    [UnmanagedFunctionPointer(CallingConvention.Cdecl)]
+    private delegate int CreateLocalTransportExport(
+        out IntPtr outTransport, System.Text.StringBuilder outLocalCandidatesJson, int jsonBufLen);
+
+    private static readonly Lazy<CreateLocalTransportExport> CreateLocalTransportBinding =
+        new(() => GetEngineExport<CreateLocalTransportExport>(nameof(Osmium_CreateLocalTransport)));
+
+    [UnmanagedFunctionPointer(CallingConvention.Cdecl, CharSet = CharSet.Ansi)]
+    private delegate int ConnectPeerP2PExport(
         IntPtr transport,
         byte[] sessionToken16,
         int localRole,
@@ -543,63 +865,32 @@ public static class NativeMethods
         System.Text.StringBuilder outActiveEndpoint,
         int endpointBufLen);
 
-    [DllImport(DllName, CallingConvention = CallingConvention.Cdecl, CharSet = CharSet.Ansi)]
-    public static extern int Osmium_EnableTransportRelay(
+    private static readonly Lazy<ConnectPeerP2PExport> ConnectPeerP2PBinding =
+        new(() => GetEngineExport<ConnectPeerP2PExport>(nameof(Osmium_ConnectPeerP2P)));
+
+    [UnmanagedFunctionPointer(CallingConvention.Cdecl, CharSet = CharSet.Ansi)]
+    private delegate int EnableTransportRelayExport(
         IntPtr transport,
         byte[] sessionToken16,
         int localRole,
         OsmiumRelaySendDelegate onSendRelay,
         string? relayEndpointLabel);
 
-    [DllImport(DllName, CallingConvention = CallingConvention.Cdecl)]
-    public static extern int Osmium_PushTransportRelayPacket(
-        IntPtr transport,
-        byte[] data,
-        int length);
+    private static readonly Lazy<EnableTransportRelayExport> EnableTransportRelayBinding =
+        new(() => GetEngineExport<EnableTransportRelayExport>(nameof(Osmium_EnableTransportRelay)));
 
-    [DllImport(DllName, CallingConvention = CallingConvention.Cdecl)]
-    public static extern int Osmium_PushTransportRelayBatch(
-        IntPtr transport,
-        byte[] batchData,
-        int batchLength);
-
-    [DllImport(DllName, CallingConvention = CallingConvention.Cdecl)]
-    public static extern int Osmium_SetTransportKey(IntPtr transport, byte[] aesKey32);
-
-    [DllImport(DllName, CallingConvention = CallingConvention.Cdecl)]
-    public static extern int Osmium_SetTransportEncryption(IntPtr transport, int enableEncryption);
-
-    [DllImport(DllName, CallingConvention = CallingConvention.Cdecl)]
-    public static extern int Osmium_SetTransportKcpEnabled(IntPtr transport, int enableKcp);
-
-    [DllImport(DllName, CallingConvention = CallingConvention.Cdecl)]
-    public static extern int Osmium_TransportGetKcpWaitSnd(IntPtr transport);
-
-    [DllImport(DllName, CallingConvention = CallingConvention.Cdecl)]
-    public static extern int Osmium_TransportSendPacket(
-        IntPtr transport,
-        byte packetType,
-        byte[]? payload,
-        int payloadLen);
-
-    [DllImport(DllName, CallingConvention = CallingConvention.Cdecl)]
-    public static extern int Osmium_TransportReceivePacket(
-        IntPtr transport,
-        out byte outPacketType,
-        byte[] outPayload,
-        int maxPayloadLen,
-        int timeoutMs,
-        out int outPayloadLen);
-
-    [DllImport(DllName, CallingConvention = CallingConvention.Cdecl)]
-    public static extern int Osmium_AuthenticateClient(
+    [UnmanagedFunctionPointer(CallingConvention.Cdecl)]
+    private delegate int AuthenticateClientExport(
         IntPtr transport,
         byte[] authTag32,
         in OsmiumClientConfig requestedProfile,
         int timeoutMs);
 
-    [DllImport(DllName, CallingConvention = CallingConvention.Cdecl)]
-    public static extern int Osmium_WaitClientAuthHost(
+    private static readonly Lazy<AuthenticateClientExport> AuthenticateClientBinding =
+        new(() => GetEngineExport<AuthenticateClientExport>(nameof(Osmium_AuthenticateClient)));
+
+    [UnmanagedFunctionPointer(CallingConvention.Cdecl)]
+    private delegate int WaitClientAuthHostExport(
         IntPtr transport,
         byte[] expectedTempTag32,
         byte[] expectedFixedTag32,
@@ -607,28 +898,22 @@ public static class NativeMethods
         int timeoutMs,
         out OsmiumClientConfig outNegotiatedProfile);
 
-    [DllImport(DllName, CallingConvention = CallingConvention.Cdecl)]
-    public static extern int Osmium_StartHostSession(
+    private static readonly Lazy<WaitClientAuthHostExport> WaitClientAuthHostBinding =
+        new(() => GetEngineExport<WaitClientAuthHostExport>(nameof(Osmium_WaitClientAuthHost)));
+
+    [UnmanagedFunctionPointer(CallingConvention.Cdecl)]
+    private delegate int StartHostSessionExport(
         IntPtr transport,
         in OsmiumHostConfig config,
         in OsmiumClientConfig negotiatedClientProfile,
         in OsmiumHostCallbacks callbacks,
         out IntPtr outHostHandle);
 
-    [DllImport(DllName, CallingConvention = CallingConvention.Cdecl)]
-    public static extern void Osmium_StopHostSession(IntPtr hostHandle);
+    private static readonly Lazy<StartHostSessionExport> StartHostSessionBinding =
+        new(() => GetEngineExport<StartHostSessionExport>(nameof(Osmium_StartHostSession)));
 
-    [DllImport(DllName, CallingConvention = CallingConvention.Cdecl)]
-    public static extern int Osmium_AttachHostAudioTransport(IntPtr hostHandle, IntPtr audioTransport);
-
-    [DllImport(DllName, CallingConvention = CallingConvention.Cdecl, CharSet = CharSet.Unicode, ExactSpelling = true)]
-    public static extern void Osmium_HostAllowPrivacyScreen(IntPtr hostHandle, string? wallpaperPath);
-
-    [DllImport(DllName, CallingConvention = CallingConvention.Cdecl)]
-    public static extern int Osmium_HostSendAuxData(IntPtr hostHandle, byte[] data, int length);
-
-    [DllImport(DllName, CallingConvention = CallingConvention.Cdecl)]
-    public static extern int Osmium_StartClientEmbedded(
+    [UnmanagedFunctionPointer(CallingConvention.Cdecl)]
+    private delegate int StartClientEmbeddedExport(
         IntPtr transport,
         IntPtr swapChainPanelIUnknown,
         int initialWidth,
@@ -638,106 +923,22 @@ public static class NativeMethods
         in OsmiumClientCallbacks callbacks,
         out IntPtr outClientHandle);
 
-    [DllImport(DllName, CallingConvention = CallingConvention.Cdecl)]
-    public static extern void Osmium_StopClientEmbedded(IntPtr clientHandle);
+    private static readonly Lazy<StartClientEmbeddedExport> StartClientEmbeddedBinding =
+        new(() => GetEngineExport<StartClientEmbeddedExport>(nameof(Osmium_StartClientEmbedded)));
 
-    [DllImport(DllName, CallingConvention = CallingConvention.Cdecl)]
-    public static extern int Osmium_AttachClientAudioTransport(IntPtr clientHandle, IntPtr audioTransport);
-
-    [DllImport(DllName, CallingConvention = CallingConvention.Cdecl)]
-    public static extern void Osmium_ClientResize(IntPtr clientHandle, int width, int height, float dpiScale);
-
-    [DllImport(DllName, CallingConvention = CallingConvention.Cdecl)]
-    public static extern void Osmium_ClientSetDisplayMode(IntPtr clientHandle, int mode);
-
-    [DllImport(DllName, CallingConvention = CallingConvention.Cdecl)]
-    public static extern void Osmium_ClientSetViewPan(IntPtr clientHandle, float panX, float panY);
-
-    [DllImport(DllName, CallingConvention = CallingConvention.Cdecl)]
-    public static extern void Osmium_ClientSetViewRotation(IntPtr clientHandle, int quarterTurns);
-
-    [DllImport(DllName, CallingConvention = CallingConvention.Cdecl)]
-    public static extern void Osmium_ClientSwitchDisplay(IntPtr clientHandle, int displayIndex);
-
-    [DllImport(DllName, CallingConvention = CallingConvention.Cdecl)]
-    public static extern void Osmium_ClientSetHostDisplaySetting(IntPtr clientHandle, uint displayToken,
-        int displayIndex, int setting, int value);
-
-    [DllImport(DllName, CallingConvention = CallingConvention.Cdecl)]
-    public static extern void Osmium_ClientUpdateVideoParams(
-        IntPtr clientHandle,
-        int targetWidth,
-        int targetHeight,
-        int fps,
-        int bitrateKbps,
-        int enableHdr,
-        int enableYuv444);
-
-    [DllImport(DllName, CallingConvention = CallingConvention.Cdecl)]
-    public static extern void Osmium_ClientSetMouseMode(IntPtr clientHandle, int mouseMode, int hideHostCursor);
-
-    [DllImport(DllName, CallingConvention = CallingConvention.Cdecl)]
-    public static extern void Osmium_ClientSetCursorShapeCallback(IntPtr clientHandle,
+    [UnmanagedFunctionPointer(CallingConvention.Cdecl)]
+    private delegate void ClientSetCursorShapeCallbackExport(IntPtr clientHandle,
         OsmiumClientCursorShapeDelegate? callback);
 
-    [DllImport(DllName, CallingConvention = CallingConvention.Cdecl)]
-    public static extern void Osmium_ClientSetVirtualAudio(
-        IntPtr clientHandle,
-        int virtualSpeaker,
-        int virtualMic,
-        [MarshalAs(UnmanagedType.LPUTF8Str)] string? localMicDeviceId);
+    private static readonly Lazy<ClientSetCursorShapeCallbackExport> ClientSetCursorShapeCallbackBinding =
+        new(() => GetEngineExport<ClientSetCursorShapeCallbackExport>(nameof(Osmium_ClientSetCursorShapeCallback)));
 
-    [DllImport(DllName, CallingConvention = CallingConvention.Cdecl)]
-    public static extern void Osmium_ClientSendSystemAction(IntPtr clientHandle, int action);
-
-    [DllImport(DllName, CallingConvention = CallingConvention.Cdecl)]
-    public static extern void Osmium_ClientSendKey(IntPtr clientHandle, ushort vkCode, ushort scanCode, int isDown,
-        int isExtended);
-
-    [DllImport(DllName, CallingConvention = CallingConvention.Cdecl)]
-    public static extern void Osmium_ClientSendMouseMove(IntPtr clientHandle, int isAbsolute, float xOrDeltaX,
-        float yOrDeltaY);
-
-    [DllImport(DllName, CallingConvention = CallingConvention.Cdecl)]
-    public static extern void Osmium_ClientSendMouseButton(IntPtr clientHandle, byte button, int isDown);
-
-    [DllImport(DllName, CallingConvention = CallingConvention.Cdecl)]
-    public static extern void Osmium_ClientReleaseHeldInput(IntPtr clientHandle, int includeKeys);
-
-    [DllImport(DllName, CallingConvention = CallingConvention.Cdecl)]
-    public static extern void Osmium_ClientSendMouseWheel(IntPtr clientHandle, short deltaX, short deltaY);
-
-    [DllImport(DllName, CallingConvention = CallingConvention.Cdecl)]
-    public static extern void Osmium_ClientPollInput(IntPtr clientHandle, int windowFocused);
-
-    [DllImport(DllName, CallingConvention = CallingConvention.Cdecl)]
-    public static extern void Osmium_ClientSetOverlayVisible(IntPtr clientHandle, int visible);
-
-    [DllImport(DllName, CallingConvention = CallingConvention.Cdecl)]
-    public static extern void Osmium_ClientSetVsync(IntPtr clientHandle, int enableVsync);
-
-    [DllImport(DllName, CallingConvention = CallingConvention.Cdecl)]
-    public static extern void Osmium_ClientSetMute(IntPtr clientHandle, int muted);
-
-    /// <summary>
-    /// Local playback volume in [0, 1]. Applied on this machine only; the host
-    /// keeps capturing and sending audio unchanged.
-    /// </summary>
-    [DllImport(DllName, CallingConvention = CallingConvention.Cdecl)]
-    public static extern void Osmium_ClientSetOutputVolume(IntPtr clientHandle, float volume);
-
-    [DllImport(DllName, CallingConvention = CallingConvention.Cdecl)]
-    public static extern int Osmium_ClientSendAuxData(IntPtr clientHandle, byte[] data, int length);
-
-    [DllImport(DllName, CallingConvention = CallingConvention.Cdecl)]
-    public static extern int Osmium_RunClientSession(
+    [UnmanagedFunctionPointer(CallingConvention.Cdecl)]
+    private delegate int RunClientSessionExport(
         IntPtr transport,
         in OsmiumClientConfig config,
         in OsmiumClientCallbacks callbacks);
 
-    [DllImport(DllName, CallingConvention = CallingConvention.Cdecl)]
-    public static extern void Osmium_StopClientSession();
-
-    [DllImport(DllName, CallingConvention = CallingConvention.Cdecl)]
-    public static extern void Osmium_ToggleClientOverlay();
+    private static readonly Lazy<RunClientSessionExport> RunClientSessionBinding =
+        new(() => GetEngineExport<RunClientSessionExport>(nameof(Osmium_RunClientSession)));
 }

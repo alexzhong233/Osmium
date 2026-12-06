@@ -10,6 +10,9 @@ using Osmium.App.Services;
 using Osmium.App.Views;
 using Osmium.Core.Models;
 using Osmium.Core.Network;
+using Windows.Win32;
+using Windows.Win32.Foundation;
+using Windows.Win32.UI.WindowsAndMessaging;
 
 namespace Osmium.App;
 
@@ -403,31 +406,31 @@ public sealed partial class MainWindow : Window
     private static readonly IntPtr HwndTopmost = new(-1);
     private static readonly IntPtr HwndNoTopmost = new(-2);
 
-    [DllImport("user32.dll")]
-    private static extern bool SetForegroundWindow(IntPtr hWnd);
+    private static bool SetForegroundWindow(IntPtr hWnd) => PInvoke.SetForegroundWindow((HWND)hWnd);
 
-    [DllImport("user32.dll")]
-    private static extern bool BringWindowToTop(IntPtr hWnd);
+    private static bool BringWindowToTop(IntPtr hWnd) => PInvoke.BringWindowToTop((HWND)hWnd);
 
-    [DllImport("user32.dll")]
-    private static extern bool ShowWindow(IntPtr hWnd, int nCmdShow);
+    private static bool ShowWindow(IntPtr hWnd, int nCmdShow) => PInvoke.ShowWindow((HWND)hWnd, (SHOW_WINDOW_CMD)nCmdShow);
 
-    [DllImport("user32.dll")]
-    private static extern bool IsIconic(IntPtr hWnd);
+    private static bool IsIconic(IntPtr hWnd) => PInvoke.IsIconic((HWND)hWnd);
 
-    [DllImport("user32.dll")]
-    private static extern IntPtr GetForegroundWindow();
+    private static IntPtr GetForegroundWindow() => (IntPtr)PInvoke.GetForegroundWindow();
 
-    [DllImport("user32.dll")]
-    private static extern uint GetWindowThreadProcessId(IntPtr hWnd, out uint lpdwProcessId);
+    private static unsafe uint GetWindowThreadProcessId(IntPtr hWnd, out uint lpdwProcessId)
+    {
+        lpdwProcessId = default;
+        fixed (uint* pLpdwProcessId = &lpdwProcessId)
+        {
+            return PInvoke.GetWindowThreadProcessId((HWND)hWnd, pLpdwProcessId);
+        }
+    }
 
-    [DllImport("user32.dll")]
-    private static extern bool AttachThreadInput(uint idAttach, uint idAttachTo, bool fAttach);
+    private static bool AttachThreadInput(uint idAttach, uint idAttachTo, bool fAttach) =>
+        PInvoke.AttachThreadInput(idAttach, idAttachTo, fAttach);
 
-    [DllImport("user32.dll", SetLastError = true)]
-    private static extern bool SetWindowPos(IntPtr hWnd, IntPtr hWndInsertAfter, int x, int y, int cx, int cy,
-        uint uFlags);
+    private static bool SetWindowPos(IntPtr hWnd, IntPtr hWndInsertAfter, int x, int y, int cx, int cy,
+        uint uFlags) =>
+        PInvoke.SetWindowPos((HWND)hWnd, (HWND)hWndInsertAfter, x, y, cx, cy, (SET_WINDOW_POS_FLAGS)uFlags);
 
-    [DllImport("kernel32.dll")]
-    private static extern uint GetCurrentThreadId();
+    private static uint GetCurrentThreadId() => PInvoke.GetCurrentThreadId();
 }

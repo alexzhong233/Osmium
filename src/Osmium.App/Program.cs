@@ -7,6 +7,9 @@ using Microsoft.UI.Xaml;
 using Microsoft.Windows.AppLifecycle;
 using Osmium.Core.Interop;
 using Osmium.Core.Services;
+using Windows.Win32;
+using Windows.Win32.Foundation;
+using Windows.Win32.UI.WindowsAndMessaging;
 
 namespace Osmium.App;
 
@@ -23,8 +26,14 @@ public static class Program
         private set;
     }
 
-    [DllImport("user32.dll", EntryPoint = "MessageBoxW", CharSet = CharSet.Unicode)]
-    private static extern int MessageBox(IntPtr hWnd, string text, string caption, uint type);
+    private static unsafe int MessageBox(IntPtr hWnd, string text, string caption, uint type)
+    {
+        fixed (char* pText = text)
+        fixed (char* pCaption = caption)
+        {
+            return (int)PInvoke.MessageBoxW((HWND)hWnd, new PCWSTR(pText), new PCWSTR(pCaption), (MESSAGEBOX_STYLE)type);
+        }
+    }
 
     [STAThread]
     private static void Main(string[] args)

@@ -2,6 +2,10 @@ using System.Collections.Concurrent;
 using System.Diagnostics;
 using System.Runtime.InteropServices;
 using Osmium.Core.Network;
+using Windows.Win32;
+using Windows.Win32.Foundation;
+using Windows.Win32.Security;
+using Windows.Win32.System.Shutdown;
 
 namespace Osmium.Core.Services;
 
@@ -233,32 +237,60 @@ public sealed class RemotePowerService
         public LuidAndAttributes Privileges;
     }
 
-    [DllImport("advapi32.dll", SetLastError = true)]
-    private static extern bool OpenProcessToken(IntPtr processHandle, uint desiredAccess, out IntPtr tokenHandle);
+    private static unsafe bool OpenProcessToken(IntPtr processHandle, uint desiredAccess, out IntPtr tokenHandle)
+    {
+        tokenHandle = default;
+        fixed (IntPtr* pTokenHandle = &tokenHandle)
+        {
+            return PInvoke.OpenProcessToken((HANDLE)processHandle, (TOKEN_ACCESS_MASK)desiredAccess, (HANDLE*)pTokenHandle);
+        }
+    }
 
-    [DllImport("advapi32.dll", SetLastError = true, CharSet = CharSet.Unicode)]
-    private static extern bool LookupPrivilegeValue(string? lpSystemName, string lpName, out Luid lpLuid);
+    private static unsafe bool LookupPrivilegeValue(string? lpSystemName, string lpName, out Luid lpLuid)
+    {
+        lpLuid = default;
+        fixed (char* pLpSystemName = lpSystemName)
+        fixed (char* pLpName = lpName)
+        fixed (Luid* pLpLuid = &lpLuid)
+        {
+            return PInvoke.LookupPrivilegeValueW(new PCWSTR(pLpSystemName), new PCWSTR(pLpName), (LUID*)pLpLuid);
+        }
+    }
 
-    [DllImport("advapi32.dll", SetLastError = true)]
-    private static extern bool AdjustTokenPrivileges(
+    private static unsafe bool AdjustTokenPrivileges(
         IntPtr tokenHandle,
         bool disableAllPrivileges,
         ref TokenPrivileges newState,
         uint bufferLength,
         IntPtr previousState,
-        IntPtr returnLength);
+        IntPtr returnLength)
+    {
+        fixed (TokenPrivileges* pNewState = &newState)
+        {
+            return PInvoke.AdjustTokenPrivileges(
+                (HANDLE)tokenHandle, disableAllPrivileges, (TOKEN_PRIVILEGES*)pNewState, bufferLength,
+                (TOKEN_PRIVILEGES*)previousState, (uint*)returnLength);
+        }
+    }
 
-    [DllImport("advapi32.dll", SetLastError = true, CharSet = CharSet.Unicode)]
-    private static extern bool InitiateSystemShutdownExW(
+    private static unsafe bool InitiateSystemShutdownExW(
         string? lpMachineName,
         string? lpMessage,
         uint dwTimeout,
         bool bForceAppsClosed,
         bool bRebootAfterShutdown,
-        uint dwReason);
+        uint dwReason)
+    {
+        fixed (char* pLpMachineName = lpMachineName)
+        fixed (char* pLpMessage = lpMessage)
+        {
+            return PInvoke.InitiateSystemShutdownExW(
+                new PWSTR(pLpMachineName), new PWSTR(pLpMessage), dwTimeout, bForceAppsClosed, bRebootAfterShutdown,
+                (SHUTDOWN_REASON)dwReason);
+        }
+    }
 
-    [DllImport("kernel32.dll", SetLastError = true)]
-    private static extern bool CloseHandle(IntPtr hObject);
+    private static bool CloseHandle(IntPtr hObject) => PInvoke.CloseHandle((HANDLE)hObject);
 
     private static void EnableShutdownPrivilege()
     {

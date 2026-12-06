@@ -1,4 +1,8 @@
 using System.Runtime.InteropServices;
+using Windows.Win32;
+using Windows.Win32.Foundation;
+using Windows.Win32.UI.WindowsAndMessaging;
+using Windows.Win32.UI.Shell;
 
 namespace Osmium.App.Helpers;
 
@@ -120,12 +124,11 @@ internal sealed class TrayIconHelper : IDisposable
 
         var wc = new WndClassEx
         {
-            cbSize = (uint)Marshal.SizeOf<WndClassEx>(),
             lpfnWndProc = Marshal.GetFunctionPointerForDelegate(_wndProcDel),
             hInstance = _hInstance,
             lpszClassName = _className
         };
-        RegisterClassEx(ref wc);
+        RegisterClassEx(in wc);
 
         _hwnd = CreateWindowEx(
             WsExToolWindow,
@@ -211,7 +214,6 @@ internal sealed class TrayIconHelper : IDisposable
 
     private NotifyIconData CreateBaseNotifyIconData() => new()
     {
-        cbSize = (uint)Marshal.SizeOf<NotifyIconData>(),
         hWnd = _hwnd,
         uID = 1,
         szTip = string.Empty,
@@ -365,113 +367,152 @@ internal sealed class TrayIconHelper : IDisposable
         public int Y;
     }
 
-    [StructLayout(LayoutKind.Sequential, CharSet = CharSet.Unicode)]
     private struct WndClassEx
     {
-        public uint cbSize;
-        public uint style;
         public IntPtr lpfnWndProc;
-        public int cbClsExtra;
-        public int cbWndExtra;
         public IntPtr hInstance;
-        public IntPtr hIcon;
-        public IntPtr hCursor;
-        public IntPtr hbrBackground;
-        public string? lpszMenuName;
         public string lpszClassName;
-        public IntPtr hIconSm;
     }
 
-    [StructLayout(LayoutKind.Sequential, CharSet = CharSet.Unicode)]
     private struct NotifyIconData
     {
-        public uint cbSize;
         public IntPtr hWnd;
         public uint uID;
         public uint uFlags;
         public uint uCallbackMessage;
         public IntPtr hIcon;
-
-        [MarshalAs(UnmanagedType.ByValTStr, SizeConst = 128)]
         public string szTip;
-
-        public uint dwState;
-        public uint dwStateMask;
-
-        [MarshalAs(UnmanagedType.ByValTStr, SizeConst = 256)]
         public string szInfo;
-
-        public uint uTimeoutOrVersion;
-
-        [MarshalAs(UnmanagedType.ByValTStr, SizeConst = 64)]
         public string szInfoTitle;
-
         public uint dwInfoFlags;
-        public Guid guidItem;
         public IntPtr hBalloonIcon;
     }
 
-    [DllImport("shell32.dll", EntryPoint = "Shell_NotifyIconW", CharSet = CharSet.Unicode)]
-    private static extern bool ShellNotifyIcon(uint dwMessage, ref NotifyIconData lpData);
+    private static unsafe bool ShellNotifyIcon(uint message, ref NotifyIconData data)
+    {
+        var native = new NOTIFYICONDATAW
+        {
+            cbSize = (uint)sizeof(NOTIFYICONDATAW),
+            hWnd = (HWND)data.hWnd,
+            uID = data.uID,
+            uFlags = (NOTIFY_ICON_DATA_FLAGS)data.uFlags,
+            uCallbackMessage = data.uCallbackMessage,
+            hIcon = (HICON)data.hIcon,
+            dwInfoFlags = (NOTIFY_ICON_INFOTIP_FLAGS)data.dwInfoFlags,
+            hBalloonIcon = (HICON)data.hBalloonIcon
+        };
+        data.szTip.AsSpan().CopyTo(native.szTip.AsSpan());
+        data.szInfo.AsSpan().CopyTo(native.szInfo.AsSpan());
+        data.szInfoTitle.AsSpan().CopyTo(native.szInfoTitle.AsSpan());
+        return PInvoke.Shell_NotifyIconW((NOTIFY_ICON_MESSAGE)message, &native);
+    }
 
-    [DllImport("user32.dll", EntryPoint = "RegisterWindowMessageW", CharSet = CharSet.Unicode)]
-    private static extern uint RegisterWindowMessage(string lpString);
+    private static unsafe uint RegisterWindowMessage(string lpString)
+    {
+        fixed (char* pLpString = lpString)
+        {
+            return PInvoke.RegisterWindowMessageW(new PCWSTR(pLpString));
+        }
+    }
 
-    [DllImport("user32.dll", EntryPoint = "RegisterClassExW", CharSet = CharSet.Unicode)]
-    private static extern ushort RegisterClassEx(ref WndClassEx lpwcx);
+    private static unsafe ushort RegisterClassEx(in WndClassEx windowClass)
+    {
+        fixed (char* className = windowClass.lpszClassName)
+        {
+            var native = new WNDCLASSEXW
+            {
+                cbSize = (uint)sizeof(WNDCLASSEXW),
+                hInstance = (HINSTANCE)windowClass.hInstance,
+                lpszClassName = new PCWSTR(className),
+                lpfnWndProc = (delegate* unmanaged[Stdcall]<HWND, uint, WPARAM, LPARAM, LRESULT>)windowClass.lpfnWndProc
+            };
+            return PInvoke.RegisterClassExW(&native);
+        }
+    }
 
-    [DllImport("user32.dll", EntryPoint = "UnregisterClassW", CharSet = CharSet.Unicode)]
-    private static extern bool UnregisterClass(string lpClassName, IntPtr hInstance);
+    private static unsafe bool UnregisterClass(string lpClassName, IntPtr hInstance)
+    {
+        fixed (char* pLpClassName = lpClassName)
+        {
+            return PInvoke.UnregisterClassW(new PCWSTR(pLpClassName), (HINSTANCE)hInstance);
+        }
+    }
 
-    [DllImport("user32.dll", EntryPoint = "CreateWindowExW", CharSet = CharSet.Unicode)]
-    private static extern IntPtr CreateWindowEx(
+    private static unsafe IntPtr CreateWindowEx(
         uint dwExStyle, string lpClassName, string lpWindowName, uint dwStyle,
         int x, int y, int nWidth, int nHeight,
-        IntPtr hWndParent, IntPtr hMenu, IntPtr hInstance, IntPtr lpParam);
+        IntPtr hWndParent, IntPtr hMenu, IntPtr hInstance, IntPtr lpParam)
+    {
+        fixed (char* pLpClassName = lpClassName)
+        fixed (char* pLpWindowName = lpWindowName)
+        {
+            return (IntPtr)PInvoke.CreateWindowExW(
+                (WINDOW_EX_STYLE)dwExStyle, new PCWSTR(pLpClassName), new PCWSTR(pLpWindowName),
+                (WINDOW_STYLE)dwStyle, x, y, nWidth, nHeight, (HWND)hWndParent, (HMENU)hMenu, (HINSTANCE)hInstance,
+                (void*)lpParam);
+        }
+    }
 
-    [DllImport("user32.dll")]
-    private static extern bool DestroyWindow(IntPtr hWnd);
+    private static bool DestroyWindow(IntPtr hWnd) => PInvoke.DestroyWindow((HWND)hWnd);
 
-    [DllImport("user32.dll", EntryPoint = "DefWindowProcW")]
-    private static extern IntPtr DefWindowProc(IntPtr hWnd, uint msg, IntPtr wParam, IntPtr lParam);
+    private static IntPtr DefWindowProc(IntPtr hWnd, uint msg, IntPtr wParam, IntPtr lParam) =>
+        (IntPtr)PInvoke.DefWindowProcW((HWND)hWnd, msg, (WPARAM)(nuint)wParam, (LPARAM)lParam);
 
-    [DllImport("user32.dll", EntryPoint = "LoadImageW", CharSet = CharSet.Unicode)]
-    private static extern IntPtr LoadImage(IntPtr hInst, string lpszName, uint uType, int cxDesired, int cyDesired,
-        uint fuLoad);
+    private static unsafe IntPtr LoadImage(IntPtr hInst, string lpszName, uint uType, int cxDesired, int cyDesired,
+        uint fuLoad)
+    {
+        fixed (char* pLpszName = lpszName)
+        {
+            return (IntPtr)PInvoke.LoadImageW(
+                (HINSTANCE)hInst, new PCWSTR(pLpszName), (GDI_IMAGE_TYPE)uType, cxDesired, cyDesired,
+                (IMAGE_FLAGS)fuLoad);
+        }
+    }
 
-    [DllImport("user32.dll", EntryPoint = "LoadIconW")]
-    private static extern IntPtr LoadIcon(IntPtr hInstance, IntPtr lpIconName);
+    private static unsafe IntPtr LoadIcon(IntPtr hInstance, IntPtr lpIconName) =>
+        (IntPtr)PInvoke.LoadIconW((HINSTANCE)hInstance, new PCWSTR((char*)lpIconName));
 
-    [DllImport("user32.dll")]
-    private static extern bool DestroyIcon(IntPtr hIcon);
+    private static bool DestroyIcon(IntPtr hIcon) => PInvoke.DestroyIcon((HICON)hIcon);
 
-    [DllImport("user32.dll")]
-    private static extern int GetSystemMetrics(int nIndex);
+    private static int GetSystemMetrics(int nIndex) => PInvoke.GetSystemMetrics((SYSTEM_METRICS_INDEX)nIndex);
 
-    [DllImport("user32.dll")]
-    private static extern IntPtr CreatePopupMenu();
+    private static IntPtr CreatePopupMenu() => (IntPtr)PInvoke.CreatePopupMenu();
 
-    [DllImport("user32.dll")]
-    private static extern bool DestroyMenu(IntPtr hMenu);
+    private static bool DestroyMenu(IntPtr hMenu) => PInvoke.DestroyMenu((HMENU)hMenu);
 
-    [DllImport("user32.dll", EntryPoint = "AppendMenuW", CharSet = CharSet.Unicode)]
-    private static extern bool AppendMenu(IntPtr hMenu, uint uFlags, UIntPtr uIdNewItem, string? lpNewItem);
+    private static unsafe bool AppendMenu(IntPtr hMenu, uint uFlags, UIntPtr uIdNewItem, string? lpNewItem)
+    {
+        fixed (char* pLpNewItem = lpNewItem)
+        {
+            return PInvoke.AppendMenuW((HMENU)hMenu, (MENU_ITEM_FLAGS)uFlags, (nuint)uIdNewItem, new PCWSTR(pLpNewItem));
+        }
+    }
 
-    [DllImport("user32.dll")]
-    private static extern bool SetMenuDefaultItem(IntPtr hMenu, uint uItem, bool fByPos);
+    private static bool SetMenuDefaultItem(IntPtr hMenu, uint uItem, bool fByPos) =>
+        PInvoke.SetMenuDefaultItem((HMENU)hMenu, uItem, fByPos ? 1u : 0u);
 
-    [DllImport("user32.dll")]
-    private static extern uint TrackPopupMenuEx(IntPtr hMenu, uint uFlags, int x, int y, IntPtr hwnd, IntPtr lptpm);
+    private static unsafe uint TrackPopupMenuEx(IntPtr hMenu, uint uFlags, int x, int y, IntPtr hwnd, IntPtr lptpm) =>
+        unchecked((uint)PInvoke.TrackPopupMenuEx((HMENU)hMenu, uFlags, x, y, (HWND)hwnd, (TPMPARAMS*)lptpm).Value);
 
-    [DllImport("user32.dll")]
-    private static extern bool GetCursorPos(out NativePoint lpPoint);
+    private static unsafe bool GetCursorPos(out NativePoint lpPoint)
+    {
+        lpPoint = default;
+        fixed (NativePoint* pLpPoint = &lpPoint)
+        {
+            return PInvoke.GetCursorPos((global::System.Drawing.Point*)pLpPoint);
+        }
+    }
 
-    [DllImport("user32.dll")]
-    private static extern bool SetForegroundWindow(IntPtr hWnd);
+    private static bool SetForegroundWindow(IntPtr hWnd) => PInvoke.SetForegroundWindow((HWND)hWnd);
 
-    [DllImport("user32.dll", EntryPoint = "PostMessageW")]
-    private static extern bool PostMessage(IntPtr hWnd, uint msg, IntPtr wParam, IntPtr lParam);
+    private static bool PostMessage(IntPtr hWnd, uint msg, IntPtr wParam, IntPtr lParam) =>
+        PInvoke.PostMessageW((HWND)hWnd, msg, (WPARAM)(nuint)wParam, (LPARAM)lParam);
 
-    [DllImport("kernel32.dll", CharSet = CharSet.Unicode)]
-    private static extern IntPtr GetModuleHandle(string? moduleName);
+    private static unsafe IntPtr GetModuleHandle(string? moduleName)
+    {
+        fixed (char* pModuleName = moduleName)
+        {
+            return (IntPtr)PInvoke.GetModuleHandleW(new PCWSTR(pModuleName));
+        }
+    }
 }

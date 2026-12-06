@@ -3,13 +3,14 @@ using Microsoft.UI.Windowing;
 using Microsoft.UI.Xaml;
 using Windows.Graphics;
 using WinRT.Interop;
+using Windows.Win32;
+using Windows.Win32.Foundation;
 
 namespace Osmium.App.Helpers;
 
 public static class WindowManagerHelper
 {
-    [DllImport("user32.dll")]
-    private static extern uint GetDpiForWindow(IntPtr hwnd);
+    private static uint GetDpiForWindow(IntPtr hwnd) => PInvoke.GetDpiForWindow((HWND)hwnd);
 
     public static void ResizeWithDpi(AppWindow appWindow, Window window, int logicalWidth, int logicalHeight)
     {

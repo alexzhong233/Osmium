@@ -4,6 +4,10 @@ using System.Text.RegularExpressions;
 using Microsoft.Win32;
 using Osmium.Core.Helpers;
 using Osmium.Core.Interop;
+using Windows.Win32;
+using Windows.Win32.Foundation;
+using Windows.Win32.Security;
+using Windows.Win32.System.Threading;
 
 namespace Osmium.Core.Services;
 
@@ -48,55 +52,113 @@ public static partial class ServiceAutoStartHelper
         public uint Attributes;
     }
 
-    [DllImport("advapi32.dll", SetLastError = true, CharSet = CharSet.Unicode)]
-    private static extern bool ConvertStringSecurityDescriptorToSecurityDescriptorW(
+    private static unsafe bool ConvertStringSecurityDescriptorToSecurityDescriptorW(
         string stringSecurityDescriptor,
         uint stringSdRevision,
         out IntPtr securityDescriptor,
-        out uint securityDescriptorSize);
+        out uint securityDescriptorSize)
+    {
+        securityDescriptor = default;
+        securityDescriptorSize = default;
+        fixed (char* pStringSecurityDescriptor = stringSecurityDescriptor)
+        fixed (IntPtr* pSecurityDescriptor = &securityDescriptor)
+        fixed (uint* pSecurityDescriptorSize = &securityDescriptorSize)
+        {
+            return PInvoke.ConvertStringSecurityDescriptorToSecurityDescriptorW(
+                new PCWSTR(pStringSecurityDescriptor), stringSdRevision, (PSECURITY_DESCRIPTOR*)pSecurityDescriptor,
+                pSecurityDescriptorSize);
+        }
+    }
 
-    [DllImport("advapi32.dll", SetLastError = true)]
-    private static extern bool OpenProcessToken(IntPtr processHandle, uint desiredAccess, out IntPtr tokenHandle);
+    private static unsafe bool OpenProcessToken(IntPtr processHandle, uint desiredAccess, out IntPtr tokenHandle)
+    {
+        tokenHandle = default;
+        fixed (IntPtr* pTokenHandle = &tokenHandle)
+        {
+            return PInvoke.OpenProcessToken((HANDLE)processHandle, (TOKEN_ACCESS_MASK)desiredAccess, (HANDLE*)pTokenHandle);
+        }
+    }
 
-    [DllImport("advapi32.dll", SetLastError = true)]
-    private static extern bool GetTokenInformation(
+    private static unsafe bool GetTokenInformation(
         IntPtr tokenHandle,
         int tokenInformationClass,
         IntPtr tokenInformation,
         int tokenInformationLength,
-        out int returnLength);
+        out int returnLength)
+    {
+        returnLength = default;
+        fixed (int* pReturnLength = &returnLength)
+        {
+            return PInvoke.GetTokenInformation(
+                (HANDLE)tokenHandle, (TOKEN_INFORMATION_CLASS)tokenInformationClass, (void*)tokenInformation,
+                (uint)tokenInformationLength, (uint*)pReturnLength);
+        }
+    }
 
-    [DllImport("advapi32.dll", SetLastError = true, CharSet = CharSet.Unicode)]
-    private static extern bool ConvertSidToStringSidW(IntPtr sid, out IntPtr stringSid);
+    private static unsafe bool ConvertSidToStringSidW(IntPtr sid, out IntPtr stringSid)
+    {
+        stringSid = default;
+        fixed (IntPtr* pStringSid = &stringSid)
+        {
+            return PInvoke.ConvertSidToStringSidW(new PSID(sid), (PWSTR*)pStringSid);
+        }
+    }
 
-    [DllImport("kernel32.dll", SetLastError = true, CharSet = CharSet.Unicode)]
-    private static extern IntPtr CreateMutexW(ref SecurityAttributes lpMutexAttributes, bool bInitialOwner,
-        string lpName);
+    private static unsafe IntPtr CreateMutexW(ref SecurityAttributes attributes, bool initialOwner, string name)
+    {
+        var native = new SECURITY_ATTRIBUTES
+        {
+            nLength = (uint)sizeof(SECURITY_ATTRIBUTES),
+            lpSecurityDescriptor = (void*)attributes.SecurityDescriptor,
+            bInheritHandle = attributes.InheritHandle
+        };
+        fixed (char* namePointer = name)
+        {
+            return (IntPtr)PInvoke.CreateMutexW(&native, initialOwner, new PCWSTR(namePointer));
+        }
+    }
 
-    [DllImport("kernel32.dll", SetLastError = true, CharSet = CharSet.Unicode)]
-    private static extern IntPtr OpenMutexW(uint dwDesiredAccess, bool bInheritHandle, string lpName);
+    private static unsafe IntPtr OpenMutexW(uint dwDesiredAccess, bool bInheritHandle, string lpName)
+    {
+        fixed (char* pLpName = lpName)
+        {
+            return (IntPtr)PInvoke.OpenMutexW((SYNCHRONIZATION_ACCESS_RIGHTS)dwDesiredAccess, bInheritHandle, new PCWSTR(pLpName));
+        }
+    }
 
-    [DllImport("kernel32.dll", SetLastError = true, CharSet = CharSet.Unicode)]
-    private static extern IntPtr CreateEventW(ref SecurityAttributes lpEventAttributes, bool bManualReset,
-        bool bInitialState, string lpName);
+    private static unsafe IntPtr CreateEventW(
+        ref SecurityAttributes attributes, bool manualReset, bool initialState, string name)
+    {
+        var native = new SECURITY_ATTRIBUTES
+        {
+            nLength = (uint)sizeof(SECURITY_ATTRIBUTES),
+            lpSecurityDescriptor = (void*)attributes.SecurityDescriptor,
+            bInheritHandle = attributes.InheritHandle
+        };
+        fixed (char* namePointer = name)
+        {
+            return (IntPtr)PInvoke.CreateEventW(&native, manualReset, initialState, new PCWSTR(namePointer));
+        }
+    }
 
-    [DllImport("kernel32.dll", SetLastError = true, CharSet = CharSet.Unicode)]
-    private static extern IntPtr OpenEventW(uint dwDesiredAccess, bool bInheritHandle, string lpName);
+    private static unsafe IntPtr OpenEventW(uint dwDesiredAccess, bool bInheritHandle, string lpName)
+    {
+        fixed (char* pLpName = lpName)
+        {
+            return (IntPtr)PInvoke.OpenEventW((SYNCHRONIZATION_ACCESS_RIGHTS)dwDesiredAccess, bInheritHandle, new PCWSTR(pLpName));
+        }
+    }
 
-    [DllImport("kernel32.dll", SetLastError = true)]
-    private static extern bool SetEvent(IntPtr hEvent);
+    private static bool SetEvent(IntPtr hEvent) => PInvoke.SetEvent((HANDLE)hEvent);
 
-    [DllImport("kernel32.dll", SetLastError = true)]
-    private static extern bool ResetEvent(IntPtr hEvent);
+    private static bool ResetEvent(IntPtr hEvent) => PInvoke.ResetEvent((HANDLE)hEvent);
 
-    [DllImport("kernel32.dll", SetLastError = true)]
-    private static extern uint WaitForSingleObject(IntPtr hHandle, uint dwMilliseconds);
+    private static uint WaitForSingleObject(IntPtr hHandle, uint dwMilliseconds) =>
+        (uint)PInvoke.WaitForSingleObject((HANDLE)hHandle, dwMilliseconds);
 
-    [DllImport("kernel32.dll", SetLastError = true)]
-    private static extern bool CloseHandle(IntPtr hObject);
+    private static bool CloseHandle(IntPtr hObject) => PInvoke.CloseHandle((HANDLE)hObject);
 
-    [DllImport("kernel32.dll")]
-    private static extern IntPtr LocalFree(IntPtr hMem);
+    private static IntPtr LocalFree(IntPtr hMem) => (IntPtr)PInvoke.LocalFree((HLOCAL)hMem);
 
     public static string GetDefaultServiceProfileDirectory()
     {

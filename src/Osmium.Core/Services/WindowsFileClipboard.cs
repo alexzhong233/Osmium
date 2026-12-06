@@ -1,6 +1,10 @@
 using System.Buffers.Binary;
 using System.Runtime.InteropServices;
 using Osmium.Core.Network;
+using Windows.Win32;
+using Windows.Win32.Foundation;
+using Windows.Win32.UI.Input.KeyboardAndMouse;
+using Windows.Win32.UI.WindowsAndMessaging;
 
 namespace Osmium.Core.Services;
 
@@ -240,7 +244,7 @@ internal sealed class WindowsFileClipboard : IDisposable
     private void RunKeyboardHook(LoggingService? log)
     {
         PeekMessageW(out _, IntPtr.Zero, 0, 0, 0);
-        _hookThreadId = GetCurrentThreadId();
+        _hookThreadId = PInvoke.GetCurrentThreadId();
         if (_disposed) return;
         IntPtr hook = SetWindowsHookExW(13, _hookProc, GetModuleHandleW(null), 0);
         if (hook == IntPtr.Zero)
@@ -279,7 +283,7 @@ internal sealed class WindowsFileClipboard : IDisposable
         return CallNextHookEx(IntPtr.Zero, code, message, data);
     }
 
-    private static bool KeyDown(int vk) => GetAsyncKeyState(vk) < 0;
+    private static bool KeyDown(int vk) => PInvoke.GetAsyncKeyState(vk) < 0;
     private static bool HasOtherModifiers() => KeyDown(0x10) || KeyDown(0x12) || KeyDown(0x5B) || KeyDown(0x5C);
 
     private static IntPtr GetFocusedWindow(IntPtr window)
@@ -354,17 +358,60 @@ internal sealed class WindowsFileClipboard : IDisposable
     }
 
     private delegate IntPtr HookProc(int code, IntPtr message, IntPtr data);
-    [DllImport("user32.dll", SetLastError = true)] private static extern IntPtr SetWindowsHookExW(int id, HookProc proc, IntPtr module, uint threadId);
-    [DllImport("user32.dll")] private static extern bool UnhookWindowsHookEx(IntPtr hook);
-    [DllImport("user32.dll")] private static extern IntPtr CallNextHookEx(IntPtr hook, int code, IntPtr message, IntPtr data);
-    [DllImport("user32.dll")] private static extern bool PeekMessageW(out Message message, IntPtr window, uint min, uint max, uint remove);
-    [DllImport("user32.dll")] private static extern int GetMessageW(out Message message, IntPtr window, uint min, uint max);
-    [DllImport("user32.dll")] private static extern bool PostThreadMessageW(uint threadId, uint message, nuint wParam, nint lParam);
-    [DllImport("user32.dll")] private static extern short GetAsyncKeyState(int key);
-    [DllImport("user32.dll")] private static extern IntPtr GetForegroundWindow();
-    [DllImport("user32.dll")] private static extern uint GetWindowThreadProcessId(IntPtr window, IntPtr processId);
-    [DllImport("user32.dll")] private static extern bool GetGUIThreadInfo(uint threadId, ref GuiThreadInfo info);
-    [DllImport("user32.dll")] private static extern uint SendInput(uint count, Input[] inputs, int size);
-    [DllImport("kernel32.dll")] private static extern uint GetCurrentThreadId();
-    [DllImport("kernel32.dll")] private static extern IntPtr GetModuleHandleW(string? name);
+    private static unsafe IntPtr SetWindowsHookExW(int id, HookProc proc, IntPtr module, uint threadId)
+    {
+        IntPtr result = (IntPtr)PInvoke.SetWindowsHookExW(
+            (WINDOWS_HOOK_ID)id,
+            (delegate* unmanaged[Stdcall]<int, WPARAM, LPARAM, LRESULT>)Marshal.GetFunctionPointerForDelegate(proc),
+            (HINSTANCE)module, threadId);
+        GC.KeepAlive(proc);
+        return result;
+    }
+    private static bool UnhookWindowsHookEx(IntPtr hook) => PInvoke.UnhookWindowsHookEx((HHOOK)hook);
+    private static IntPtr CallNextHookEx(IntPtr hook, int code, IntPtr message, IntPtr data) =>
+        (IntPtr)PInvoke.CallNextHookEx((HHOOK)hook, code, (WPARAM)(nuint)message, (LPARAM)data);
+    private static unsafe bool PeekMessageW(out Message message, IntPtr window, uint min, uint max, uint remove)
+    {
+        message = default;
+        fixed (Message* pMessage = &message)
+        {
+            return PInvoke.PeekMessageW((MSG*)pMessage, (HWND)window, min, max, (PEEK_MESSAGE_REMOVE_TYPE)remove);
+        }
+    }
+    private static unsafe int GetMessageW(out Message message, IntPtr window, uint min, uint max)
+    {
+        message = default;
+        fixed (Message* pMessage = &message)
+        {
+            return PInvoke.GetMessageW((MSG*)pMessage, (HWND)window, min, max).Value;
+        }
+    }
+    private static bool PostThreadMessageW(uint threadId, uint message, nuint wParam, nint lParam) =>
+        PInvoke.PostThreadMessageW(threadId, message, (WPARAM)(nuint)wParam, (LPARAM)lParam);
+
+    private static IntPtr GetForegroundWindow() => (IntPtr)PInvoke.GetForegroundWindow();
+    private static unsafe uint GetWindowThreadProcessId(IntPtr window, IntPtr processId) =>
+        PInvoke.GetWindowThreadProcessId((HWND)window, (uint*)processId);
+    private static unsafe bool GetGUIThreadInfo(uint threadId, ref GuiThreadInfo info)
+    {
+        fixed (GuiThreadInfo* pInfo = &info)
+        {
+            return PInvoke.GetGUIThreadInfo(threadId, (GUITHREADINFO*)pInfo);
+        }
+    }
+    private static unsafe uint SendInput(uint count, Input[] inputs, int size)
+    {
+        fixed (Input* pInputs = inputs)
+        {
+            return PInvoke.SendInput(count, (INPUT*)pInputs, size);
+        }
+    }
+
+    private static unsafe IntPtr GetModuleHandleW(string? name)
+    {
+        fixed (char* pName = name)
+        {
+            return (IntPtr)PInvoke.GetModuleHandleW(new PCWSTR(pName));
+        }
+    }
 }

@@ -318,6 +318,12 @@ class _RemoteSessionPageState extends ConsumerState<RemoteSessionPage> {
                   onPointerSignal: (e) {
                     if (e is PointerScrollEvent) _scroll(e.scrollDelta);
                   },
+                  onPointerPanZoomUpdate: (e) {
+                    if (e.panDelta != Offset.zero) _scroll(-e.panDelta);
+                  },
+                  onPointerPanZoomEnd: (_) {
+                    _scrollX = _scrollY = 0;
+                  },
                   child: RepaintBoundary(
                     child: Texture(textureId: _session.textureId!),
                   ),

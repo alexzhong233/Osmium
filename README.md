@@ -33,8 +33,9 @@ Compared to upstream [`OsmiumRemote/Osmium`](https://github.com/OsmiumRemote/Osm
    - Aligns Windows, macOS, Android, and iOS builds to `1.3.1.0` so mobile and macOS clients can connect cleanly to Windows `1.3.1.0` hosts (`MinimumSupported = 1.3.1.0`).
 3. **macOS Workflow Guard**:
    - Guards `flutter test --no-pub` in [Build Mac.yml](./.github/workflows/Build%20Mac.yml) when `mac/test` is absent so universal macOS `.dmg` builds succeed out of the box.
-4. **macOS Client Right/Middle Mouse Button Fix**:
+4. **macOS Client Input & Trackpad Fixes**:
    - Fixes swapped secondary/middle mouse button protocol IDs in `mac/lib` (`1=Left, 2=Middle, 3=Right`), including `swapMouseButtons` and gamepad mouse mode.
+   - Adds `onPointerPanZoomUpdate` trackpad two-finger scroll handling and applies `swapMouseButtons` consistently in native pointer-capture mode.
 
 ---
 

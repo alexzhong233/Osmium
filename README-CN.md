@@ -33,8 +33,9 @@
    - 对齐 Windows、macOS、Android、iOS 四端版本到 `1.3.1.0`（修复上游将 Windows 最低支持版本升至 `1.3.1.0` 后，旧版移动端与停留在 `1.3.0.0` 的 macOS 端被拒连的问题）。
 3. **macOS CI 构建修复**：
    - 在 [Build Mac.yml](./.github/workflows/Build%20Mac.yml) 中跳过不存在 `mac/test` 目录时的 `flutter test`，确保 GitHub Actions 可直接产出通用架构 `.dmg`。
-4. **macOS 主控端鼠标右键/中键映射修复**：
+4. **macOS 主控端输入与触控板修复**：
    - 修正 `mac/lib` 中鼠标右键/中键协议编号反转的问题（按引擎协议对齐 `1=左键, 2=中键, 3=右键`，包含交换左右键设置与手柄模拟鼠标模式）。
+   - 补全 `onPointerPanZoomUpdate` 触控板双指滚动支持，并使原生指针捕获路径同样遵守「交换左右键」设置。
 
 ---
 

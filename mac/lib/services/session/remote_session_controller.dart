@@ -406,7 +406,7 @@ class RemoteSessionController extends ChangeNotifier {
     move: sendRelativeMouse,
     button: (button, down) => engine.sendMouseButton(
       _sessionHandle,
-      button: _settings.swapMouseButtons ? 3 - button : button,
+      button: _settings.swapMouseButtons ? 4 - button : button,
       isDown: down,
     ),
     scroll: (dx, dy) {

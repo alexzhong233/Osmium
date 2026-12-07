@@ -219,16 +219,21 @@ class _RemoteSessionPageState extends ConsumerState<RemoteSessionPage> {
   void _updateButtons(int buttons) {
     final map = [
       kPrimaryMouseButton,
-      kSecondaryMouseButton,
       kMiddleMouseButton,
+      kSecondaryMouseButton,
       kBackMouseButton,
       kForwardMouseButton,
     ];
     for (var i = 0; i < map.length; ++i) {
       if (((_buttons ^ buttons) & map[i]) == 0) continue;
-      final button = _session.settings.swapMouseButtons && i < 2
-          ? 2 - i
-          : i + 1;
+      var button = i + 1;
+      if (_session.settings.swapMouseButtons) {
+        if (button == 1) {
+          button = 3;
+        } else if (button == 3) {
+          button = 1;
+        }
+      }
       _session.sendMouseButton(button, buttons & map[i] != 0);
     }
     _buttons = buttons;

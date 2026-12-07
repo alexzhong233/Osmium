@@ -1056,6 +1056,7 @@ public sealed partial class SignalingClient : IDisposable
             deviceName = _deviceName,
             allowRemote = _allowRemote,
             allowQuickLaunch = _allowQuickLaunch,
+            capabilities = new { remoteUpdate = CanReceiveRemoteUpdate },
             clientVersion = AppVersionInfo.Current,
             osVersion = Environment.OSVersion.VersionString,
             ltoken = reqLtoken,

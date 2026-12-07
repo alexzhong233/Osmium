@@ -169,6 +169,7 @@ public sealed partial class PeerDevicePage : Page
         MenuRenameItem.Text = LocalizationService.GetString("Set_DeviceRenameTitle");
         MenuCopyIdItem.Text = LocalizationService.GetString("Peer_CopyIdAction");
         MenuRefreshItem.Text = LocalizationService.GetString("Gamepad_RefreshBtn");
+        MenuRemoteUpdateItem.Text = FlyoutRemoteUpdate.Text = LocalizationService.GetString("Peer_RemoteUpdate");
 
         BannerDisconnectBtn.Content = LocalizationService.GetString("Home_DisconnectBtn");
         BannerBlacklistBtn.Content = LocalizationService.GetString("Peer_BlacklistControllerBtn");
@@ -262,6 +263,7 @@ public sealed partial class PeerDevicePage : Page
     private void RefreshPeerDeviceState()
     {
         var dev = App.Engine.AccountService.FindPeerDevice(_targetDeviceId);
+        UpdateRemoteUpdateMenu(dev);
         FileTransferButton.Visibility = dev?.IsComputerDevice == true ? Visibility.Visible : Visibility.Collapsed;
         bool hostStreaming = App.Engine.Coordinator.IsHostStreaming;
         if (dev == null)

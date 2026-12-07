@@ -726,6 +726,9 @@ class AppLocalizationsZh extends AppLocalizations {
   String get reconnect => '重连';
 
   @override
+  String get weakNetworkNotice => '网络不稳定，画面和操作可能延迟';
+
+  @override
   String failureTitle(Object title) {
     return '$title失败';
   }
@@ -832,6 +835,31 @@ class AppLocalizationsZh extends AppLocalizations {
 
   @override
   String get confirmRemoteRestart => '确认远程重启';
+
+  @override
+  String get remoteUpdate => '远程更新';
+
+  @override
+  String confirmRemoteUpdateBody(Object device) =>
+      '让$device检查并安装最新可用版本？更新期间，该设备会暂时离线。';
+
+  @override
+  String get remoteUpdateStarted => '目标设备已启动更新。';
+
+  @override
+  String get remoteUpdateCurrent => '目标设备已是最新可用版本。';
+
+  @override
+  String get remoteUpdateBusy => '目标设备正在使用中，请等设备空闲后重试。';
+
+  @override
+  String get remoteUpdateUnavailable => '目标设备已离线或暂不支持远程更新。';
+
+  @override
+  String get remoteUpdateUnconfirmed => '未收到目标设备的确认，请稍后查看设备状态。';
+
+  @override
+  String get remoteUpdateFailed => '未能启动远程更新，请稍后重试。';
 
   @override
   String get confirmRemoteShutdown => '确认远程关机';
@@ -1860,6 +1888,9 @@ class AppLocalizationsZh extends AppLocalizations {
   String get theTargetDeviceIsOffline => '目标设备当前不在线';
 
   @override
+  String get incompatibleRemoteVersions => '两台设备的Osmium版本不兼容，请更新两端的Osmium后重试。';
+
+  @override
   String get remoteControlIsDisabledOnTheTargetDevice => '目标设备已关闭允许远程控制';
 
   @override
@@ -2229,6 +2260,26 @@ class AppLocalizationsZh extends AppLocalizations {
 
   @override
   String get theHostRefusedTheTransfer => '主机拒绝接收';
+
+  @override
+  String get transferTimedOut => '传输超时';
+
+  @override
+  String fileTooLarge(int maxMb) {
+    return '文件过大（最大 $maxMb MB）';
+  }
+
+  @override
+  String get couldnTReadSelectedFile => '无法读取所选文件';
+
+  @override
+  String get hostDisabledFileTransfer => '被控端未开启文件传输';
+
+  @override
+  String get receiverFailedToSaveFile => '接收端未能保存文件';
+
+  @override
+  String get grantStorageAccess => '请授予文件访问权限';
 
   @override
   String get sessionEnded => '会话已结束';

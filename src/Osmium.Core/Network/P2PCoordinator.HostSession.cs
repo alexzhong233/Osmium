@@ -1159,7 +1159,7 @@ public sealed partial class P2PCoordinator : IDisposable
                 }
                 Volatile.Write(ref _hostAuxChannel, auxChannel);
                 if (NativeMethods.Osmium_StartHostSession(transport, in hostCfg, in negotiatedProfile, in callbacks,
-                        out IntPtr hostHandle) == 0)
+                        out IntPtr hostHandle, fixedFrameRate: s.HostFixedFrameRate) == 0)
                 {
                     Interlocked.Exchange(ref _hostAuxChannel, null)?.Dispose();
                     return;

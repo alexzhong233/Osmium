@@ -147,7 +147,14 @@ const String _captchaRequiredText = '当日远控次数已达安全验证阈值�
 
 /// Mirrors Windows `P2PCoordinator.FormatReject` (zh-CN strings).
 String formatConnectReject(ConnectRejectEvent rej) {
-  switch (int.tryParse(rej.code.trim())) {
+  final code = rej.code.trim().toUpperCase();
+  if (int.tryParse(code) == OsmiumErrorCode.versionUnsupported ||
+      code == 'VERSION_INCOMPATIBLE' ||
+      code == 'VERSION_UNSUPPORTED' ||
+      rej.reason.trim().toUpperCase() == 'VERSION_INCOMPATIBLE') {
+    return '两台设备的Osmium版本不兼容，请更新两端的Osmium后重试。';
+  }
+  switch (int.tryParse(code)) {
     case OsmiumErrorCode.accountAuthRequired:
       return _accountRequiredText;
     case OsmiumErrorCode.accountLocked:
@@ -172,7 +179,7 @@ String formatConnectReject(ConnectRejectEvent rej) {
   }
 
   // Host-originated string codes; the host sends English reasons.
-  switch (rej.code.trim().toUpperCase()) {
+  switch (code) {
     case 'REMOTE_DISABLED':
       return '目标设备已关闭允许远程控制';
     case 'ENCRYPTION_MISMATCH':
@@ -307,6 +314,9 @@ class RemoteSessionController extends ChangeNotifier {
 
   SessionStatsSnapshot _stats = const SessionStatsSnapshot();
   SessionStatsSnapshot get stats => _stats;
+  bool _weakNetwork = false;
+  bool get weakNetwork =>
+      _phase == SessionPhase.streaming && _hasReceivedFirstFrame && _weakNetwork;
 
   HostSessionStatusDto _hostStatus = const HostSessionStatusDto();
   HostSessionStatusDto get hostStatus => _hostStatus;
@@ -2025,6 +2035,11 @@ class RemoteSessionController extends ChangeNotifier {
 
     // Poll stats every 300ms
     _statsTimer?.cancel();
+    _weakNetwork = false;
+    final networkClock = Stopwatch()..start();
+    int? networkChangeSince;
+    var lastNetworkSampleAt = 0;
+    var lastNetworkRoute = 0;
     _statsTimer = Timer.periodic(const Duration(milliseconds: 300), (_) {
       if (_sessionHandle == null || _disposed) return;
       final next = engine.getStats(_sessionHandle);
@@ -2038,6 +2053,29 @@ class RemoteSessionController extends ChangeNotifier {
       _stats = next.transportRoute == 4 && _videoRelayLocation.isNotEmpty
           ? next.withRelayLocation(_videoRelayLocation)
           : next;
+      final now = networkClock.elapsedMilliseconds;
+      final hasNetworkData = _phase == SessionPhase.streaming &&
+          _hasReceivedFirstFrame && next.sessionActive &&
+          next.transportRoute > 0;
+      if (!hasNetworkData || next.transportRoute != lastNetworkRoute ||
+          now - lastNetworkSampleAt > 1500) {
+        _weakNetwork = false;
+        networkChangeSince = null;
+      }
+      lastNetworkRoute = next.transportRoute;
+      lastNetworkSampleAt = now;
+      if (hasNetworkData) {
+        final shouldChange = _weakNetwork
+            ? next.rttMs < 120 && next.packetLossPercent < 2
+            : next.rttMs >= 150 || next.packetLossPercent >= 4 ||
+                  (next.rttMs >= 100 && next.packetLossPercent >= 2);
+        networkChangeSince = shouldChange ? (networkChangeSince ?? now) : null;
+        final since = networkChangeSince;
+        if (since != null && now - since >= (_weakNetwork ? 6000 : 4000)) {
+          _weakNetwork = !_weakNetwork;
+          networkChangeSince = null;
+        }
+      }
       notifyListeners();
     });
   }

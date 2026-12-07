@@ -416,6 +416,12 @@ public sealed class OsmiumSettings
         set;
     }
 
+    public bool HostFixedFrameRate
+    {
+        get;
+        set;
+    }
+
     public int HostMaxFps
     {
         get;

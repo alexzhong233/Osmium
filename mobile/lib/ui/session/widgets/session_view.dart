@@ -515,9 +515,11 @@ class _SessionViewState extends State<SessionView>
           // Floating status toast pill
           Positioned(
             top: pad.top + 54,
-            left: 0,
-            right: 0,
-            child: RepaintBoundary(child: _ToastHost(signals: widget.signals)),
+            left: 12,
+            right: 12,
+            child: IgnorePointer(
+              child: RepaintBoundary(child: _ToastHost(signals: widget.signals)),
+            ),
           ),
         ],
       ),
@@ -743,9 +745,13 @@ class _ToastHost extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    return ValueListenableBuilder<String?>(
-      valueListenable: signals.toast,
-      builder: (context, message, _) {
+    return ListenableBuilder(
+      listenable: Listenable.merge([signals.toast, signals.weakNetwork]),
+      builder: (context, _) {
+        final weak = signals.toast.value == null && signals.weakNetwork.value;
+        final message = weak
+            ? context.l10n.weakNetworkNotice
+            : signals.toast.value;
         return AnimatedSwitcher(
           duration: OsmiumMotion.durationOr(context, OsmiumMotion.small),
           switchInCurve: Curves.easeOutCubic,
@@ -781,13 +787,19 @@ class _ToastHost extends StatelessWidget {
                             width: 0.75,
                           ),
                         ),
-                        child: Text(
-                          message,
-                          style: const TextStyle(
-                            fontFamily: OsmiumTheme.fontFamily,
-                            fontSize: 12.5,
-                            fontWeight: FontWeight.w500,
-                            color: Colors.white,
+                        child: Semantics(
+                          liveRegion: weak,
+                          child: Text(
+                            message,
+                            textAlign: TextAlign.center,
+                            style: TextStyle(
+                              fontFamily: OsmiumTheme.fontFamily,
+                              fontSize: 12.5,
+                              fontWeight: FontWeight.w500,
+                              color: weak
+                                  ? const Color(0xFFFFD890)
+                                  : Colors.white,
+                            ),
                           ),
                         ),
                       ),

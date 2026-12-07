@@ -70,14 +70,15 @@ class _DevicesTabState extends ConsumerState<DevicesTab> {
   bool _renameVisible = false;
   late final TextEditingController _renameCtrl = TextEditingController();
 
-  AccountDeviceDto? _powerConfirmDevice;
-  String? _powerConfirmAction;
-  bool _powerConfirmVisible = false;
+  AccountDeviceDto? _actionDevice;
+  String? _pendingAction;
+  String? _actionUserId;
+  bool _actionConfirmVisible = false;
 
-  String _powerResultTitle = '';
-  String _powerResultMessage = '';
-  bool _powerResultVisible = false;
-  bool _powerBusy = false;
+  String _actionResultTitle = '';
+  String _actionResultMessage = '';
+  bool _actionResultVisible = false;
+  bool _deviceActionBusy = false;
 
   String? _removingDeviceId;
   ValueNotifier<bool>? _dockHidden;
@@ -102,8 +103,8 @@ class _DevicesTabState extends ConsumerState<DevicesTab> {
     _dockHidden?.value =
         _sheetVisible ||
         _renameVisible ||
-        _powerConfirmVisible ||
-        _powerResultVisible;
+        _actionConfirmVisible ||
+        _actionResultVisible;
   }
 
   GlobalKey _cardKey(String deviceId) =>
@@ -216,34 +217,35 @@ class _DevicesTabState extends ConsumerState<DevicesTab> {
     await ref.read(appControllerProvider).removeRemoteDevice(device.deviceId);
   }
 
-  void _openPowerConfirm(AccountDeviceDto device, String action) {
+  void _openDeviceActionConfirm(AccountDeviceDto device, String action) {
     setState(() {
-      _powerConfirmDevice = device;
-      _powerConfirmAction = action;
-      _powerConfirmVisible = true;
+      _actionDevice = device;
+      _pendingAction = action;
+      _actionUserId = ref.read(appControllerProvider).account?.userId;
+      _actionConfirmVisible = true;
     });
     _syncDock();
   }
 
-  void _dismissPowerConfirm() {
-    if (!_powerConfirmVisible) return;
-    setState(() => _powerConfirmVisible = false);
+  void _dismissDeviceActionConfirm() {
+    if (!_actionConfirmVisible) return;
+    setState(() => _actionConfirmVisible = false);
     _syncDock();
   }
 
-  void _showPowerResult(String title, String message) {
+  void _showDeviceActionResult(String title, String message) {
     if (!mounted) return;
     setState(() {
-      _powerResultTitle = title;
-      _powerResultMessage = message;
-      _powerResultVisible = true;
+      _actionResultTitle = title;
+      _actionResultMessage = message;
+      _actionResultVisible = true;
     });
     _syncDock();
   }
 
-  void _dismissPowerResult() {
-    if (!_powerResultVisible) return;
-    setState(() => _powerResultVisible = false);
+  void _dismissDeviceActionResult() {
+    if (!_actionResultVisible) return;
+    setState(() => _actionResultVisible = false);
     _syncDock();
   }
 
@@ -251,8 +253,8 @@ class _DevicesTabState extends ConsumerState<DevicesTab> {
     AccountDeviceDto device,
     String action,
   ) async {
-    if (_powerBusy) return;
-    setState(() => _powerBusy = true);
+    if (_deviceActionBusy) return;
+    setState(() => _deviceActionBusy = true);
     try {
       final result = await ref
           .read(appControllerProvider)
@@ -263,13 +265,13 @@ class _DevicesTabState extends ConsumerState<DevicesTab> {
           : (action == 'restart'
                 ? context.l10n.restart2
                 : context.l10n.shutDown2);
-      _showPowerResult(
+      _showDeviceActionResult(
         result.ok ? title : context.l10n.failureTitle(title),
         result.message,
       );
     } finally {
       if (mounted) {
-        setState(() => _powerBusy = false);
+        setState(() => _deviceActionBusy = false);
       }
     }
   }
@@ -278,21 +280,21 @@ class _DevicesTabState extends ConsumerState<DevicesTab> {
     _dismissSheet();
     final app = ref.read(appControllerProvider);
     if (!app.isProfileComplete) {
-      _showPowerResult(
+      _showDeviceActionResult(
         context.l10n.completeYourAccountSecurity,
         context.l10n.toProtectYourDevicesBindAnEmailAndSetASignInPass,
       );
       return;
     }
     if (!device.allowRemotePower) {
-      _showPowerResult(
+      _showDeviceActionResult(
         context.l10n.remotePowerIsOff,
         context.l10n.remotePowerRequiredBody(device.displayName),
       );
       return;
     }
     if (action == 'wake' && device.wolMacs.isEmpty) {
-      _showPowerResult(
+      _showDeviceActionResult(
         context.l10n.canTWakeTheDevice,
         context.l10n.wakeNoMacBody(device.displayName),
       );
@@ -304,7 +306,28 @@ class _DevicesTabState extends ConsumerState<DevicesTab> {
       return;
     }
     OsmiumHaptics.selection();
-    _openPowerConfirm(device, action);
+    _openDeviceActionConfirm(device, action);
+  }
+
+  Future<void> _requestRemoteUpdate(AccountDeviceDto device, String? userId) async {
+    final app = ref.read(appControllerProvider);
+    if (_deviceActionBusy || userId == null || app.account?.userId != userId) return;
+    setState(() => _deviceActionBusy = true);
+    try {
+      final status = await app.accountService.requestDeviceUpdate(device.deviceId);
+      if (!mounted || app.account?.userId != userId) return;
+      final l10n = context.l10n;
+      _showDeviceActionResult(l10n.remoteUpdate, switch (status) {
+        'started' => l10n.remoteUpdateStarted,
+        'current' => l10n.remoteUpdateCurrent,
+        'busy' => l10n.remoteUpdateBusy,
+        'unavailable' => l10n.remoteUpdateUnavailable,
+        'unconfirmed' => l10n.remoteUpdateUnconfirmed,
+        _ => l10n.remoteUpdateFailed,
+      });
+    } finally {
+      if (mounted) setState(() => _deviceActionBusy = false);
+    }
   }
 
   List<AccountDeviceDto> _filteredAndSorted(List<AccountDeviceDto> source) {
@@ -589,8 +612,8 @@ class _DevicesTabState extends ConsumerState<DevicesTab> {
             ),
             _buildDeviceSheet(context, app, colors, isDark),
             _buildRenameDialog(context),
-            _buildPowerConfirmDialog(context, colors, isDark),
-            _buildPowerResultDialog(context),
+            _buildDeviceActionConfirmDialog(context, colors),
+            _buildDeviceActionResultDialog(context),
           ],
         );
       },
@@ -607,7 +630,7 @@ class _DevicesTabState extends ConsumerState<DevicesTab> {
       device: device,
       wallpaperPath: app.wallpaperPathFor(device.deviceId),
       compact: _gridMode,
-      powerBusy: _powerBusy,
+      powerBusy: _deviceActionBusy,
       onConnect: () => _connectDevice(device),
       onMore: () => _showDeviceActions(device),
       onPowerAction: (action) => _handlePowerMenuTap(device, action),
@@ -707,6 +730,18 @@ class _DevicesTabState extends ConsumerState<DevicesTab> {
                   },
                 ),
             ],
+            if (device.isOnline && device.supportsRemoteUpdate &&
+                device.deviceId != app.identity.deviceId && app.account?.locked == false)
+              MiuixArrowPreference(
+                title: context.l10n.remoteUpdate,
+                startAction: const OsmiumPrefIcon(Icons.system_update_alt_rounded),
+                onClick: () {
+                  if (_deviceActionBusy) return;
+                  OsmiumHaptics.selection();
+                  _dismissSheet();
+                  _openDeviceActionConfirm(device, 'update');
+                },
+              ),
             if (device.isComputerDevice && !device.isOnline)
               MiuixArrowPreference(
                 title: context.l10n.wakeWakeOnLan,
@@ -865,30 +900,31 @@ class _DevicesTabState extends ConsumerState<DevicesTab> {
     );
   }
 
-  Widget _buildPowerConfirmDialog(
+  Widget _buildDeviceActionConfirmDialog(
     BuildContext context,
     MiuixColors colors,
-    bool isDark,
   ) {
-    final device = _powerConfirmDevice;
-    final action = _powerConfirmAction;
+    final device = _actionDevice;
+    final action = _pendingAction;
     if (device == null || action == null) return const SizedBox.shrink();
-    final isRestart = action == 'restart';
-    final title = isRestart ? context.l10n.confirmRemoteRestart : context.l10n.confirmRemoteShutdown;
-    final body = isRestart
-        ? context.l10n.confirmRemoteRestartBody(device.displayName)
-        : context.l10n.confirmRemoteShutdownBody(device.displayName);
+    final l10n = context.l10n;
+    final (title, body, confirmLabel) = switch (action) {
+      'update' => (l10n.remoteUpdate, l10n.confirmRemoteUpdateBody(device.displayName), l10n.remoteUpdate),
+      'restart' => (l10n.confirmRemoteRestart, l10n.confirmRemoteRestartBody(device.displayName), l10n.restartNow),
+      _ => (l10n.confirmRemoteShutdown, l10n.confirmRemoteShutdownBody(device.displayName), l10n.shutDownNow),
+    };
     final theme = MiuixTheme.of(context);
 
     return MiuixOverlayDialog(
-      show: _powerConfirmVisible,
+      show: _actionConfirmVisible,
       title: title,
-      onDismissRequest: _dismissPowerConfirm,
+      onDismissRequest: _dismissDeviceActionConfirm,
       onDismissFinished: () {
         if (mounted) {
           setState(() {
-            _powerConfirmDevice = null;
-            _powerConfirmAction = null;
+            _actionDevice = null;
+            _pendingAction = null;
+            _actionUserId = null;
           });
         }
         _syncDock();
@@ -906,18 +942,21 @@ class _DevicesTabState extends ConsumerState<DevicesTab> {
           Row(
             children: [
               Expanded(
-                child: MiuixTextButton(context.l10n.actionCancel, onPressed: _dismissPowerConfirm),
+                child: MiuixTextButton(l10n.actionCancel, onPressed: _dismissDeviceActionConfirm),
               ),
               const SizedBox(width: 10),
               Expanded(
                 child: MiuixTextButton(
-                  isRestart ? context.l10n.restartNow : context.l10n.shutDownNow,
+                  confirmLabel,
                   onPressed: () {
-                    final target = device;
-                    final act = action;
-                    _dismissPowerConfirm();
+                    final userId = _actionUserId;
+                    _dismissDeviceActionConfirm();
                     OsmiumHaptics.confirm();
-                    _executePowerAction(target, act);
+                    if (action == 'update') {
+                      _requestRemoteUpdate(device, userId);
+                    } else {
+                      _executePowerAction(device, action);
+                    }
                   },
                   colors: MiuixButtonDefaults.buttonColorsPrimary(context),
                 ),
@@ -929,27 +968,27 @@ class _DevicesTabState extends ConsumerState<DevicesTab> {
     );
   }
 
-  Widget _buildPowerResultDialog(BuildContext context) {
+  Widget _buildDeviceActionResultDialog(BuildContext context) {
     final theme = MiuixTheme.of(context);
     final colors = theme.colors;
     return MiuixOverlayDialog(
-      show: _powerResultVisible,
-      title: _powerResultTitle.isNotEmpty ? _powerResultTitle : context.l10n.remotePower,
-      onDismissRequest: _dismissPowerResult,
+      show: _actionResultVisible,
+      title: _actionResultTitle.isNotEmpty ? _actionResultTitle : context.l10n.remotePower,
+      onDismissRequest: _dismissDeviceActionResult,
       onDismissFinished: _syncDock,
       content: Column(
         mainAxisSize: MainAxisSize.min,
         crossAxisAlignment: CrossAxisAlignment.stretch,
         children: [
           MiuixText(
-            _powerResultMessage,
+            _actionResultMessage,
             style: theme.textStyles.body2,
             color: colors.onSurfaceVariantSummary,
           ),
           const SizedBox(height: 18),
           MiuixTextButton(
             context.l10n.gotIt,
-            onPressed: _dismissPowerResult,
+            onPressed: _dismissDeviceActionResult,
             colors: MiuixButtonDefaults.buttonColorsPrimary(context),
           ),
         ],

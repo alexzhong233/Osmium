@@ -280,6 +280,7 @@ public sealed partial class RemoteSessionWindow : Window
         _launchArgs = launchArgs;
         _videoParamsRoute = launchArgs.TransportRoute;
         InitializeComponent();
+        WeakNetworkText.Text = LocalizationService.GetString("Session_WeakNetworkNotice");
 
         var s = App.Engine.SettingsService.Settings;
         _displayMode = InitialDisplayMode();
@@ -732,6 +733,7 @@ public sealed partial class RemoteSessionWindow : Window
                 int route = copy.TransportRoute > 0 ? copy.TransportRoute : _launchArgs.TransportRoute;
                 UpdateLinkInterruptionNotice(copy.LinkSilentMs, route, renderedNewFrame);
                 if (_remoteSessionEnded) return;
+                ObserveNetworkQuality(in copy, previousRoute > 0 && previousRoute != route);
                 RefreshVideoParamsForRoute(renderedNewFrame && previousRoute == route);
                 if (copy.VideoWidth > 0 && copy.VideoHeight > 0)
                 {

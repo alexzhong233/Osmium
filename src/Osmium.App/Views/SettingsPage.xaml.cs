@@ -153,6 +153,7 @@ public sealed partial class SettingsPage : Page
         UseFixedCodeSwitch.IsEnabled = !locked;
         FixedCodeBox.IsEnabled = !locked && UseFixedCodeSwitch.IsOn;
         FixedCodeBox.AllowReveal = !locked;
+        HostFixedFrameRateSwitch.IsEnabled = !locked;
         HostCaptureAudioSwitch.IsEnabled = !locked;
         HostAllowInputSwitch.IsEnabled = !locked;
         HostCaptureCursorSwitch.IsEnabled = !locked;
@@ -438,6 +439,7 @@ public sealed partial class SettingsPage : Page
 
         SelectByTag(HostMaxResCombo, $"{s.HostMaxWidth}x{s.HostMaxHeight}");
         HostLimitVideoRatesSwitch.IsOn = s.HostLimitVideoRates;
+        HostFixedFrameRateSwitch.IsOn = s.HostFixedFrameRate;
         HostVideoRateLimits.Visibility = s.HostLimitVideoRates ? Visibility.Visible : Visibility.Collapsed;
         SelectByTag(HostMaxFpsCombo, Math.Clamp(s.HostMaxFps, OsmiumSettings.MinStreamFps, OsmiumSettings.MaxStreamFps).ToString());
         HostBitrateSlider.Value = Math.Clamp(s.HostMaxBitrateKbps, 2000, 500000);
@@ -629,6 +631,8 @@ public sealed partial class SettingsPage : Page
         RowHostMaxRes.Title = LocalizationService.GetString("Host_RowMaxRes");
         RowHostMaxRes.Description = LocalizationService.GetString("Host_RowMaxResDesc");
         RowHostLimitVideoRates.Title = LocalizationService.GetString("Host_LimitVideoRates");
+        RowHostFixedFrameRate.Title = LocalizationService.GetString("Host_FixedFrameRate");
+        RowHostFixedFrameRate.Description = LocalizationService.GetString("Host_FixedFrameRateDesc");
         RowHostMaxFps.Title = LocalizationService.GetString("Host_RowMaxFps");
         int hostMaxFps = Math.Clamp(App.Engine.SettingsService.Settings.HostMaxFps,
             OsmiumSettings.MinStreamFps, OsmiumSettings.MaxStreamFps);
@@ -896,6 +900,14 @@ public sealed partial class SettingsPage : Page
         if (_loading || App.Engine.Coordinator.IsHostStreaming) return;
         App.Engine.SettingsService.Settings.HostMaxBitrateKbps = (int)e.NewValue;
         App.Engine.SettingsService.SaveSettings();
+    }
+
+    private void HostFixedFrameRateSwitch_Toggled(object sender, RoutedEventArgs e)
+    {
+        if (_loading || App.Engine.Coordinator.IsHostStreaming) return;
+        var settings = App.Engine.SettingsService;
+        settings.Settings.HostFixedFrameRate = HostFixedFrameRateSwitch.IsOn;
+        settings.SaveSettings();
     }
 
     private async void DeviceAliasBox_LostFocus(object sender, RoutedEventArgs e)

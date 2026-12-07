@@ -110,6 +110,8 @@
   <data name="Host_RowMaxResDesc" xml:space="preserve"><value>Caps the stream encoding size (scales down proportionally; does not change display resolution)</value></data>
   <data name="Host_ResNative" xml:space="preserve"><value>Native Display Resolution</value></data>
   <data name="Host_LimitVideoRates" xml:space="preserve"><value>Limit Remote Frame Rate and Bitrate</value></data>
+  <data name="Host_FixedFrameRate" xml:space="preserve"><value>Fixed Frame Rate</value></data>
+  <data name="Host_FixedFrameRateDesc" xml:space="preserve"><value>Send frames at the target rate even when the screen is unchanged.</value></data>
   <data name="Host_RowMaxFps" xml:space="preserve"><value>Max Frame Rate Cap</value></data>
   <data name="Host_RowMaxBitrate" xml:space="preserve"><value>Max Bitrate Cap</value></data>
   <data name="Host_RowCodec" xml:space="preserve"><value>Preferred Video Codec</value></data>
@@ -183,6 +185,7 @@
   <data name="Set_FpsFollowHost" xml:space="preserve"><value>Follow host refresh rate</value></data>
   <data name="Set_FpsLocalDisplay" xml:space="preserve"><value>Cap at local display refresh rate</value></data>
   <data name="Session_TitlePacketLossFmt" xml:space="preserve"><value>{0:F2}% loss</value></data>
+  <data name="Session_WeakNetworkNotice" xml:space="preserve"><value>Unstable network. Video and input may be delayed.</value></data>
   <data name="Set_CustomBtn" xml:space="preserve"><value>Custom</value></data>
   <data name="Set_CustomResWidth" xml:space="preserve"><value>Width - 256 - 8192</value></data>
   <data name="Set_CustomResHeight" xml:space="preserve"><value>Height - 144 - 4320</value></data>
@@ -319,7 +322,7 @@
   <data name="Conn_EncryptionMismatch" xml:space="preserve"><value>Encryption setting mismatch: both host and controller must enable or disable encrypted transport</value></data>
   <data name="Conn_VerifyingAuth" xml:space="preserve"><value>Verifying access code...</value></data>
   <data name="Conn_CheckingVersion" xml:space="preserve"><value>Checking version compatibility with server...</value></data>
-  <data name="Conn_VersionIncompatible" xml:space="preserve"><value>Incompatible versions: {0}</value></data>
+  <data name="Conn_VersionIncompatible" xml:space="preserve"><value>The two devices use incompatible Osmium versions. Update Osmium on both devices and try again.</value></data>
   <data name="Conn_VersionTimeout" xml:space="preserve"><value>Version compatibility check timed out</value></data>
   <data name="Conn_BridgeTimeout" xml:space="preserve"><value>Timed out establishing connection bridge</value></data>
   <data name="Conn_Punching" xml:space="preserve"><value>Establishing direct channel...</value></data>
@@ -1409,4 +1412,12 @@
   <data name="FastUpdate_Cancelling" xml:space="preserve"><value>Exiting safely</value></data>
   <data name="FastUpdate_Retry" xml:space="preserve"><value>Retry</value></data>
   <data name="FastUpdate_Failed" xml:space="preserve"><value>Update incomplete. Error code {0}</value></data>
+  <data name="Peer_RemoteUpdate" xml:space="preserve"><value>Update remotely</value></data>
+  <data name="Peer_RemoteUpdateConfirm" xml:space="preserve"><value>Check for and install the latest available version on {0}? The device will go offline during the update.</value></data>
+  <data name="Peer_RemoteUpdateStarted" xml:space="preserve"><value>The device has started updating.</value></data>
+  <data name="Peer_RemoteUpdateCurrent" xml:space="preserve"><value>The device is already running the latest available version.</value></data>
+  <data name="Peer_RemoteUpdateBusy" xml:space="preserve"><value>The device is busy. Try again when it is idle.</value></data>
+  <data name="Peer_RemoteUpdateUnavailable" xml:space="preserve"><value>The device is offline or does not support remote updates.</value></data>
+  <data name="Peer_RemoteUpdateUnconfirmed" xml:space="preserve"><value>The device did not confirm the request. Check its status again in a moment.</value></data>
+  <data name="Peer_RemoteUpdateFailed" xml:space="preserve"><value>The remote update could not be started. Try again later.</value></data>
 </root>

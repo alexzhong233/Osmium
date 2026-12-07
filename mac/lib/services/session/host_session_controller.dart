@@ -1685,6 +1685,7 @@ class HostSessionController extends ChangeNotifier {
                 HostCaptureConfig.minUdpVideoMtu,
                 HostCaptureConfig.maxUdpVideoMtu,
               ),
+        fixedFrameRate: settings.hostFixedFrameRate,
         allowPrivacyScreen: false,
       );
       final viewOnly = request.viewOnly || !perms.hasInput;

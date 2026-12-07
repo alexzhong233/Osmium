@@ -229,6 +229,7 @@
   "waitingForTheFirstFrame": "Waiting for the first frame",
   "connectionLost": "Connection lost",
   "reconnect": "Reconnect",
+  "weakNetworkNotice": "Unstable network. Video and input may be delayed.",
   "failureTitle": "{title} failed",
   "remotePowerRequiredBody": "{device} hasn't enabled remote power yet. Turn it on in Settings → Remote power on that PC, and make sure Wake-on-LAN is enabled in the BIOS.",
   "wakeNoMacBody": "Couldn't read the MAC address of {device}. Enable remote power on the target PC while it is online.",
@@ -260,6 +261,14 @@
   "renameDevice": "Rename device",
   "deviceName": "Device name",
   "confirmRemoteRestart": "Confirm remote restart",
+  "remoteUpdate": "Update remotely",
+  "confirmRemoteUpdateBody": "Check for and install the latest available version on {device}? The device will go offline during the update.",
+  "remoteUpdateStarted": "The device has started updating.",
+  "remoteUpdateCurrent": "The device is already running the latest available version.",
+  "remoteUpdateBusy": "The device is busy. Try again when it is idle.",
+  "remoteUpdateUnavailable": "The device is offline or does not support remote updates.",
+  "remoteUpdateUnconfirmed": "The device did not confirm the request. Check its status again in a moment.",
+  "remoteUpdateFailed": "The remote update could not be started. Try again later.",
   "confirmRemoteShutdown": "Confirm remote shutdown",
   "restartNow": "Restart now",
   "shutDownNow": "Shut down now",
@@ -575,6 +584,7 @@
   "theHostAccountBlockedYouSoYouCanTStartARemoteSes": "The host account blocked you, so you can't start a remote session",
   "theTargetDeviceIsOffline": "The target device is offline",
   "remoteControlIsDisabledOnTheTargetDevice": "Remote control is disabled on the target device",
+  "incompatibleRemoteVersions": "The two devices use incompatible Osmium versions. Update Osmium on both devices and try again.",
   "youCanTConnectToThisDeviceItself": "You can't connect to this device itself",
   "encryptionSettingsDonTMatchTheHostAndTheControll": "Encryption settings don't match: the host and the controller must both enable or disable it",
   "incorrectAccessCodeTheHostDeclinedTheConnection": "Incorrect access code; the host declined the connection",
@@ -679,6 +689,19 @@
   "jump": "Jump",
   "engineIsnTReady": "Engine isn't ready",
   "theHostRefusedTheTransfer": "The host refused the transfer",
+  "transferTimedOut": "Transfer timed out",
+  "fileTooLarge": "File is too large (max {maxMb} MB)",
+  "@fileTooLarge": {
+    "placeholders": {
+      "maxMb": {
+        "type": "int"
+      }
+    }
+  },
+  "couldnTReadSelectedFile": "Couldn't read the selected file",
+  "hostDisabledFileTransfer": "File transfer is disabled on the host",
+  "receiverFailedToSaveFile": "The host couldn't save the file",
+  "grantStorageAccess": "Please grant file access permission",
   "sessionEnded": "Session ended",
   "portMappingSummary": "Local :{localPort} → {targetAddress}:{targetPort}",
   "touchLayoutLimit": "You can save up to {limit} layouts.",

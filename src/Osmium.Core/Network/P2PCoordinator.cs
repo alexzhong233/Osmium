@@ -550,6 +550,15 @@ public sealed partial class P2PCoordinator : IDisposable
         set;
     }
 
+    private static bool IsVersionCompatibilityError(string code, string reason) =>
+        (int.TryParse(code, out int numericCode) && numericCode == OsmiumErrorCode.VersionUnsupported) ||
+        string.Equals(code, "VERSION_INCOMPATIBLE", StringComparison.OrdinalIgnoreCase) ||
+        string.Equals(code, "VERSION_UNSUPPORTED", StringComparison.OrdinalIgnoreCase) ||
+        string.Equals(reason, "VERSION_INCOMPATIBLE", StringComparison.OrdinalIgnoreCase);
+
+    private string GetVersionCompatibilityMessage() =>
+        Tr("Conn_VersionIncompatible", OsmiumErrorCode.VersionUnsupported.ToString());
+
     private string Tr(string key, string fallback, params object[] args)
     {
         if (Localizer != null)
@@ -1272,6 +1281,8 @@ public sealed partial class P2PCoordinator : IDisposable
 
                 (bool rejected, string rejectMsg) FormatReject(ConnectRejectEventArgs rej)
                 {
+                    if (IsVersionCompatibilityError(rej.Code, rej.Reason))
+                        return (true, GetVersionCompatibilityMessage());
                     if (int.TryParse(rej.Code, out int numericCode))
                     {
                         switch (numericCode)

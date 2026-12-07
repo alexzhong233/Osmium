@@ -110,6 +110,8 @@
   <data name="Host_RowMaxResDesc" xml:space="preserve"><value>仅限制串流编码尺寸上限，超出时等比缩小，不会改变显示器物理分辨率</value></data>
   <data name="Host_ResNative" xml:space="preserve"><value>保持显示器原生分辨率</value></data>
   <data name="Host_LimitVideoRates" xml:space="preserve"><value>限制远程帧率和码率</value></data>
+  <data name="Host_FixedFrameRate" xml:space="preserve"><value>固定帧率传输</value></data>
+  <data name="Host_FixedFrameRateDesc" xml:space="preserve"><value>画面静止时也按目标帧率发送。</value></data>
   <data name="Host_RowMaxFps" xml:space="preserve"><value>最高帧率上限</value></data>
   <data name="Host_RowMaxBitrate" xml:space="preserve"><value>最大码率上限</value></data>
   <data name="Host_RowCodec" xml:space="preserve"><value>编码格式偏好</value></data>
@@ -183,6 +185,7 @@
   <data name="Set_FpsFollowHost" xml:space="preserve"><value>跟随被控端刷新率</value></data>
   <data name="Set_FpsLocalDisplay" xml:space="preserve"><value>本机显示器刷新率上限</value></data>
   <data name="Session_TitlePacketLossFmt" xml:space="preserve"><value>{0:F2}% 丢包</value></data>
+  <data name="Session_WeakNetworkNotice" xml:space="preserve"><value>网络不稳定，画面和操作可能延迟</value></data>
   <data name="Set_CustomBtn" xml:space="preserve"><value>自定义</value></data>
   <data name="Set_CustomResWidth" xml:space="preserve"><value>宽度 - 256 - 8192</value></data>
   <data name="Set_CustomResHeight" xml:space="preserve"><value>高度 - 144 - 4320</value></data>
@@ -319,7 +322,7 @@
   <data name="Conn_EncryptionMismatch" xml:space="preserve"><value>加密传输设置不一致，需被控端与主控端同时开启或关闭</value></data>
   <data name="Conn_VerifyingAuth" xml:space="preserve"><value>正在校验远控验证码...</value></data>
   <data name="Conn_CheckingVersion" xml:space="preserve"><value>正在向服务器校验版本兼容性...</value></data>
-  <data name="Conn_VersionIncompatible" xml:space="preserve"><value>版本不兼容，无法建立连接：{0}</value></data>
+  <data name="Conn_VersionIncompatible" xml:space="preserve"><value>两台设备的Osmium版本不兼容，请更新两端的Osmium后重试。</value></data>
   <data name="Conn_VersionTimeout" xml:space="preserve"><value>版本兼容性校验超时</value></data>
   <data name="Conn_BridgeTimeout" xml:space="preserve"><value>建立连接搭桥超时</value></data>
   <data name="Conn_Punching" xml:space="preserve"><value>正在建立直连通道...</value></data>
@@ -1409,4 +1412,12 @@
   <data name="FastUpdate_Cancelling" xml:space="preserve"><value>正在安全退出</value></data>
   <data name="FastUpdate_Retry" xml:space="preserve"><value>重试</value></data>
   <data name="FastUpdate_Failed" xml:space="preserve"><value>更新未完成。错误码{0}</value></data>
+  <data name="Peer_RemoteUpdate" xml:space="preserve"><value>远程更新</value></data>
+  <data name="Peer_RemoteUpdateConfirm" xml:space="preserve"><value>让{0}检查并安装最新可用版本？更新期间，该设备会暂时离线。</value></data>
+  <data name="Peer_RemoteUpdateStarted" xml:space="preserve"><value>目标设备已启动更新。</value></data>
+  <data name="Peer_RemoteUpdateCurrent" xml:space="preserve"><value>目标设备已是最新可用版本。</value></data>
+  <data name="Peer_RemoteUpdateBusy" xml:space="preserve"><value>目标设备正在使用中，请等设备空闲后重试。</value></data>
+  <data name="Peer_RemoteUpdateUnavailable" xml:space="preserve"><value>目标设备已离线或暂不支持远程更新。</value></data>
+  <data name="Peer_RemoteUpdateUnconfirmed" xml:space="preserve"><value>未收到目标设备的确认，请稍后查看设备状态。</value></data>
+  <data name="Peer_RemoteUpdateFailed" xml:space="preserve"><value>未能启动远程更新，请稍后重试。</value></data>
 </root>

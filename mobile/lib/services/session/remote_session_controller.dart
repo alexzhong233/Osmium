@@ -153,7 +153,14 @@ String get _captchaRequiredText =>
 
 /// Mirrors Windows `P2PCoordinator.FormatReject` (zh-CN strings).
 String formatConnectReject(ConnectRejectEvent rej) {
-  switch (int.tryParse(rej.code.trim())) {
+  final code = rej.code.trim().toUpperCase();
+  if (int.tryParse(code) == OsmiumErrorCode.versionUnsupported ||
+      code == 'VERSION_INCOMPATIBLE' ||
+      code == 'VERSION_UNSUPPORTED' ||
+      rej.reason.trim().toUpperCase() == 'VERSION_INCOMPATIBLE') {
+    return OsmiumI18n.current.incompatibleRemoteVersions;
+  }
+  switch (int.tryParse(code)) {
     case OsmiumErrorCode.accountAuthRequired:
       return _accountRequiredText;
     case OsmiumErrorCode.accountLocked:
@@ -176,7 +183,7 @@ String formatConnectReject(ConnectRejectEvent rej) {
   }
 
   // Host-originated string codes; the host sends English reasons.
-  switch (rej.code.trim().toUpperCase()) {
+  switch (code) {
     case 'REMOTE_DISABLED':
       return OsmiumI18n.current.remoteControlIsDisabledOnTheTargetDevice;
     case 'ENCRYPTION_MISMATCH':
@@ -296,6 +303,9 @@ class RemoteSessionController extends ChangeNotifier {
 
   SessionStatsSnapshot _stats = const SessionStatsSnapshot();
   SessionStatsSnapshot get stats => _stats;
+  bool _weakNetwork = false;
+  bool get weakNetwork =>
+      _phase == SessionPhase.streaming && _hasReceivedFirstFrame && _weakNetwork;
 
   HostSessionStatusDto _hostStatus = const HostSessionStatusDto();
   HostSessionStatusDto get hostStatus => _hostStatus;
@@ -1900,7 +1910,7 @@ class RemoteSessionController extends ChangeNotifier {
     )..listen();
     _auxChannel!.sendFeatureConfig(
       sharedClipboard: _settings.sharedClipboardEnabled,
-      fileTransfer: _settings.fileTransferEnabled,
+      fileTransfer: !_viewOnly && _settings.fileTransferEnabled,
     );
 
     _auxClipSub = _auxChannel!.clipboardTextStream.listen((text) {
@@ -1925,6 +1935,15 @@ class RemoteSessionController extends ChangeNotifier {
 
     _auxProgressSub = _auxChannel!.progressStream.listen((p) {
       _lastTransferProgress = p;
+      if (p.isOutgoing && p.type == AuxTransferType.fileBatch) {
+        if (p.failed) {
+          _emitToast(
+            p.message.isNotEmpty ? p.message : OsmiumI18n.current.failed,
+          );
+        } else if (p.completed) {
+          _emitToast('${p.summaryName} · ${OsmiumI18n.current.completed}');
+        }
+      }
       notifyListeners();
     });
 
@@ -2052,6 +2071,11 @@ class RemoteSessionController extends ChangeNotifier {
 
     // Poll stats every 300ms
     _statsTimer?.cancel();
+    _weakNetwork = false;
+    final networkClock = Stopwatch()..start();
+    int? networkChangeSince;
+    var lastNetworkSampleAt = 0;
+    var lastNetworkRoute = 0;
     _statsTimer = Timer.periodic(const Duration(milliseconds: 300), (_) {
       if (_sessionHandle == null || _disposed) return;
       final next = engine.getStats(_sessionHandle);
@@ -2068,6 +2092,29 @@ class RemoteSessionController extends ChangeNotifier {
       _stats = next.transportRoute == 4 && _videoRelayLocation.isNotEmpty
           ? next.withRelayLocation(_videoRelayLocation)
           : next;
+      final now = networkClock.elapsedMilliseconds;
+      final hasNetworkData = _phase == SessionPhase.streaming &&
+          _hasReceivedFirstFrame && next.sessionActive &&
+          next.transportRoute > 0;
+      if (!hasNetworkData || next.transportRoute != lastNetworkRoute ||
+          now - lastNetworkSampleAt > 1500) {
+        _weakNetwork = false;
+        networkChangeSince = null;
+      }
+      lastNetworkRoute = next.transportRoute;
+      lastNetworkSampleAt = now;
+      if (hasNetworkData) {
+        final shouldChange = _weakNetwork
+            ? next.rttMs < 120 && next.packetLossPercent < 2
+            : next.rttMs >= 150 || next.packetLossPercent >= 4 ||
+                  (next.rttMs >= 100 && next.packetLossPercent >= 2);
+        networkChangeSince = shouldChange ? (networkChangeSince ?? now) : null;
+        final since = networkChangeSince;
+        if (since != null && now - since >= (_weakNetwork ? 6000 : 4000)) {
+          _weakNetwork = !_weakNetwork;
+          networkChangeSince = null;
+        }
+      }
       notifyListeners();
     });
   }
@@ -2609,9 +2656,14 @@ class RemoteSessionController extends ChangeNotifier {
     _emitToast(OsmiumI18n.current.sentToTheRemoteClipboard);
   }
 
-  Future<void> sendFile(File file) async {
-    if (_auxChannel == null) return;
-    await _auxChannel!.sendFile(file);
+  Future<bool> sendFile(File file, {String? fileName}) async {
+    if (_auxChannel == null) return false;
+    return _auxChannel!.sendFile(file, fileName: fileName);
+  }
+
+  bool sendFileBytes(Uint8List bytes, String fileName) {
+    if (_auxChannel == null) return false;
+    return _auxChannel!.sendFileBytes(bytes, fileName);
   }
 
   /// Starts one port mapping rule; null means the tunnel is listening.

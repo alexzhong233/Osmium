@@ -2,6 +2,7 @@
 
 #include "OsmiumCommon.h"
 #include <cstdint>
+#include <optional>
 #include <string>
 #include <vector>
 
@@ -77,6 +78,7 @@ namespace osmium
         static bool SyncThreadDesktopToInput(HDESK* inOutLastDesk = nullptr, ACCESS_MASK additionalAccess = 0);
         static bool IsSessionLocked();
         static bool IsInputDesktopSecure();
+        void UpdateDesktopForeground(bool locked, bool secureDesktop);
 
         bool SendCtrlAltDel();
         bool OpenTaskManager();
@@ -100,6 +102,15 @@ namespace osmium
         void RestoreSoftwareSasPolicy();
         bool InvokeSasViaLocalSystemHelper();
 
+        struct DesktopForeground
+        {
+            HWND current = nullptr;
+            HWND previous = nullptr;
+            bool wasSecure = false;
+            std::optional<DWORD> returnInputTick;
+        };
+
+        DesktopForeground m_DesktopForeground;
         bool m_ModifiedSasReg = false;
         bool m_HadOrigSasVal = false;
         DWORD m_OrigSasVal = 0;

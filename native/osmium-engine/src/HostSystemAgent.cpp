@@ -953,6 +953,55 @@ namespace osmium
         return ok && _wcsicmp(name, L"Winlogon") == 0;
     }
 
+    void HostSystemAgent::UpdateDesktopForeground(bool locked, bool secureDesktop)
+    {
+        auto& state = m_DesktopForeground;
+        if (locked)
+        {
+            state = {};
+            return;
+        }
+        if (secureDesktop)
+        {
+            state.wasSecure = true;
+            state.returnInputTick.reset();
+            return;
+        }
+
+        HWND foreground = GetForegroundWindow();
+        if (state.wasSecure && state.current && state.previous &&
+            (!foreground || foreground == state.previous))
+        {
+            LASTINPUTINFO input{sizeof(LASTINPUTINFO), 0};
+            wchar_t desktopName[128]{};
+            if (GetLastInputInfo(&input) && QueryInputDesktopName(desktopName, ARRAYSIZE(desktopName)) &&
+                _wcsicmp(desktopName, L"Default") == 0)
+            {
+                if (!state.returnInputTick)
+                {
+                    state.returnInputTick = input.dwTime;
+                    return;
+                }
+                if (*state.returnInputTick == input.dwTime && foreground == state.previous &&
+                    IsWindowVisible(state.current) && IsWindowEnabled(state.current) &&
+                    !IsIconic(state.current) && GetForegroundWindow() == foreground &&
+                    SetForegroundWindow(state.current))
+                {
+                    foreground = state.current;
+                }
+            }
+        }
+        state.wasSecure = false;
+        state.returnInputTick.reset();
+
+        if (foreground && foreground != state.current && foreground != GetShellWindow() &&
+            foreground != GetDesktopWindow() && IsWindowVisible(foreground) && !IsIconic(foreground))
+        {
+            state.previous = state.current;
+            state.current = foreground;
+        }
+    }
+
     bool HostSystemAgent::EnsureSoftwareSasPolicyEnabled()
     {
         HKEY hKey = nullptr;

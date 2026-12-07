@@ -652,12 +652,25 @@ public static partial class NativeMethods
         in OsmiumHostConfig config,
         in OsmiumClientConfig negotiatedClientProfile,
         in OsmiumHostCallbacks callbacks,
-        out IntPtr outHostHandle) =>
-        StartHostSessionBinding.Value(transport, in config, in negotiatedClientProfile, in callbacks, out outHostHandle);
+        out IntPtr outHostHandle,
+        bool fixedFrameRate = false)
+    {
+        int result = StartHostSessionBinding.Value(transport, in config, in negotiatedClientProfile, in callbacks, out outHostHandle);
+        if (result != 0 && outHostHandle != IntPtr.Zero && fixedFrameRate)
+        {
+            try { Osmium_HostSetFixedFrameRate(outHostHandle, 1); }
+            catch (EntryPointNotFoundException) { }
+        }
+        return result;
+    }
 
     [LibraryImport(DllName)]
     [UnmanagedCallConv(CallConvs = [typeof(CallConvCdecl)])]
     public static partial void Osmium_StopHostSession(IntPtr hostHandle);
+
+    [LibraryImport(DllName)]
+    [UnmanagedCallConv(CallConvs = [typeof(CallConvCdecl)])]
+    private static partial void Osmium_HostSetFixedFrameRate(IntPtr hostHandle, int enabled);
 
     [LibraryImport(DllName)]
     [UnmanagedCallConv(CallConvs = [typeof(CallConvCdecl)])]

@@ -379,6 +379,7 @@ OSMIUM_API int32_t Osmium_StartHostSession(
 
 OSMIUM_API void Osmium_StopHostSession(void* hostHandle);
 OSMIUM_API int32_t Osmium_AttachHostAudioTransport(void* hostHandle, void* audioTransport);
+OSMIUM_API void Osmium_HostSetFixedFrameRate(void* hostHandle, int32_t enabled);
 OSMIUM_API void Osmium_HostAllowPrivacyScreen(void* hostHandle, const wchar_t* wallpaperPath);
 OSMIUM_API void Osmium_HostSetVirtualKeyboardPermission(void* hostHandle, int32_t allowed);
 OSMIUM_API int32_t Osmium_HostSendAuxData(void* hostHandle, const uint8_t* data, int32_t length);

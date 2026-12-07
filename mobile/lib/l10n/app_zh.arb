@@ -229,6 +229,7 @@
   "waitingForTheFirstFrame": "等待首帧画面",
   "connectionLost": "连接已断开",
   "reconnect": "重连",
+  "weakNetworkNotice": "网络不稳定，画面和操作可能延迟",
   "failureTitle": "{title}失败",
   "remotePowerRequiredBody": "目标电脑「{device}」尚未开启远程开关机功能。请先在该电脑的设置->远程开关机中开启，并确认主板BIOS已开启Wake-on-LAN。",
   "wakeNoMacBody": "尚未获取到「{device}」的网卡MAC地址，请先在目标电脑在线时开启远程开关机功能。",
@@ -260,6 +261,14 @@
   "renameDevice": "重命名设备",
   "deviceName": "设备名称",
   "confirmRemoteRestart": "确认远程重启",
+  "remoteUpdate": "远程更新",
+  "confirmRemoteUpdateBody": "让{device}检查并安装最新可用版本？更新期间，该设备会暂时离线。",
+  "remoteUpdateStarted": "目标设备已启动更新。",
+  "remoteUpdateCurrent": "目标设备已是最新可用版本。",
+  "remoteUpdateBusy": "目标设备正在使用中，请等设备空闲后重试。",
+  "remoteUpdateUnavailable": "目标设备已离线或暂不支持远程更新。",
+  "remoteUpdateUnconfirmed": "未收到目标设备的确认，请稍后查看设备状态。",
+  "remoteUpdateFailed": "未能启动远程更新，请稍后重试。",
   "confirmRemoteShutdown": "确认远程关机",
   "restartNow": "立即重启",
   "shutDownNow": "立即关机",
@@ -575,6 +584,7 @@
   "theHostAccountBlockedYouSoYouCanTStartARemoteSes": "被控端账户已将您拉黑，无法发起远程控制",
   "theTargetDeviceIsOffline": "目标设备当前不在线",
   "remoteControlIsDisabledOnTheTargetDevice": "目标设备已关闭允许远程控制",
+  "incompatibleRemoteVersions": "两台设备的Osmium版本不兼容，请更新两端的Osmium后重试。",
   "youCanTConnectToThisDeviceItself": "不能连接本机自身",
   "encryptionSettingsDonTMatchTheHostAndTheControll": "加密传输设置不一致，需被控端与主控端同时开启或关闭",
   "incorrectAccessCodeTheHostDeclinedTheConnection": "远控代码不正确，对方拒绝接入",
@@ -679,6 +689,19 @@
   "jump": "跳",
   "engineIsnTReady": "引擎未就绪",
   "theHostRefusedTheTransfer": "主机拒绝接收",
+  "transferTimedOut": "传输超时",
+  "fileTooLarge": "文件过大（最大 {maxMb} MB）",
+  "@fileTooLarge": {
+    "placeholders": {
+      "maxMb": {
+        "type": "int"
+      }
+    }
+  },
+  "couldnTReadSelectedFile": "无法读取所选文件",
+  "hostDisabledFileTransfer": "被控端未开启文件传输",
+  "receiverFailedToSaveFile": "接收端未能保存文件",
+  "grantStorageAccess": "请授予文件访问权限",
   "sessionEnded": "会话已结束",
   "portMappingSummary": "本机 :{localPort} → {targetAddress}:{targetPort}",
   "touchLayoutLimit": "最多可保存{limit}个方案。",

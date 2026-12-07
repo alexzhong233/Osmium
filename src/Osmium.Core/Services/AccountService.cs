@@ -1054,6 +1054,11 @@ public sealed partial class AccountService : IDisposable
         return result;
     }
 
+    public Task<AccountApiResult<AccountDeviceUpdateResultData>> RequestDeviceUpdateAsync(string deviceId)
+        => SendAuthenticatedJsonAsync<AccountDeviceUpdateResultData>(HttpMethod.Post,
+            "/api/account/devices/update", new { device_id = DeviceIdentity.NormalizeDeviceId(deviceId) },
+            retryOnTransient: false);
+
     public Task<AccountApiResult<AccountDevicePowerResultData>> SendDevicePowerCommandAsync(string deviceId,
         string action)
         => SendAuthenticatedJsonAsync<AccountDevicePowerResultData>(HttpMethod.Post,

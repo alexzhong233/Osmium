@@ -276,30 +276,36 @@ if (-not $vsDir) {
 $msbuild = Join-Path $vsDir "MSBuild\Current\Bin\MSBuild.exe"
 if (-not (Test-Path $msbuild)) { Fail "MSBuild.exe was not found under '$vsDir'." }
 $dotnet = Find-DotnetExe
-if (-not $dotnet) { Fail "The .NET SDK ('dotnet') was not found. Install the .NET 11 SDK or newer." }
+if (-not $dotnet) { Fail "The .NET SDK ('dotnet') was not found. Install the .NET 10 SDK." }
 $iscc = Find-IsccExe
 if (-not $iscc) { Fail "Inno Setup 6 was not found. Install it with: winget install JRSoftware.InnoSetup" }
 
 $env:DOTNET_NOLOGO = "1"
 $env:DOTNET_CLI_TELEMETRY_OPTOUT = "1"
-$appTarget = & $dotnet msbuild $appProj -nologo -getProperty:TargetDir @appProperties
-if ($LASTEXITCODE -ne 0 -or -not $appTarget) {
-    Fail "Could not evaluate the Osmium.App output directory. Check that the .NET 11 SDK is available."
+Push-Location -LiteralPath $repoRoot
+try {
+    $appTarget = & $dotnet msbuild $appProj -nologo -getProperty:TargetDir @appProperties
+    if ($LASTEXITCODE -ne 0 -or -not $appTarget) {
+        Fail "Could not evaluate the Osmium.App output directory. Check that the .NET 10 SDK is available."
+    }
+    $appOutDir = ([string]$appTarget).Trim().TrimEnd('\', '/')
+
+    Write-Ok "VS      : $vsDir"
+    Write-Ok "dotnet  : $dotnet"
+    Write-Ok "ISCC    : $iscc"
+
+    $needsCleanEnv = Test-DuplicateEnvironment
+    if ($needsCleanEnv) {
+        Write-Note "Duplicate environment variables found; children run with a de-duplicated block."
+        $launcherProject = Join-Path $PSScriptRoot "CleanEnvironmentLauncher\CleanEnvironmentLauncher.csproj"
+        $launcherOutput = Join-Path $PSScriptRoot "CleanEnvironmentLauncher\bin\Release"
+        $cleanEnvironmentLauncher = Join-Path $launcherOutput "CleanEnvironmentLauncher.dll"
+        & $dotnet build $launcherProject --configuration Release --output $launcherOutput --nologo | Out-Host
+        if ($LASTEXITCODE -ne 0) { Fail "The clean-environment launcher could not be built." }
+    }
 }
-$appOutDir = ([string]$appTarget).Trim().TrimEnd('\', '/')
-
-Write-Ok "VS      : $vsDir"
-Write-Ok "dotnet  : $dotnet"
-Write-Ok "ISCC    : $iscc"
-
-$needsCleanEnv = Test-DuplicateEnvironment
-if ($needsCleanEnv) {
-    Write-Note "Duplicate environment variables found; children run with a de-duplicated block."
-    $launcherProject = Join-Path $PSScriptRoot "CleanEnvironmentLauncher\CleanEnvironmentLauncher.csproj"
-    $launcherOutput = Join-Path $PSScriptRoot "CleanEnvironmentLauncher\bin\Release"
-    $cleanEnvironmentLauncher = Join-Path $launcherOutput "CleanEnvironmentLauncher.dll"
-    & $dotnet build $launcherProject --configuration Release --output $launcherOutput --nologo | Out-Host
-    if ($LASTEXITCODE -ne 0) { Fail "The clean-environment launcher could not be built." }
+finally {
+    Pop-Location
 }
 
 if ($Clean) {

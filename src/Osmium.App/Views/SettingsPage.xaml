@@ -306,6 +306,15 @@
                                             </controls:SettingsRowCard.FooterContent>
                                         </controls:SettingsRowCard>
                                     </StackPanel>
+
+                                    <Border Style="{StaticResource OsmiumHorizontalDividerStyle}" />
+
+                                    <controls:SettingsRowCard x:Name="RowHostFixedFrameRate" IsGrouped="True"
+                                                              ShowIcon="False">
+                                        <ToggleSwitch x:Name="HostFixedFrameRateSwitch"
+                                                      Style="{StaticResource OsmiumCompactToggleStyle}"
+                                                      Toggled="HostFixedFrameRateSwitch_Toggled" />
+                                    </controls:SettingsRowCard>
                                 </StackPanel>
                             </Border>
 

@@ -391,6 +391,7 @@ namespace
         std::atomic<bool> virtualKeyboardWanted{false};
         std::atomic<int32_t> virtualKeyboardStatus{0};
         std::atomic<bool> captureUsesDuplication{false};
+        std::atomic<bool> fixedFrameRate{false};
         std::atomic<bool> reconfigNeeded{false};
         std::atomic<bool> statusDirty{true};
         std::atomic<bool> displayCacheDirty{true};
@@ -1464,6 +1465,7 @@ namespace
         int32_t previousRoute = ctx->transport->GetTransportRoute();
         uint32_t previousMigration = ctx->transport->GetPathMigrationCount();
         bool pipelineInitialized = false;
+        bool waitingForPipelineKeyframe = true;
         uint64_t lastFeedbackSeq = 0;
         uint64_t lastFeedbackMs = 0;
         uint32_t baselineRttMs = 0;
@@ -1483,10 +1485,28 @@ namespace
         int32_t drainSkipFrames = 0;
         bool lastPrivacyActivity = false;
         bool lastEncodedSecureDesktop = false;
+        bool lastRequestedHdr = false;
+        int lastHdrDisplay = -1;
+        bool hdrCaptureFallback = false;
+        bool hdrEncoderFallback = false;
+        uint64_t nextHdrCaptureRetryMs = 0;
         bool allowGpuEncoderInput =
             (GetAdvancedTuning().hostGpuZeroCopyEncode.load(std::memory_order_relaxed) != 0);
         std::string pipelineFailReason;
 
+        const auto endForPipelineFailure = [&]
+        {
+            const std::string failReason = pipelineFailReason.empty()
+                ? "HOST_ENCODER_INIT_FAILED" : pipelineFailReason;
+            {
+                std::lock_guard<std::mutex> lock(ctx->cfgMutex);
+                ctx->fatalEndReason = failReason;
+            }
+            if (ctx->callbacks.onEnded)
+            {
+                ctx->callbacks.onEnded(-1, failReason.c_str());
+            }
+        };
 
         auto reconfigurePipeline = [&](bool forceInitCapture, int32_t bitrateOverrideKbps = 0,
                                        bool allowProfileIncrease = false) -> bool
@@ -1530,8 +1550,16 @@ namespace
 
             ctx->injector.SetEnabled(ctx->config.allowInputControl != 0);
             ctx->capture.RefreshOutputHdrState();
-            bool hostHdr = ctx->capture.IsOutputHdr();
-            bool effectiveHdr = settings.hdr && hostHdr;
+            const bool hostHdr = ctx->capture.IsOutputHdr();
+            const int hdrDisplay = ctx->capture.GetDisplayIndex();
+            if (settings.hdr != lastRequestedHdr || hostHdr != ctx->lastHostHdr || hdrDisplay != lastHdrDisplay)
+            {
+                hdrCaptureFallback = false;
+                hdrEncoderFallback = false;
+                nextHdrCaptureRetryMs = 0;
+            }
+            lastRequestedHdr = settings.hdr;
+            lastHdrDisplay = hdrDisplay;
             ctx->lastHostHdr = hostHdr;
 
             int capW = ctx->capture.GetWidth();
@@ -1542,7 +1570,6 @@ namespace
                                 : ctx->config.codecPreference;
 
 
-            auto* captureDevice = !effectiveHdr ? ctx->capture.GetDevice() : nullptr;
             const int32_t routeAtOpen = ctx->transport->GetTransportRoute();
             const bool isWanOrRelay =
                 (routeAtOpen != static_cast<int32_t>(TransportRoute::LanIPv4));
@@ -1617,13 +1644,23 @@ namespace
             const int outW = std::max(2, static_cast<int>(capW * scale) & ~1);
             const int outH = std::max(2, static_cast<int>(capH * scale) & ~1);
             video::VideoMode mode{outW, outH, outFps};
-            const bool opened = video::OpenVideoMode(mode, [&](const video::VideoMode& candidate)
+            const auto openEncoder = [&](bool hdr)
             {
-                return ctx->encoder.Initialize(capW, capH, candidate.width, candidate.height, candidate.fps,
-                                               openBitrateKbps, codecPref, ctx->config.encoderPreference,
-                                               effectiveHdr, settings.yuv444, captureDevice, ctx->preferredEncoderGpuId,
-                                               allowGpuEncoderInput && !effectiveHdr, isWanOrRelay);
-            });
+                return video::OpenVideoMode(mode, [&](const video::VideoMode& candidate)
+                {
+                    return ctx->encoder.Initialize(capW, capH, candidate.width, candidate.height, candidate.fps,
+                                                   openBitrateKbps, codecPref, ctx->config.encoderPreference,
+                                                   hdr, settings.yuv444, hdr ? nullptr : ctx->capture.GetDevice(),
+                                                   ctx->preferredEncoderGpuId, allowGpuEncoderInput && !hdr, isWanOrRelay);
+                });
+            };
+            const bool tryHdr = settings.hdr && hostHdr && !hdrCaptureFallback && !hdrEncoderFallback;
+            bool opened = openEncoder(tryHdr);
+            if (tryHdr && (!opened || !ctx->encoder.IsPqHdrActive()))
+            {
+                hdrEncoderFallback = true;
+                if (!opened) opened = openEncoder(false);
+            }
             if (!opened)
             {
                 pipelineFailReason = ctx->encoder.GetLastErrorCode();
@@ -1645,6 +1682,7 @@ namespace
             configuredBitrateKbps = settings.bitrateKbps;
             effectiveBitrateKbps = openBitrateKbps;
             pipelineInitialized = true;
+            waitingForPipelineKeyframe = true;
             if (!preserveCongestion)
             {
                 ctx->congestionLevel.store(0, std::memory_order_relaxed);
@@ -1687,17 +1725,7 @@ namespace
                 Sleep(250);
                 continue;
             }
-            const std::string failReason = pipelineFailReason.empty()
-                                               ? "HOST_ENCODER_INIT_FAILED"
-                                               : pipelineFailReason;
-            {
-                std::lock_guard<std::mutex> lock(ctx->cfgMutex);
-                ctx->fatalEndReason = failReason;
-            }
-            if (ctx->callbacks.onEnded)
-            {
-                ctx->callbacks.onEnded(-1, failReason.c_str());
-            }
+            endForPipelineFailure();
             return;
         }
         if (ctx->stopFlag.load()) return;
@@ -1759,7 +1787,7 @@ namespace
         uint64_t lastEncodedPacketMs = NowMillis();
         uint64_t lastEncoderRecoverMs = 0;
         uint32_t consecutiveEncodeErrors = 0;
-        uint32_t consecutiveEmptyEncodes = 0;
+        uint32_t consecutiveEncodesWithoutOutput = 0;
         double avgEncodeMs = 0.0;
         struct StageTiming
         {
@@ -1828,7 +1856,7 @@ namespace
             {
                 reconfigurePipeline(false);
                 consecutiveEncodeErrors = 0;
-                consecutiveEmptyEncodes = 0;
+                consecutiveEncodesWithoutOutput = 0;
                 lastEncodedPacketMs = NowMillis();
             }
 
@@ -2279,7 +2307,11 @@ namespace
                 if (!reconfigurePipeline(false, effectiveBitrateKbps, allowProfileIncrease))
                 {
                     OSM_LOG_WARN("Adaptive encoder reopen failed; restoring configured pipeline");
-                    reconfigurePipeline(false);
+                    if (!reconfigurePipeline(false))
+                    {
+                        endForPipelineFailure();
+                        return;
+                    }
                 }
             }
 
@@ -2330,10 +2362,13 @@ namespace
                 }
 
                 const bool curLocked = HostSystemAgent::IsSessionLocked();
+                const bool inputDesktopSecure = HostSystemAgent::IsInputDesktopSecure();
+                if (physicalDisplay && ctx->config.allowInputControl)
+                    ctx->systemAgent.UpdateDesktopForeground(curLocked, inputDesktopSecure);
                 // Capture keeps its own (hysteretic) desktop state; treat it as authoritative once
                 // entered so the status pill and the input path do not flip back and forth while
                 // Windows moves input between the logon UI and the desktop.
-                const bool curSecure = HostSystemAgent::IsInputDesktopSecure() || ctx->capture.OnSecureDesktop();
+                const bool curSecure = inputDesktopSecure || ctx->capture.OnSecureDesktop();
                 bool desktopChanged = false;
                 {
                     std::lock_guard<std::mutex> lock(ctx->cfgMutex);
@@ -2380,30 +2415,41 @@ namespace
             }
 
             const uint64_t frameIntervalUs = 1000000ULL / static_cast<uint64_t>(activeFps);
-            const bool wantPqCapture = ctx->encoder.IsPqHdrActive();
+            const bool probeHdrCapture = hdrCaptureFallback && !hdrEncoderFallback && lastRequestedHdr &&
+                ctx->lastHostHdr && nowMs >= nextHdrCaptureRetryMs;
+            if (probeHdrCapture) nextHdrCaptureRetryMs = nowMs + 2000;
+            const bool wantPqCapture = ctx->encoder.IsPqHdrActive() || probeHdrCapture;
 
             // Cover one full frame interval plus scheduling jitter so AcquireNextFrame does not
             // time out just before DWM's VSync Present (e.g. 60Hz = 16.67ms needs >= 19ms).
             const int initialCaptureWaitMs = std::clamp<int>(
                 static_cast<int>((frameIntervalUs + 999ULL) / 1000ULL) + 2, 5, 36);
+            const bool fixedFrameRate = ctx->fixedFrameRate.load(std::memory_order_relaxed);
+            const int cachedFrameWaitMs = fixedFrameRate ? std::clamp(initialCaptureWaitMs / 4, 1, 6) : -1;
 
             const uint64_t captureStartUs = NowMicros();
             const bool captured = ctx->capture.CaptureNextFrame(capFrame, initialCaptureWaitMs, wantPqCapture,
-                                                                &ctx->privacyScreen.ActiveFlag());
+                                                                &ctx->privacyScreen.ActiveFlag(), cachedFrameWaitMs);
             captureTiming.Record(NowMicros() - captureStartUs);
             if (captured && capFrame.updated) ++freshCaptureCount;
             ctx->captureUsesDuplication.store(ctx->capture.HasDesktopDuplication());
             if (captured)
             {
-                bool curHostHdr = ctx->capture.IsOutputHdr();
+                const bool curHostHdr = ctx->capture.IsOutputHdr();
                 if (curHostHdr != ctx->lastHostHdr)
                 {
-                    ctx->lastHostHdr = curHostHdr;
                     ctx->statusDirty.store(true);
                     reconfigurePipeline(false);
                 }
-                if (ctx->encoder.IsPqHdrActive() != capFrame.isHdr10Pq && capFrame.updated)
+                else if (probeHdrCapture && capFrame.isHdr10Pq)
                 {
+                    hdrCaptureFallback = false;
+                    reconfigurePipeline(false);
+                }
+                else if (ctx->encoder.IsPqHdrActive() && !capFrame.isHdr10Pq)
+                {
+                    hdrCaptureFallback = true;
+                    nextHdrCaptureRetryMs = nowMs + 2000;
                     reconfigurePipeline(false);
                 }
 
@@ -2453,7 +2499,7 @@ namespace
                     drainSkipFrames--;
                     skipForQueueDrain = true;
                 }
-                if (!skipForQueueDrain && !capFrame.updated &&
+                if (!skipForQueueDrain && !fixedFrameRate && !capFrame.updated &&
                     !ctx->encoder.HasPendingForceKeyFrame() &&
                     !ctx->idrRecoveryPending.load(std::memory_order_relaxed))
                 {
@@ -2482,6 +2528,7 @@ namespace
                                                                   capFrame.nv12Texture.Get());
                     const uint64_t sendStartUs = NowMicros();
                     encodeTiming.Record(sendStartUs - encStartUs);
+                    ++consecutiveEncodesWithoutOutput;
                     if (encoded)
                     {
                         consecutiveEncodeErrors = 0;
@@ -2514,9 +2561,15 @@ namespace
                         {
                             if (ctx->stopFlag.load(std::memory_order_relaxed)) break;
                             if (ep.data.empty()) continue;
+                            if (waitingForPipelineKeyframe && !ep.isKeyFrame)
+                            {
+                                ctx->encoder.ForceKeyFrame();
+                                continue;
+                            }
                             uint32_t frameId = ctx->frameIdCounter.fetch_add(1);
                             size_t totalChunks = (ep.data.size() + maxChunkPayload - 1) / maxChunkPayload;
                             if (totalChunks > 65535) continue;
+                            waitingForPipelineKeyframe = false;
 
                             const int32_t congLevel = ctx->congestionLevel.load(std::memory_order_relaxed);
 
@@ -2676,12 +2729,8 @@ namespace
                         if (sentAnyPacket)
                         {
                             sendTiming.Record(NowMicros() - sendStartUs);
-                            consecutiveEmptyEncodes = 0;
+                            consecutiveEncodesWithoutOutput = 0;
                             lastEncodedPacketMs = NowMillis();
-                        }
-                        else
-                        {
-                            consecutiveEmptyEncodes++;
                         }
                     }
                     else
@@ -2690,29 +2739,40 @@ namespace
                         consecutiveEncodeErrors++;
                     }
 
-                    uint64_t encNowMs = NowMillis();
-                    bool encoderStalled = consecutiveEncodeErrors >= 8 ||
-                        (consecutiveEmptyEncodes >= 15 && (encNowMs - lastEncodedPacketMs) >= 1000);
-                    if (encoderStalled && (encNowMs - lastEncoderRecoverMs) >= 1500)
+                    const uint64_t encNowMs = NowMillis();
+                    const bool codecFailed = ctx->encoder.RequiresImmediateRecovery();
+                    const bool encoderStalled = consecutiveEncodeErrors >= 8 ||
+                        (consecutiveEncodesWithoutOutput >= 4 && encNowMs - lastEncodedPacketMs >= 1000);
+                    if (codecFailed || (encoderStalled && encNowMs - lastEncoderRecoverMs >= 1500))
                     {
                         lastEncoderRecoverMs = encNowMs;
-                        std::string stalledEnc = ctx->encoder.GetEncoderName();
+                        const std::string stalledEnc = ctx->encoder.GetEncoderName();
                         OSM_LOG_WARN(
-                            "Host video encoder %s stalled/failed (errors=%u, empty=%u); recovering pipeline",
-                            stalledEnc.c_str(), consecutiveEncodeErrors, consecutiveEmptyEncodes);
+                            "Host video encoder %s stalled/failed (errors=%u, no output=%u); recovering pipeline",
+                            stalledEnc.c_str(), consecutiveEncodeErrors, consecutiveEncodesWithoutOutput);
                         if (ctx->encoder.GetD3dInputDevice())
                         {
                             allowGpuEncoderInput = false;
                         }
-                        else if (ctx->encoder.IsHardwareEncoder() && ctx->config.encoderPreference != 1 && !stalledEnc.
-                            empty())
+                        else
                         {
                             ctx->encoder.ExcludeEncoderForSession(stalledEnc);
                         }
+                        {
+                            std::lock_guard<std::mutex> lock(ctx->keyNackMutex);
+                            ctx->pendingKeyNacks.clear();
+                            ctx->lastKeyCache = {};
+                        }
+                        ctx->idrRecoveryPending.store(true, std::memory_order_release);
+                        if (!reconfigurePipeline(false, effectiveBitrateKbps))
+                        {
+                            endForPipelineFailure();
+                            return;
+                        }
                         consecutiveEncodeErrors = 0;
-                        consecutiveEmptyEncodes = 0;
-                        lastEncodedPacketMs = encNowMs;
-                        reconfigurePipeline(false);
+                        consecutiveEncodesWithoutOutput = 0;
+                        lastEncodedPacketMs = NowMillis();
+                        lastBitrateReopenMs = lastEncodedPacketMs;
                     }
                 }
             }
@@ -6269,6 +6329,13 @@ OSMIUM_API void Osmium_StopHostSession(void* hostHandle)
     {
         OSM_LOG_ERROR("Osmium_StopHostSession caught unknown exception");
     }
+}
+
+OSMIUM_API void Osmium_HostSetFixedFrameRate(void* hostHandle, int32_t enabled)
+{
+    if (!hostHandle) return;
+    auto* ctx = static_cast<HostSessionContext*>(hostHandle);
+    ctx->fixedFrameRate.store(enabled != 0, std::memory_order_relaxed);
 }
 
 OSMIUM_API void Osmium_HostSetVirtualKeyboardPermission(void* hostHandle, int32_t allowed)

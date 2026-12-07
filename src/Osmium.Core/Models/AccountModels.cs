@@ -761,6 +761,9 @@ public sealed class AccountDeviceDto
         set;
     }
 
+    [JsonPropertyName("supports_remote_update")]
+    public bool SupportsRemoteUpdate { get; set; }
+
     [JsonPropertyName("wol_macs")]
     public List<string> WolMacs
     {
@@ -869,6 +872,12 @@ public sealed class AccountDeviceDto
     public string LastActiveText => LastActiveAt > 0
         ? DateTimeOffset.FromUnixTimeMilliseconds(LastActiveAt).ToLocalTime().ToString("yyyy-MM-dd HH:mm:ss")
         : "-";
+}
+
+public sealed class AccountDeviceUpdateResultData
+{
+    [JsonPropertyName("status")]
+    public string Status { get; init; } = string.Empty;
 }
 
 public sealed class AccountDevicesListData

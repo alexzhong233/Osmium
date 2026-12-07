@@ -12,6 +12,7 @@ import 'package:osmium_mobile/core/i18n/osmium_l10n.dart';
 import 'package:osmium_mobile/core/models/touch_key_layout.dart';
 import 'package:osmium_mobile/core/theme/osmium_motion.dart';
 import 'package:osmium_mobile/core/theme/osmium_theme.dart';
+import 'package:osmium_mobile/services/permissions/file_permission_service.dart';
 import 'package:osmium_mobile/services/storage/touch_layout_store.dart';
 import 'package:osmium_mobile/ui/session/widgets/session_panel_widgets.dart';
 import 'package:osmium_mobile/ui/session/widgets/session_rail.dart';
@@ -439,6 +440,8 @@ class _TouchLayoutEditorSheetState extends State<TouchLayoutEditorSheet>
 
   /// Restores presets and switches from a JSON file exported by this app.
   Future<void> _importConfig() async {
+    await FilePermissionService.ensureFilePickerAccess();
+    if (!mounted) return;
     final result = await FilePicker.platform.pickFiles(
       dialogTitle: OsmiumStrings.importDialogTitle,
       type: FileType.custom,

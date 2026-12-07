@@ -46,6 +46,7 @@ class SessionSignals {
   final ValueNotifier<String?> errorMessage = ValueNotifier(null);
   final ValueNotifier<String> hostName = ValueNotifier('');
   final ValueNotifier<String?> toast = ValueNotifier(null);
+  final ValueNotifier<bool> weakNetwork = ValueNotifier(false);
   final ValueNotifier<SessionStatsSnapshot> stats = ValueNotifier(
     const SessionStatsSnapshot(),
   );
@@ -98,6 +99,7 @@ class SessionSignals {
 
     final nextStats = _controller.stats;
     if (!_statsEqual(stats.value, nextStats)) stats.value = nextStats;
+    weakNetwork.value = _controller.weakNetwork;
 
     final nextTransfer = _controller.lastTransferProgress;
     if (!_transferEqual(transfer.value, nextTransfer)) {
@@ -164,6 +166,7 @@ class SessionSignals {
     errorMessage.dispose();
     hostName.dispose();
     toast.dispose();
+    weakNetwork.dispose();
     stats.dispose();
     transfer.dispose();
     hostStatus.dispose();

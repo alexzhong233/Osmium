@@ -2321,6 +2321,28 @@ class AccountService {
     return fallback.isNotEmpty ? fallback : OsmiumI18n.current.remotePowerFailedWithStatus(status);
   }
 
+  Future<String> requestDeviceUpdate(String deviceId) async {
+    final scope = requestScope;
+    if (scope == null) return 'unavailable';
+    try {
+      final response = await _sendAuthed(
+        'POST',
+        '/api/account/devices/update',
+        body: {'device_id': DeviceIdentity.normalizeDeviceId(deviceId)},
+        scope: scope,
+      );
+      final result = _parseEnvelope<String>(response, (data) {
+        final status = data['status'];
+        return status is String ? status : 'failed';
+      });
+      return result.ok ? result.data ?? 'failed' : 'failed';
+    } on DioException {
+      return 'unconfirmed';
+    } on StateError {
+      return 'unavailable';
+    }
+  }
+
   Future<AccountApiResult<DevicePowerResultData>> sendDevicePowerCommand({
     required String deviceId,
     required String action,

@@ -738,6 +738,10 @@ class AppLocalizationsEn extends AppLocalizations {
   String get reconnect => 'Reconnect';
 
   @override
+  String get weakNetworkNotice =>
+      'Unstable network. Video and input may be delayed.';
+
+  @override
   String failureTitle(Object title) {
     return '$title failed';
   }
@@ -844,6 +848,31 @@ class AppLocalizationsEn extends AppLocalizations {
 
   @override
   String get confirmRemoteRestart => 'Confirm remote restart';
+
+  @override
+  String get remoteUpdate => 'Update remotely';
+
+  @override
+  String confirmRemoteUpdateBody(Object device) =>
+      'Check for and install the latest available version on $device? The device will go offline during the update.';
+
+  @override
+  String get remoteUpdateStarted => 'The device has started updating.';
+
+  @override
+  String get remoteUpdateCurrent => 'The device is already running the latest available version.';
+
+  @override
+  String get remoteUpdateBusy => 'The device is busy. Try again when it is idle.';
+
+  @override
+  String get remoteUpdateUnavailable => 'The device is offline or does not support remote updates.';
+
+  @override
+  String get remoteUpdateUnconfirmed => 'The device did not confirm the request. Check its status again in a moment.';
+
+  @override
+  String get remoteUpdateFailed => 'The remote update could not be started. Try again later.';
 
   @override
   String get confirmRemoteShutdown => 'Confirm remote shutdown';
@@ -1931,6 +1960,10 @@ class AppLocalizationsEn extends AppLocalizations {
   String get theTargetDeviceIsOffline => 'The target device is offline';
 
   @override
+  String get incompatibleRemoteVersions =>
+      'The two devices use incompatible Osmium versions. Update Osmium on both devices and try again.';
+
+  @override
   String get remoteControlIsDisabledOnTheTargetDevice =>
       'Remote control is disabled on the target device';
 
@@ -2331,6 +2364,26 @@ class AppLocalizationsEn extends AppLocalizations {
 
   @override
   String get theHostRefusedTheTransfer => 'The host refused the transfer';
+
+  @override
+  String get transferTimedOut => 'Transfer timed out';
+
+  @override
+  String fileTooLarge(int maxMb) {
+    return 'File is too large (max $maxMb MB)';
+  }
+
+  @override
+  String get couldnTReadSelectedFile => 'Couldn\'t read the selected file';
+
+  @override
+  String get hostDisabledFileTransfer => 'File transfer is disabled on the host';
+
+  @override
+  String get receiverFailedToSaveFile => 'The host couldn\'t save the file';
+
+  @override
+  String get grantStorageAccess => 'Please grant file access permission';
 
   @override
   String get sessionEnded => 'Session ended';

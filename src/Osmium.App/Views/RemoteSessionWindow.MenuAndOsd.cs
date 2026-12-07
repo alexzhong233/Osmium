@@ -294,6 +294,35 @@ public sealed partial class RemoteSessionWindow : Window
 
     private bool _linkInterrupted;
     private long _linkInterruptedSince;
+    private bool _weakNetwork;
+    private long _weakNetworkChangeSince;
+    private long _lastNetworkQualityTick;
+
+    private void ObserveNetworkQuality(in OsmiumClientStats stats, bool routeChanged)
+    {
+        long now = Environment.TickCount64;
+        if (routeChanged || _linkInterrupted || now - _lastNetworkQualityTick > 1500)
+        {
+            _weakNetwork = false;
+            _weakNetworkChangeSince = 0;
+        }
+        _lastNetworkQualityTick = now;
+        if (!_firstVideoFrameSeen || _linkInterrupted || (stats.RttMs == 0 && stats.ReceivedPackets == 0)) return;
+
+        bool shouldChange = _weakNetwork
+            ? stats.RttMs < 120 && stats.PacketLossPercent < 2.0
+            : stats.RttMs >= 150 || stats.PacketLossPercent >= 4.0 ||
+              (stats.RttMs >= 100 && stats.PacketLossPercent >= 2.0);
+        if (!shouldChange)
+        {
+            _weakNetworkChangeSince = 0;
+            return;
+        }
+        if (_weakNetworkChangeSince == 0) _weakNetworkChangeSince = now;
+        if (now - _weakNetworkChangeSince < (_weakNetwork ? 6000 : 4000)) return;
+        _weakNetwork = !_weakNetwork;
+        _weakNetworkChangeSince = 0;
+    }
 
 
     private void UpdateLinkInterruptionNotice(int silentMs, int route, bool renderedNewFrame)
@@ -461,6 +490,10 @@ public sealed partial class RemoteSessionWindow : Window
     private void UpdateOsdDisplay()
     {
         var s = _latestStats;
+        WeakNetworkBanner.Visibility = _weakNetwork && !_remoteSessionEnded && !_linkInterrupted &&
+            Environment.TickCount64 - _lastNetworkQualityTick <= 1500 && TopToastBanner.Visibility != Visibility.Visible
+            ? Visibility.Visible
+            : Visibility.Collapsed;
         int route = s.TransportRoute > 0 ? s.TransportRoute : _launchArgs.TransportRoute;
         string routeLabel = FormatTransportRouteLabel(route);
         if (route == 4 && _launchArgs.GetVideoRelayInfo?.Invoke() is { Location.Length: > 0 } relay)

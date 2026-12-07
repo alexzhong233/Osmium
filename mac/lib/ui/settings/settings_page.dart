@@ -399,6 +399,18 @@ class _SettingsPageState extends ConsumerState<SettingsPage> {
                   : (v) => save(app.settings.copyWith(hostMaxBitrateKbps: v)),
             ),
           ),
+          if (Platform.isMacOS)
+            _Row(
+              title: '固定帧率传输',
+              caption: '画面静止时也按目标帧率发送。',
+              trailing: _Switch(
+                label: '固定帧率传输',
+                value: s.hostFixedFrameRate,
+                onChanged: locked
+                    ? null
+                    : (v) => save(app.settings.copyWith(hostFixedFrameRate: v)),
+              ),
+            ),
           _Row(
             title: '视频编码格式',
             trailing: _Popup<VideoCodecPref>(

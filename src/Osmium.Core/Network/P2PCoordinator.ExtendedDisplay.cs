@@ -195,6 +195,9 @@ public sealed partial class P2PCoordinator : IDisposable
 
             if (!reply.Accepted)
             {
+                if (IsVersionCompatibilityError(reply.Code, reply.Reason))
+                    return (false, "VERSION_INCOMPATIBLE", GetVersionCompatibilityMessage());
+
                 string reasonCode = !string.IsNullOrWhiteSpace(reply.Reason)
                     ? reply.Reason
                     : (!string.IsNullOrWhiteSpace(reply.Code) ? reply.Code : "DECLINED");
@@ -735,7 +738,8 @@ public sealed partial class P2PCoordinator : IDisposable
                 };
 
                 int started = NativeMethods.Osmium_StartHostSession(
-                    transport, in hostCfg, in negotiatedProfile, in cbs, out IntPtr hostHandle);
+                    transport, in hostCfg, in negotiatedProfile, in cbs, out IntPtr hostHandle,
+                    fixedFrameRate: s.HostFixedFrameRate);
                 if (started == 0 || hostHandle == IntPtr.Zero)
                 {
                     await _signaling.SendConnectRejectAsync(

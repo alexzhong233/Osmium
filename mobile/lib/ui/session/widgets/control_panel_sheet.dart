@@ -12,6 +12,7 @@ import 'package:osmium_mobile/core/models/host_status.dart';
 import 'package:osmium_mobile/core/models/osmium_settings.dart';
 import 'package:osmium_mobile/core/theme/osmium_motion.dart';
 import 'package:osmium_mobile/core/theme/osmium_theme.dart';
+import 'package:osmium_mobile/services/permissions/file_permission_service.dart';
 import 'package:osmium_mobile/services/session/aux_channel.dart';
 import 'package:osmium_mobile/services/session/remote_session_controller.dart';
 import 'package:osmium_mobile/ui/session/widgets/session_panel_widgets.dart';
@@ -167,11 +168,34 @@ class _ControlPanelSheetState extends State<ControlPanelSheet>
   }
 
   Future<void> _pickAndSendFile() async {
-    final result = await FilePicker.platform.pickFiles();
-    final path = result?.files.single.path;
-    if (path == null || path.isEmpty) return;
-    await widget.controller.sendFile(File(path));
-    if (mounted) widget.onClose();
+    await FilePermissionService.ensureFilePickerAccess(
+      platformBridge: widget.controller.platformBridge,
+    );
+    if (!mounted) return;
+    FilePickerResult? result;
+    try {
+      result = await FilePicker.platform.pickFiles();
+    } catch (_) {
+      widget.controller.showToast(OsmiumI18n.current.grantStorageAccess);
+      return;
+    }
+    if (!mounted) return;
+    final picked = result?.files.firstOrNull;
+    if (picked == null) return;
+    final path = picked.path;
+    bool started = false;
+    if (path != null && path.isNotEmpty) {
+      started = await widget.controller.sendFile(
+        File(path),
+        fileName: picked.name,
+      );
+    } else if (picked.bytes != null) {
+      started = widget.controller.sendFileBytes(picked.bytes!, picked.name);
+    } else {
+      widget.controller.showToast(OsmiumI18n.current.couldnTReadSelectedFile);
+      return;
+    }
+    if (mounted && started) widget.onClose();
   }
 
   void _openPortMapping() {
@@ -1128,11 +1152,26 @@ class _TransferProgress extends StatelessWidget {
               value: progress.progress,
               minHeight: 4,
               backgroundColor: Colors.white12,
-              valueColor: const AlwaysStoppedAnimation(
-                OsmiumColors.accentOnGlass,
+              valueColor: AlwaysStoppedAnimation(
+                progress.failed
+                    ? OsmiumColors.dangerFgDark
+                    : OsmiumColors.accentOnGlass,
               ),
             ),
           ),
+          if (progress.failed && progress.message.isNotEmpty) ...[
+            const SizedBox(height: 5),
+            Text(
+              progress.message,
+              maxLines: 2,
+              overflow: TextOverflow.ellipsis,
+              style: const TextStyle(
+                fontFamily: OsmiumTheme.fontFamily,
+                fontSize: 11.5,
+                color: OsmiumColors.dangerFgDark,
+              ),
+            ),
+          ],
         ],
       ),
     );

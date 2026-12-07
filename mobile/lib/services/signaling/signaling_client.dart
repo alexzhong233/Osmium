@@ -1311,6 +1311,7 @@ class SignalingClient {
     required String authTagBase64,
     String? candidatesJson,
     String? audioCandidatesJson,
+    bool independentAudio = true,
   }) {
     final payload = <String, dynamic>{
       'type': 'connect_auth',
@@ -1329,9 +1330,9 @@ class SignalingClient {
       } catch (_) {}
       payload['candidates'] = parsed;
       payload['audioCandidates'] = parsedAudio;
-      payload['transportCaps'] = const [
+      payload['transportCaps'] = <String>[
         'kcp-v1',
-        'audio-sep-v2',
+        if (independentAudio) 'audio-sep-v2',
         'community-relay-v2',
         'community-relay-queue',
         'community-relay-quality-v1',
@@ -1345,6 +1346,7 @@ class SignalingClient {
     required String sessionId,
     required String candidatesJson,
     String audioCandidatesJson = '[]',
+    bool independentAudio = true,
   }) {
     dynamic parsed = const <dynamic>[];
     try {
@@ -1359,9 +1361,9 @@ class SignalingClient {
       'sessionId': sessionId,
       'candidates': parsed,
       'audioCandidates': parsedAudio,
-      'transportCaps': const [
+      'transportCaps': <String>[
         'kcp-v1',
-        'audio-sep-v2',
+        if (independentAudio) 'audio-sep-v2',
         'community-relay-v2',
         'community-relay-queue',
         'community-relay-quality-v1',

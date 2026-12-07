@@ -979,6 +979,113 @@ abstract class AppLocalizations {
     Object width,
   );
 
+  /// No description provided for @extDisplayPresetNative.
+  ///
+  /// In en, this message translates to:
+  /// **'Native'**
+  String get extDisplayPresetNative;
+
+  /// No description provided for @extDisplayPresetComfortable.
+  ///
+  /// In en, this message translates to:
+  /// **'Scaled'**
+  String get extDisplayPresetComfortable;
+
+  /// No description provided for @extDisplayPreset1080p.
+  ///
+  /// In en, this message translates to:
+  /// **'1080P'**
+  String get extDisplayPreset1080p;
+
+  /// No description provided for @extDisplayPreset1440p.
+  ///
+  /// In en, this message translates to:
+  /// **'2K'**
+  String get extDisplayPreset1440p;
+
+  /// No description provided for @extDisplayScaleLabel.
+  ///
+  /// In en, this message translates to:
+  /// **'Clarity'**
+  String get extDisplayScaleLabel;
+
+  /// No description provided for @extDisplayRefreshCapLabel.
+  ///
+  /// In en, this message translates to:
+  /// **'Refresh cap'**
+  String get extDisplayRefreshCapLabel;
+
+  /// No description provided for @extDisplayRefreshAuto.
+  ///
+  /// In en, this message translates to:
+  /// **'Native'**
+  String get extDisplayRefreshAuto;
+
+  /// No description provided for @extDisplayOrientationLabel.
+  ///
+  /// In en, this message translates to:
+  /// **'Orientation'**
+  String get extDisplayOrientationLabel;
+
+  /// No description provided for @extDisplayOrientationFollow.
+  ///
+  /// In en, this message translates to:
+  /// **'Auto'**
+  String get extDisplayOrientationFollow;
+
+  /// No description provided for @extDisplayPureDisplayMode.
+  ///
+  /// In en, this message translates to:
+  /// **'Pure display (prevent accidental touch)'**
+  String get extDisplayPureDisplayMode;
+
+  /// No description provided for @extDisplayPureDisplayShort.
+  ///
+  /// In en, this message translates to:
+  /// **'Lock touch'**
+  String get extDisplayPureDisplayShort;
+
+  /// No description provided for @extDisplayRotate.
+  ///
+  /// In en, this message translates to:
+  /// **'Rotate'**
+  String get extDisplayRotate;
+
+  /// No description provided for @extDisplayReconnecting.
+  ///
+  /// In en, this message translates to:
+  /// **'Applying display settings...'**
+  String get extDisplayReconnecting;
+
+  /// No description provided for @extDisplayLaunchTitle.
+  ///
+  /// In en, this message translates to:
+  /// **'Wireless extended display'**
+  String get extDisplayLaunchTitle;
+
+  /// No description provided for @extDisplayLaunchBody.
+  ///
+  /// In en, this message translates to:
+  /// **'Connect this device as a wireless extended display for {device}.\n\nOutput: {width} × {height} @ {refreshRate}Hz'**
+  String extDisplayLaunchBody(
+    String device,
+    int height,
+    int refreshRate,
+    int width,
+  );
+
+  /// No description provided for @extDisplayConnectNow.
+  ///
+  /// In en, this message translates to:
+  /// **'Connect'**
+  String get extDisplayConnectNow;
+
+  /// No description provided for @extDisplaySpecSummary.
+  ///
+  /// In en, this message translates to:
+  /// **'Virtual display'**
+  String get extDisplaySpecSummary;
+
   /// No description provided for @restart.
   ///
   /// In en, this message translates to:

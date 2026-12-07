@@ -15,6 +15,7 @@ import 'package:wakelock_plus/wakelock_plus.dart';
 import 'package:osmium_mobile/core/constants/osmium_constants.dart';
 import 'package:osmium_mobile/core/models/account_models.dart';
 import 'package:osmium_mobile/core/models/device_identity.dart';
+import 'package:osmium_mobile/core/models/extended_display_spec.dart';
 import 'package:osmium_mobile/core/models/host_status.dart';
 import 'package:osmium_mobile/core/models/osmium_settings.dart';
 import 'package:osmium_mobile/core/models/port_mapping_rule.dart';
@@ -54,6 +55,9 @@ class SessionConnectRequest {
     this.extendedDisplayHeight = 0,
     this.extendedDisplayRefreshRate = 0,
     this.extendedDisplayInviteId = '',
+    this.extendedDisplayPhysicalWidthMm = 0,
+    this.extendedDisplayPhysicalHeightMm = 0,
+    this.extendedDisplayPortrait = false,
   });
 
   final String targetDeviceId;
@@ -66,6 +70,47 @@ class SessionConnectRequest {
   final int extendedDisplayHeight;
   final int extendedDisplayRefreshRate;
   final String extendedDisplayInviteId;
+  final int extendedDisplayPhysicalWidthMm;
+  final int extendedDisplayPhysicalHeightMm;
+  final bool extendedDisplayPortrait;
+
+  SessionConnectRequest copyWith({
+    String? targetDeviceId,
+    String? targetDeviceName,
+    String? accessCode,
+    bool? sameAccount,
+    bool? viewOnly,
+    bool? extendedDisplay,
+    int? extendedDisplayWidth,
+    int? extendedDisplayHeight,
+    int? extendedDisplayRefreshRate,
+    String? extendedDisplayInviteId,
+    int? extendedDisplayPhysicalWidthMm,
+    int? extendedDisplayPhysicalHeightMm,
+    bool? extendedDisplayPortrait,
+  }) {
+    return SessionConnectRequest(
+      targetDeviceId: targetDeviceId ?? this.targetDeviceId,
+      targetDeviceName: targetDeviceName ?? this.targetDeviceName,
+      accessCode: accessCode ?? this.accessCode,
+      sameAccount: sameAccount ?? this.sameAccount,
+      viewOnly: viewOnly ?? this.viewOnly,
+      extendedDisplay: extendedDisplay ?? this.extendedDisplay,
+      extendedDisplayWidth: extendedDisplayWidth ?? this.extendedDisplayWidth,
+      extendedDisplayHeight:
+          extendedDisplayHeight ?? this.extendedDisplayHeight,
+      extendedDisplayRefreshRate:
+          extendedDisplayRefreshRate ?? this.extendedDisplayRefreshRate,
+      extendedDisplayInviteId:
+          extendedDisplayInviteId ?? this.extendedDisplayInviteId,
+      extendedDisplayPhysicalWidthMm:
+          extendedDisplayPhysicalWidthMm ?? this.extendedDisplayPhysicalWidthMm,
+      extendedDisplayPhysicalHeightMm: extendedDisplayPhysicalHeightMm ??
+          this.extendedDisplayPhysicalHeightMm,
+      extendedDisplayPortrait:
+          extendedDisplayPortrait ?? this.extendedDisplayPortrait,
+    );
+  }
 }
 
 /// Runs one FFI call that owns a native transport. Production defers it to a
@@ -268,6 +313,15 @@ class RemoteSessionController extends ChangeNotifier {
   SessionConnectRequest? get request => _request;
   bool get isExtendedDisplay =>
       _request?.extendedDisplay == true || _hostStatus.extendedDisplay;
+
+  int _extWidth = 0;
+  int _extHeight = 0;
+  int _extRefreshHz = 0;
+  bool _extPortrait = false;
+  int get extendedDisplayWidth => _extWidth;
+  int get extendedDisplayHeight => _extHeight;
+  int get extendedDisplayRefreshRate => _extRefreshHz;
+  bool get extendedDisplayPortrait => _extPortrait;
 
   static ({int width, int height, int refreshRate})
   resolveNativeExtendedDisplaySpec() {
@@ -487,7 +541,12 @@ class RemoteSessionController extends ChangeNotifier {
     _cancelling = false;
     _request = req;
     _hostName = req.targetDeviceName;
-    _viewOnly = req.viewOnly;
+    _viewOnly = req.viewOnly ||
+        (req.extendedDisplay && _settings.extendedDisplayViewOnly);
+    _extWidth = 0;
+    _extHeight = 0;
+    _extRefreshHz = 0;
+    _extPortrait = false;
     _errorMessage = null;
     _pendingCaptcha = null;
     _hasReceivedFirstFrame = false;
@@ -658,29 +717,69 @@ class RemoteSessionController extends ChangeNotifier {
       final preStunHost = punchEnabled ? signaling.advertisedStunHost : null;
       final preStunPort = punchEnabled ? signaling.advertisedStunPort : 0;
 
-      final nativeExtSpec = req.extendedDisplay
-          ? resolveNativeExtendedDisplaySpec()
-          : null;
-      final extWidth = req.extendedDisplay
-          ? ((req.extendedDisplayWidth > 0
-                    ? req.extendedDisplayWidth
-                    : nativeExtSpec!.width)
-                .clamp(320, OsmiumConstants.maxStreamWidth) &
-              ~1)
-          : 0;
-      final extHeight = req.extendedDisplay
-          ? ((req.extendedDisplayHeight > 0
-                    ? req.extendedDisplayHeight
-                    : nativeExtSpec!.height)
-                .clamp(320, OsmiumConstants.maxStreamHeight) &
-              ~1)
-          : 0;
-      final extRefreshHz = req.extendedDisplay
-          ? (req.extendedDisplayRefreshRate > 0
+      ResolvedExtendedDisplaySpec? extSpec;
+      if (req.extendedDisplay) {
+        final metrics = await platformBridge.getDisplayMetrics();
+        if (aborted()) return;
+        final orientation = req.extendedDisplayPortrait
+            ? ExtendedDisplayOrientation.portrait
+            : _settings.extendedDisplayOrientation;
+        var resolved = resolveExtendedDisplaySpec(
+          metrics: metrics,
+          scalePreset: _settings.extendedDisplayScalePreset,
+          orientation: orientation,
+          maxFps: _settings.extendedDisplayMaxFps,
+        );
+        if (req.extendedDisplayWidth > 0 ||
+            req.extendedDisplayHeight > 0 ||
+            req.extendedDisplayRefreshRate > 0 ||
+            req.extendedDisplayPhysicalWidthMm > 0 ||
+            req.extendedDisplayPhysicalHeightMm > 0) {
+          final width = (req.extendedDisplayWidth > 0
+                  ? req.extendedDisplayWidth
+                  : resolved.width)
+              .clamp(320, OsmiumConstants.maxStreamWidth)
+              .toInt() &
+              ~1;
+          final height = (req.extendedDisplayHeight > 0
+                  ? req.extendedDisplayHeight
+                  : resolved.height)
+              .clamp(320, OsmiumConstants.maxStreamHeight)
+              .toInt() &
+              ~1;
+          final refreshHz = (req.extendedDisplayRefreshRate > 0
                   ? req.extendedDisplayRefreshRate
-                  : nativeExtSpec!.refreshRate)
+                  : resolved.refreshRate)
               .clamp(30, OsmiumConstants.maxStreamFps)
-          : 0;
+              .toInt();
+          final physicalWidthMm = (req.extendedDisplayPhysicalWidthMm > 0
+                  ? req.extendedDisplayPhysicalWidthMm
+                  : resolved.physicalWidthMm)
+              .clamp(0, 1500)
+              .toInt();
+          final physicalHeightMm = (req.extendedDisplayPhysicalHeightMm > 0
+                  ? req.extendedDisplayPhysicalHeightMm
+                  : resolved.physicalHeightMm)
+              .clamp(0, 1000)
+              .toInt();
+          resolved = ResolvedExtendedDisplaySpec(
+            width: width,
+            height: height,
+            refreshRate: refreshHz,
+            physicalWidthMm: physicalWidthMm,
+            physicalHeightMm: physicalHeightMm,
+            isPortrait: height > width,
+          );
+        }
+        extSpec = resolved;
+      }
+      final extWidth = extSpec?.width ?? 0;
+      final extHeight = extSpec?.height ?? 0;
+      final extRefreshHz = extSpec?.refreshRate ?? 0;
+      _extWidth = extWidth;
+      _extHeight = extHeight;
+      _extRefreshHz = extRefreshHz;
+      _extPortrait = extSpec?.isPortrait ?? false;
       final effectiveSettings = req.extendedDisplay
           ? _settings.copyWith(
               desiredWidth: extWidth,
@@ -709,15 +808,9 @@ class RemoteSessionController extends ChangeNotifier {
         viewOnly: req.viewOnly,
         relayOnly: relayOnly,
         extendedDisplay: req.extendedDisplay,
-        extendedDisplaySpec: req.extendedDisplay
-            ? <String, dynamic>{
-                'width': extWidth,
-                'height': extHeight,
-                'refreshRate': extRefreshHz,
-                if (req.extendedDisplayInviteId.isNotEmpty)
-                  'inviteId': req.extendedDisplayInviteId,
-              }
-            : null,
+        extendedDisplaySpec: extSpec?.toSignalingSpec(
+          inviteId: req.extendedDisplayInviteId,
+        ),
       );
       _requestSubmitted = reqSent;
       if (!reqSent) {
@@ -886,6 +979,9 @@ class RemoteSessionController extends ChangeNotifier {
           : (punchEnabled
                 ? localAudioCandidatesJson
                 : _stripPunchCandidates(localAudioCandidatesJson));
+      final independentAudio = !req.extendedDisplay;
+      final authAudioCandidatesJson =
+          req.extendedDisplay ? '[]' : advertisedAudioCandidatesJson;
 
       final authSent = signaling.sendConnectAuth(
         sessionId: sid,
@@ -894,7 +990,8 @@ class RemoteSessionController extends ChangeNotifier {
             ? base64Encode(material.bindSignalingAuthTag())
             : material.authTagBase64,
         candidatesJson: advertisedCandidatesJson,
-        audioCandidatesJson: advertisedAudioCandidatesJson,
+        audioCandidatesJson: authAudioCandidatesJson,
+        independentAudio: independentAudio,
       );
       if (!authSent) {
         _fail(OsmiumI18n.current.signalingDisconnectedPleaseTryAgain);
@@ -906,7 +1003,8 @@ class RemoteSessionController extends ChangeNotifier {
           signaling.sendBridgeCandidates(
             sessionId: sid,
             candidatesJson: advertisedCandidatesJson,
-            audioCandidatesJson: advertisedAudioCandidatesJson,
+            audioCandidatesJson: authAudioCandidatesJson,
+            independentAudio: independentAudio,
           );
         }
       });
@@ -983,7 +1081,8 @@ class RemoteSessionController extends ChangeNotifier {
             signaling.sendBridgeCandidates(
               sessionId: sid,
               candidatesJson: advertisedCandidatesJson,
-              audioCandidatesJson: advertisedAudioCandidatesJson,
+              audioCandidatesJson: authAudioCandidatesJson,
+              independentAudio: independentAudio,
             );
           }
           final attemptStartMs = DateTime.now().millisecondsSinceEpoch;
@@ -1235,7 +1334,7 @@ class RemoteSessionController extends ChangeNotifier {
 
       unawaited(
         platformBridge.setOrientationLock(
-          req.extendedDisplay ? 2 : _orientationMode,
+          req.extendedDisplay ? (_extPortrait ? 1 : 2) : _orientationMode,
         ),
       );
       _setPhase(
@@ -2443,17 +2542,35 @@ class RemoteSessionController extends ChangeNotifier {
     final session = _sessionHandle;
     if (session == null) return;
     final settings = _settings;
+    final extended = isExtendedDisplay;
+    final width = extended && _extWidth > 0 ? _extWidth : settings.desiredWidth;
+    final height =
+        extended && _extHeight > 0 ? _extHeight : settings.desiredHeight;
+    final fps =
+        extended && _extRefreshHz > 0 ? _extRefreshHz : settings.desiredFps;
+    var bitrateKbps = settings.streamBitrateKbps;
+    if (extended) {
+      bitrateKbps = settings.autoBitrate
+          ? OsmiumSettings.recommendedBitrateKbps(
+              width,
+              height,
+              fps,
+              yuv444: settings.enableYuv444,
+            ).clamp(1000, settings.maxBitrateKbps).toInt()
+          : settings.desiredBitrateKbps
+              .clamp(1000, settings.maxBitrateKbps)
+              .toInt();
+    }
     engine.updateVideoParams(
       session,
-      width: keepSizeAndFps ? -1 : settings.desiredWidth,
-      height: keepSizeAndFps ? -1 : settings.desiredHeight,
-      fps: keepSizeAndFps ? 0 : settings.desiredFps,
+      width: keepSizeAndFps ? -1 : width,
+      height: keepSizeAndFps ? -1 : height,
+      fps: keepSizeAndFps ? 0 : fps,
       bitrateKbps: onRelay
-          ? settings.streamBitrateKbps.clamp(
-              1,
-              signaling.relayBitrateLimitKbps(_sessionId),
-            )
-          : settings.streamBitrateKbps,
+          ? bitrateKbps
+              .clamp(1, signaling.relayBitrateLimitKbps(_sessionId))
+              .toInt()
+          : bitrateKbps,
       hdr: settings.enableHdr,
       yuv444: settings.enableYuv444,
     );

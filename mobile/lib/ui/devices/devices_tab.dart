@@ -13,6 +13,7 @@ import 'package:osmium_mobile/services/session/remote_session_controller.dart';
 import 'package:osmium_mobile/state/app_controller.dart';
 import 'package:osmium_mobile/ui/auth/login_page.dart';
 import 'package:osmium_mobile/ui/auth/qr_scanner_page.dart';
+import 'package:osmium_mobile/ui/shared/extended_display_invite_dialog.dart';
 import 'package:osmium_mobile/ui/shared/home_widgets.dart';
 import 'package:osmium_mobile/ui/shared/session_launcher.dart';
 import 'package:osmium_mobile/ui/widgets/osmium_dock_scope.dart';
@@ -144,18 +145,41 @@ class _DevicesTabState extends ConsumerState<DevicesTab> {
     );
   }
 
-  void _connectExtendedDisplay(AccountDeviceDto device) {
+  Future<void> _connectExtendedDisplay(AccountDeviceDto device) async {
     if (!device.isOnline || !device.isComputerDevice) return;
-    final spec = RemoteSessionController.resolveNativeExtendedDisplaySpec();
+    final app = ref.read(appControllerProvider);
+    final metrics = await ref.read(platformBridgeProvider).getDisplayMetrics();
+    if (!mounted) return;
+    final res = await showExtendedDisplayLaunchDialog(
+      context,
+      deviceName: device.displayName,
+      metrics: metrics,
+      currentSettings: app.settings,
+    );
+    if (!mounted || res == null) return;
+
+    await app.updateSettings(
+      app.settings.copyWith(
+        extendedDisplayScalePreset: res.scalePreset,
+        extendedDisplayOrientation: res.orientation,
+        extendedDisplayMaxFps: res.maxFps,
+        extendedDisplayViewOnly: res.viewOnly,
+      ),
+    );
+    if (!mounted) return;
+
     widget.onConnect(
       SessionConnectRequest(
         targetDeviceId: device.deviceId,
         targetDeviceName: device.displayName,
         sameAccount: true,
         extendedDisplay: true,
-        extendedDisplayWidth: spec.width,
-        extendedDisplayHeight: spec.height,
-        extendedDisplayRefreshRate: spec.refreshRate,
+        extendedDisplayWidth: res.spec.width,
+        extendedDisplayHeight: res.spec.height,
+        extendedDisplayRefreshRate: res.spec.refreshRate,
+        extendedDisplayPhysicalWidthMm: res.spec.physicalWidthMm,
+        extendedDisplayPhysicalHeightMm: res.spec.physicalHeightMm,
+        extendedDisplayPortrait: res.spec.isPortrait,
       ),
       sourceKey: _cardKey(device.deviceId),
     );

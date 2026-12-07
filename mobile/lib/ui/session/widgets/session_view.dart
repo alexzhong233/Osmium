@@ -45,6 +45,8 @@ class SessionView extends StatefulWidget {
     required this.onToggleControlMode,
     required this.onKeyboardModeChanged,
     required this.onSettingsChanged,
+    this.onApplyExtendedDisplayConfig,
+    this.onToggleExtendedDisplayOrientation,
     required this.touchButtons,
     required this.touchEnabled,
     required this.touchGameMode,
@@ -75,6 +77,8 @@ class SessionView extends StatefulWidget {
   final VoidCallback onToggleControlMode;
   final ValueChanged<KeyboardOverlayMode> onKeyboardModeChanged;
   final ValueChanged<OsmiumSettings> onSettingsChanged;
+  final ExtendedDisplayConfigCallback? onApplyExtendedDisplayConfig;
+  final VoidCallback? onToggleExtendedDisplayOrientation;
 
   /// Virtual touch buttons of the active layout (#11).
   final List<TouchButtonSpec> touchButtons;
@@ -115,7 +119,7 @@ class _SessionViewState extends State<SessionView>
   late final AnimationController _videoReveal;
   final ValueNotifier<double> _keyboardBar = ValueNotifier(0);
   final GlobalKey _precisionDockBoundsKey = GlobalKey();
-  bool _railFolded = _savedRailFolded;
+  late bool _railFolded;
 
   // The last host focus the IME came up for, and whether the IME is up only
   // because of it (so focus leaving may take it down again).
@@ -129,6 +133,9 @@ class _SessionViewState extends State<SessionView>
   @override
   void initState() {
     super.initState();
+    _railFolded = widget.controller.isExtendedDisplay
+        ? true
+        : _savedRailFolded;
     _videoReveal = AnimationController(
       vsync: this,
       duration: const Duration(milliseconds: 180),
@@ -197,13 +204,13 @@ class _SessionViewState extends State<SessionView>
     }
     if (widget.panelOpen && !oldWidget.panelOpen && _railFolded) {
       _railFolded = false;
-      _savedRailFolded = false;
+      if (!widget.controller.isExtendedDisplay) _savedRailFolded = false;
     }
     // Dragging the layout puts its Apply action in the rail, which only helps
     // if the rail is actually unfolded.
     if (widget.touchEditing && !oldWidget.touchEditing && _railFolded) {
       _railFolded = false;
-      _savedRailFolded = false;
+      if (!widget.controller.isExtendedDisplay) _savedRailFolded = false;
     }
   }
 
@@ -238,7 +245,7 @@ class _SessionViewState extends State<SessionView>
     if (_railFolded == folded) return;
     setState(() {
       _railFolded = folded;
-      _savedRailFolded = folded;
+      if (!widget.controller.isExtendedDisplay) _savedRailFolded = folded;
     });
   }
 
@@ -306,6 +313,7 @@ class _SessionViewState extends State<SessionView>
     final size = MediaQuery.sizeOf(context);
     final pad = MediaQuery.paddingOf(context);
     final isLandscape = size.width > size.height;
+    final isExtendedDisplay = widget.controller.isExtendedDisplay;
     final phase = widget.signals.phase.value;
     final railVisible =
         phase == SessionPhase.streaming &&
@@ -369,8 +377,9 @@ class _SessionViewState extends State<SessionView>
             child: TouchKeyOverlay(
               controller: widget.controller,
               buttons: widget.touchButtons,
-              enabled: widget.touchEnabled,
-              inputEnabled: phase == SessionPhase.streaming &&
+              enabled: !isExtendedDisplay && widget.touchEnabled,
+              inputEnabled: !isExtendedDisplay &&
+                  phase == SessionPhase.streaming &&
                   !widget.panelOpen && !widget.portMappingOpen &&
                   widget.keyboardMode == KeyboardOverlayMode.none,
               gameMode: widget.touchGameMode,
@@ -378,10 +387,10 @@ class _SessionViewState extends State<SessionView>
               lookSensitivity: settings.gameLookSensitivity,
               displayMode: settings.displayMode,
               devicePixelRatio: MediaQuery.devicePixelRatioOf(context),
-              editing: widget.touchEditing,
+              editing: !isExtendedDisplay && widget.touchEditing,
               onButtonsChanged: widget.onTouchButtonsChanged,
               onEditButton: widget.onEditTouchButton,
-              editorOpen: widget.touchEditorOpen,
+              editorOpen: !isExtendedDisplay && widget.touchEditorOpen,
               onCloseEditor: widget.onCloseTouchEditor,
               tapAsTouch: widget.touchTapMode,
               onTapModeChanged: widget.onTapModeChanged,
@@ -416,6 +425,10 @@ class _SessionViewState extends State<SessionView>
               onClose: widget.onClosePanel,
               onDisconnect: widget.onDisconnect,
               onOpenPortMapping: widget.onOpenPortMapping,
+              onApplyExtendedDisplayConfig:
+                  widget.onApplyExtendedDisplayConfig,
+              onToggleExtendedDisplayOrientation:
+                  widget.onToggleExtendedDisplayOrientation,
             ),
           ),
 
@@ -437,61 +450,101 @@ class _SessionViewState extends State<SessionView>
             visible: railVisible,
             folded: _railFolded,
             onFoldChanged: _setRailFolded,
-            actions: [
-              SessionRailAction(
-                icon: Icons.tune_rounded,
-                label: context.l10n.controls,
-                active: widget.panelOpen || widget.portMappingOpen,
-                onTap: widget.panelOpen
-                    ? widget.onClosePanel
-                    : widget.onOpenPanel,
-              ),
-              SessionRailAction(
-                icon: Icons.keyboard_alt_outlined,
-                label: context.l10n.keyboard,
-                onTap: () => _setKeyboardMode(KeyboardOverlayMode.systemIme),
-              ),
-              SessionRailAction(
-                icon: Icons.near_me_rounded,
-                label: context.l10n.mouse,
-                active: settings.controlMode == ControlMode.precisionMouse,
-                onTap: widget.onToggleControlMode,
-              ),
-              SessionRailAction(
-                icon: Icons.desktop_windows_outlined,
-                label: context.l10n.desktop,
-                onTap: () => widget.controller.sendCombo([
-                  WinKeys.lWin,
-                  WinKeys.byLabel['D']!,
-                ]),
-              ),
-              SessionRailAction(
-                icon: Icons.grid_view_rounded,
-                label: context.l10n.taskView,
-                onTap: () => widget.controller.sendCombo([
-                  WinKeys.lWin,
-                  WinKeys.tab,
-                ]),
-              ),
-              SessionRailAction(
-                icon: Icons.gamepad_outlined,
-                label: OsmiumStrings.keys,
-                active:
-                    widget.touchEditorOpen ||
-                    widget.touchEnabled ||
-                    widget.touchEditing,
-                onTap: widget.onOpenTouchEditor,
-              ),
-              // While the layout is being dragged the commit sits here, so it
-              // never covers the buttons being placed.
-              if (widget.touchEditing && widget.onApplyTouchEditing != null)
-                SessionRailAction(
-                  icon: Icons.check_rounded,
-                  label: OsmiumStrings.apply,
-                  active: true,
-                  onTap: widget.onApplyTouchEditing!,
-                ),
-            ],
+            actions: isExtendedDisplay
+                ? [
+                    SessionRailAction(
+                      icon: Icons.tune_rounded,
+                      label: context.l10n.controls,
+                      active: widget.panelOpen || widget.portMappingOpen,
+                      onTap: widget.onOpenPanel,
+                    ),
+                    SessionRailAction(
+                      icon: Icons.touch_app_outlined,
+                      label: context.l10n.extDisplayPureDisplayShort,
+                      active: widget.controller.viewOnly,
+                      onTap: () {
+                        widget.controller.toggleViewOnly();
+                        setState(() {});
+                      },
+                    ),
+                    SessionRailAction(
+                      icon: Icons.screen_rotation_rounded,
+                      label: context.l10n.extDisplayRotate,
+                      onTap: () => widget
+                          .onToggleExtendedDisplayOrientation
+                          ?.call(),
+                    ),
+                    SessionRailAction(
+                      icon: Icons.near_me_rounded,
+                      label: context.l10n.mouse,
+                      active:
+                          settings.controlMode == ControlMode.precisionMouse,
+                      onTap: widget.onToggleControlMode,
+                    ),
+                    SessionRailAction(
+                      icon: Icons.logout_rounded,
+                      label: context.l10n.endSession,
+                      onTap: widget.onDisconnect,
+                    ),
+                  ]
+                : [
+                    SessionRailAction(
+                      icon: Icons.tune_rounded,
+                      label: context.l10n.controls,
+                      active: widget.panelOpen || widget.portMappingOpen,
+                      onTap: widget.panelOpen
+                          ? widget.onClosePanel
+                          : widget.onOpenPanel,
+                    ),
+                    SessionRailAction(
+                      icon: Icons.keyboard_alt_outlined,
+                      label: context.l10n.keyboard,
+                      onTap: () =>
+                          _setKeyboardMode(KeyboardOverlayMode.systemIme),
+                    ),
+                    SessionRailAction(
+                      icon: Icons.near_me_rounded,
+                      label: context.l10n.mouse,
+                      active:
+                          settings.controlMode == ControlMode.precisionMouse,
+                      onTap: widget.onToggleControlMode,
+                    ),
+                    SessionRailAction(
+                      icon: Icons.desktop_windows_outlined,
+                      label: context.l10n.desktop,
+                      onTap: () => widget.controller.sendCombo([
+                        WinKeys.lWin,
+                        WinKeys.byLabel['D']!,
+                      ]),
+                    ),
+                    SessionRailAction(
+                      icon: Icons.grid_view_rounded,
+                      label: context.l10n.taskView,
+                      onTap: () => widget.controller.sendCombo([
+                        WinKeys.lWin,
+                        WinKeys.tab,
+                      ]),
+                    ),
+                    SessionRailAction(
+                      icon: Icons.gamepad_outlined,
+                      label: OsmiumStrings.keys,
+                      active:
+                          widget.touchEditorOpen ||
+                          widget.touchEnabled ||
+                          widget.touchEditing,
+                      onTap: widget.onOpenTouchEditor,
+                    ),
+                    // While the layout is being dragged the commit sits here,
+                    // so it never covers the buttons being placed.
+                    if (widget.touchEditing &&
+                        widget.onApplyTouchEditing != null)
+                      SessionRailAction(
+                        icon: Icons.check_rounded,
+                        label: OsmiumStrings.apply,
+                        active: true,
+                        onTap: widget.onApplyTouchEditing!,
+                      ),
+                  ],
           ),
 
           // Keyboard overlay (sticky modifiers + system IME / full PC keyboard)

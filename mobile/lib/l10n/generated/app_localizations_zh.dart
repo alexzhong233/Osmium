@@ -467,6 +467,64 @@ class AppLocalizationsZh extends AppLocalizations {
   }
 
   @override
+  String get extDisplayPresetNative => '原生';
+
+  @override
+  String get extDisplayPresetComfortable => '舒适缩放';
+
+  @override
+  String get extDisplayPreset1080p => '1080P';
+
+  @override
+  String get extDisplayPreset1440p => '2K';
+
+  @override
+  String get extDisplayScaleLabel => '清晰度';
+
+  @override
+  String get extDisplayRefreshCapLabel => '帧率上限';
+
+  @override
+  String get extDisplayRefreshAuto => '原生';
+
+  @override
+  String get extDisplayOrientationLabel => '方向';
+
+  @override
+  String get extDisplayOrientationFollow => '跟随设备';
+
+  @override
+  String get extDisplayPureDisplayMode => '纯显示模式（防误触）';
+
+  @override
+  String get extDisplayPureDisplayShort => '防误触';
+
+  @override
+  String get extDisplayRotate => '旋转';
+
+  @override
+  String get extDisplayReconnecting => '正在切换副屏规格...';
+
+  @override
+  String get extDisplayLaunchTitle => '无线扩展显示器';
+
+  @override
+  String extDisplayLaunchBody(
+    String device,
+    int height,
+    int refreshRate,
+    int width,
+  ) {
+    return '将本设备作为 $device 的无线扩展显示器。\n\n输出规格：$width × $height @ ${refreshRate}Hz';
+  }
+
+  @override
+  String get extDisplayConnectNow => '立即连接';
+
+  @override
+  String get extDisplaySpecSummary => '虚拟副屏';
+
+  @override
   String get restart => '重启';
 
   @override

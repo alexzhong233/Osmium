@@ -295,7 +295,10 @@ public sealed partial class PeerDevicePage : Page
         }
 
         var dev = App.Engine.AccountService.FindPeerDevice(_targetDeviceId);
-        if (dev == null || !dev.IsOnline || dev.IsComputerDevice) return;
+        bool isMacPeer = dev != null &&
+                         !string.IsNullOrWhiteSpace(dev.OsVersion) &&
+                         dev.OsVersion.Contains("mac", StringComparison.OrdinalIgnoreCase);
+        if (dev == null || !dev.IsOnline || (dev.IsComputerDevice && !isMacPeer)) return;
 
         _isConnecting = true;
         RefreshPeerDeviceState();

@@ -160,17 +160,18 @@ class _HomeShellState extends ConsumerState<HomeShell>
 
     _showingExtDisplayInvite = true;
     try {
-      final spec = RemoteSessionController.resolveNativeExtendedDisplaySpec();
-      final accepted = await showExtendedDisplayInviteDialog(
+      final bridge = ref.read(platformBridgeProvider);
+      final metrics = await bridge.getDisplayMetrics();
+      if (!mounted) return;
+      final res = await showExtendedDisplayInviteDialog(
         context,
         invite,
-        width: spec.width,
-        height: spec.height,
-        refreshRate: spec.refreshRate,
+        metrics: metrics,
+        currentSettings: app.settings,
       );
       if (!mounted) return;
 
-      if (!accepted) {
+      if (res == null) {
         app.signaling.sendExtendedDisplayInviteReply(
           inviteId: invite.inviteId,
           hostDeviceId: invite.hostDeviceId,
@@ -180,16 +181,21 @@ class _HomeShellState extends ConsumerState<HomeShell>
         return;
       }
 
+      await app.updateSettings(
+        app.settings.copyWith(
+          extendedDisplayScalePreset: res.scalePreset,
+          extendedDisplayOrientation: res.orientation,
+          extendedDisplayMaxFps: res.maxFps,
+          extendedDisplayViewOnly: res.viewOnly,
+        ),
+      );
+      if (!mounted) return;
+
       app.signaling.sendExtendedDisplayInviteReply(
         inviteId: invite.inviteId,
         hostDeviceId: invite.hostDeviceId,
         accepted: true,
-        displaySpec: {
-          'width': spec.width,
-          'height': spec.height,
-          'refreshRate': spec.refreshRate,
-          'inviteId': invite.inviteId,
-        },
+        displaySpec: res.spec.toSignalingSpec(inviteId: invite.inviteId),
       );
 
       await _openSession(
@@ -198,10 +204,13 @@ class _HomeShellState extends ConsumerState<HomeShell>
           targetDeviceName: invite.hostDeviceName,
           sameAccount: true,
           extendedDisplay: true,
-          extendedDisplayWidth: spec.width,
-          extendedDisplayHeight: spec.height,
-          extendedDisplayRefreshRate: spec.refreshRate,
+          extendedDisplayWidth: res.spec.width,
+          extendedDisplayHeight: res.spec.height,
+          extendedDisplayRefreshRate: res.spec.refreshRate,
           extendedDisplayInviteId: invite.inviteId,
+          extendedDisplayPhysicalWidthMm: res.spec.physicalWidthMm,
+          extendedDisplayPhysicalHeightMm: res.spec.physicalHeightMm,
+          extendedDisplayPortrait: res.spec.isPortrait,
         ),
       );
     } finally {

@@ -167,10 +167,10 @@ namespace osmium::mobile
             AMediaFormat_setString(fmt, AMEDIAFORMAT_KEY_MIME, mime);
             AMediaFormat_setInt32(fmt, AMEDIAFORMAT_KEY_WIDTH, width);
             AMediaFormat_setInt32(fmt, AMEDIAFORMAT_KEY_HEIGHT, height);
-            AMediaFormat_setInt32(fmt, AMEDIAFORMAT_KEY_MAX_WIDTH, std::max<int32_t>(3840, width));
-            AMediaFormat_setInt32(fmt, AMEDIAFORMAT_KEY_MAX_HEIGHT, std::max<int32_t>(2160, height));
             if (profile <= 1)
             {
+                AMediaFormat_setInt32(fmt, AMEDIAFORMAT_KEY_MAX_WIDTH, std::max<int32_t>(3840, width));
+                AMediaFormat_setInt32(fmt, AMEDIAFORMAT_KEY_MAX_HEIGHT, std::max<int32_t>(2160, height));
                 AMediaFormat_setInt32(fmt, AMEDIAFORMAT_KEY_MAX_INPUT_SIZE, maxInputSize);
             }
             if (profile <= 1 || isHdr)

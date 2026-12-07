@@ -20,6 +20,13 @@ import 'package:osmium_mobile/ui/session/widgets/session_signals.dart';
 import 'package:osmium_mobile/ui/session/widgets/virtual_keyboard_overlay.dart';
 import 'package:osmium_mobile/core/i18n/osmium_l10n.dart';
 
+typedef ExtendedDisplayConfigCallback =
+    Future<void> Function({
+      ExtendedDisplayScalePreset? scalePreset,
+      ExtendedDisplayOrientation? orientation,
+      int? maxFps,
+    });
+
 /// Frosted session secondary menu docked flush against the [SessionRail].
 /// Slides out from the right rail in landscape and up from the bottom rail in portrait.
 class ControlPanelSheet extends StatefulWidget {
@@ -35,6 +42,8 @@ class ControlPanelSheet extends StatefulWidget {
     required this.onClose,
     required this.onDisconnect,
     this.onOpenPortMapping,
+    this.onApplyExtendedDisplayConfig,
+    this.onToggleExtendedDisplayOrientation,
     this.railInset = 0,
     this.visible = true,
   });
@@ -57,6 +66,9 @@ class ControlPanelSheet extends StatefulWidget {
   /// Switches to the port mapping page, which is another second-level page of
   /// this panel rather than a modal sheet.
   final VoidCallback? onOpenPortMapping;
+
+  final ExtendedDisplayConfigCallback? onApplyExtendedDisplayConfig;
+  final VoidCallback? onToggleExtendedDisplayOrientation;
 
   @override
   State<ControlPanelSheet> createState() => _ControlPanelSheetState();
@@ -206,6 +218,8 @@ class _ControlPanelSheetState extends State<ControlPanelSheet>
 
   @override
   Widget build(BuildContext context) {
+    final ctrl = widget.controller;
+    final isExtended = ctrl.isExtendedDisplay;
     final size = MediaQuery.sizeOf(context);
     final pad = MediaQuery.paddingOf(context);
     final isLandscape = size.width > size.height;
@@ -312,10 +326,12 @@ class _ControlPanelSheetState extends State<ControlPanelSheet>
                 _buildControlGroup(),
                 SessionSectionTitle(context.l10n.display),
                 _buildDisplayGroup(),
-                SessionSectionTitle(context.l10n.audioTransfer),
-                _buildAudioTransferGroup(),
-                SessionSectionTitle(context.l10n.system),
-                _buildSystemGroup(),
+                if (!isExtended) ...[
+                  SessionSectionTitle(context.l10n.audioTransfer),
+                  _buildAudioTransferGroup(),
+                  SessionSectionTitle(context.l10n.system),
+                  _buildSystemGroup(),
+                ],
               ],
             ),
           );
@@ -360,7 +376,7 @@ class _ControlPanelSheetState extends State<ControlPanelSheet>
                       _buildHeader(),
                       const SizedBox(height: 14),
                       _buildQuickTiles(),
-                      if (_volumeOpen) ...[
+                      if (_volumeOpen && !isExtended) ...[
                         const SizedBox(height: 10),
                         _buildVolumeGroup(),
                       ],
@@ -385,6 +401,8 @@ class _ControlPanelSheetState extends State<ControlPanelSheet>
   }
 
   Widget _buildHeader() {
+    final ctrl = widget.controller;
+    final isExtended = ctrl.isExtendedDisplay;
     return Row(
       children: [
         Expanded(
@@ -404,6 +422,29 @@ class _ControlPanelSheetState extends State<ControlPanelSheet>
             ),
           ),
         ),
+        if (isExtended && ctrl.extendedDisplayWidth > 0) ...[
+          const SizedBox(width: 8),
+          Container(
+            padding: const EdgeInsets.symmetric(horizontal: 7, vertical: 3),
+            decoration: BoxDecoration(
+              color: Colors.white.withValues(alpha: 0.07),
+              borderRadius: BorderRadius.circular(7),
+              border: Border.all(
+                color: OsmiumColors.sessionGlassHairline,
+                width: 0.75,
+              ),
+            ),
+            child: Text(
+              '${ctrl.extendedDisplayWidth}×${ctrl.extendedDisplayHeight}'
+              '@${ctrl.extendedDisplayRefreshRate}',
+              style: OsmiumTheme.monoStyle(
+                fontSize: 10.5,
+                fontWeight: FontWeight.w600,
+                color: Colors.white.withValues(alpha: 0.82),
+              ),
+            ),
+          ),
+        ],
         const SizedBox(width: 10),
         Container(
           padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 3),
@@ -433,6 +474,7 @@ class _ControlPanelSheetState extends State<ControlPanelSheet>
 
   Widget _buildQuickTiles() {
     final ctrl = widget.controller;
+    final isExtended = ctrl.isExtendedDisplay;
     final tiles = [
       SessionQuickTile(
         icon: Icons.logout_rounded,
@@ -442,24 +484,38 @@ class _ControlPanelSheetState extends State<ControlPanelSheet>
       ),
       SessionQuickTile(
         icon: Icons.screen_rotation_rounded,
-        label: switch (ctrl.orientationMode) {
-          1 => context.l10n.portrait,
-          2 => context.l10n.landscape,
-          _ => context.l10n.languageSystem,
-        },
-        active: ctrl.orientationMode != 0,
-        onTap: ctrl.cycleOrientation,
+        label: isExtended
+            ? switch (widget.settings.extendedDisplayOrientation) {
+                ExtendedDisplayOrientation.landscape =>
+                  context.l10n.landscape,
+                ExtendedDisplayOrientation.portrait =>
+                  context.l10n.portrait,
+                ExtendedDisplayOrientation.followDevice => context.l10n.auto,
+              }
+            : switch (ctrl.orientationMode) {
+                1 => context.l10n.portrait,
+                2 => context.l10n.landscape,
+                _ => context.l10n.languageSystem,
+              },
+        active: isExtended
+            ? widget.settings.extendedDisplayOrientation !=
+                  ExtendedDisplayOrientation.followDevice
+            : ctrl.orientationMode != 0,
+        onTap: isExtended
+            ? widget.onToggleExtendedDisplayOrientation
+            : ctrl.cycleOrientation,
       ),
-      SessionQuickTile(
-        icon: ctrl.audioMuted
-            ? Icons.volume_off_rounded
-            : Icons.volume_up_rounded,
-        label: context.l10n.sound,
-        active: !ctrl.audioMuted,
-        onTap: ctrl.toggleMute,
-        // Long press is the mute button's second job: the volume level.
-        onLongPress: () => setState(() => _volumeOpen = !_volumeOpen),
-      ),
+      if (!isExtended)
+        SessionQuickTile(
+          icon: ctrl.audioMuted
+              ? Icons.volume_off_rounded
+              : Icons.volume_up_rounded,
+          label: context.l10n.sound,
+          active: !ctrl.audioMuted,
+          onTap: ctrl.toggleMute,
+          // Long press is the mute button's second job: the volume level.
+          onLongPress: () => setState(() => _volumeOpen = !_volumeOpen),
+        ),
       SessionQuickTile(
         icon: ctrl.viewOnly
             ? Icons.visibility_rounded
@@ -515,6 +571,18 @@ class _ControlPanelSheetState extends State<ControlPanelSheet>
 
     return SessionGroup(
       children: [
+        if (ctrl.isExtendedDisplay)
+          SessionToggleRow(
+            label: context.l10n.extDisplayPureDisplayMode,
+            value: ctrl.viewOnly,
+            onChanged: (value) {
+              if (ctrl.viewOnlyLocked && !value) return;
+              widget.onSettingsChanged(
+                s.copyWith(extendedDisplayViewOnly: value),
+              );
+              if (ctrl.viewOnly != value) ctrl.toggleViewOnly();
+            },
+          ),
         Padding(
           padding: EdgeInsets.symmetric(vertical: 8),
           child: SessionSegmented(
@@ -645,6 +713,7 @@ class _ControlPanelSheetState extends State<ControlPanelSheet>
   Widget _buildDisplayGroup() {
     final s = widget.settings;
     final ctrl = widget.controller;
+    final isExtended = ctrl.isExtendedDisplay;
     final displays = ctrl.hostStatus.displays;
     const resolutions = [
       (1280, 720, '720P'),
@@ -655,6 +724,18 @@ class _ControlPanelSheetState extends State<ControlPanelSheet>
       (7680, 4320, '8K'),
     ];
     const fps = OsmiumConstants.fpsPresets;
+    const scalePresets = [
+      ExtendedDisplayScalePreset.native,
+      ExtendedDisplayScalePreset.comfortable,
+      ExtendedDisplayScalePreset.fhd1080p,
+      ExtendedDisplayScalePreset.qhd1440p,
+    ];
+    const fpsCaps = [0, 60, 90, 120];
+    const orientations = [
+      ExtendedDisplayOrientation.landscape,
+      ExtendedDisplayOrientation.portrait,
+      ExtendedDisplayOrientation.followDevice,
+    ];
 
     void applyVideo(OsmiumSettings next) {
       widget.onSettingsChanged(next);
@@ -663,7 +744,7 @@ class _ControlPanelSheetState extends State<ControlPanelSheet>
 
     return SessionGroup(
       children: [
-        if (displays.length > 1)
+        if (!isExtended && displays.length > 1)
           _LabeledRow(
             label: context.l10n.display2,
             child: SessionSegmented(
@@ -684,31 +765,84 @@ class _ControlPanelSheetState extends State<ControlPanelSheet>
             ),
           ),
         ),
-        _LabeledRow(
-          label: context.l10n.streamResolution,
-          child: SessionSegmented(
-            mono: true,
-            labels: [for (final r in resolutions) r.$3],
-            selected: resolutions.indexWhere(
-              (r) => s.desiredWidth == r.$1 && s.desiredHeight == r.$2,
-            ),
-            onSelect: (i) => applyVideo(
-              s.copyWith(
-                desiredWidth: resolutions[i].$1,
-                desiredHeight: resolutions[i].$2,
+        if (isExtended) ...[
+          _LabeledRow(
+            label: context.l10n.extDisplayScaleLabel,
+            labelWidth: 68,
+            child: SessionSegmented(
+              labels: [
+                context.l10n.extDisplayPresetNative,
+                context.l10n.extDisplayPresetComfortable,
+                context.l10n.extDisplayPreset1080p,
+                context.l10n.extDisplayPreset1440p,
+              ],
+              selected: scalePresets.indexOf(s.extendedDisplayScalePreset),
+              onSelect: (i) => widget.onApplyExtendedDisplayConfig?.call(
+                scalePreset: scalePresets[i],
               ),
             ),
           ),
-        ),
-        _LabeledRow(
-          label: context.l10n.frameRate,
-          child: SessionSegmented(
-            mono: true,
-            labels: [for (final f in fps) '$f'],
-            selected: fps.indexOf(s.desiredFps),
-            onSelect: (i) => applyVideo(s.copyWith(desiredFps: fps[i])),
+          _LabeledRow(
+            label: context.l10n.extDisplayRefreshCapLabel,
+            labelWidth: 68,
+            child: SessionSegmented(
+              mono: true,
+              labels: [
+                context.l10n.extDisplayRefreshAuto,
+                '60',
+                '90',
+                '120',
+              ],
+              selected: fpsCaps.indexOf(s.extendedDisplayMaxFps),
+              onSelect: (i) => widget.onApplyExtendedDisplayConfig?.call(
+                maxFps: fpsCaps[i],
+              ),
+            ),
           ),
-        ),
+          _LabeledRow(
+            label: context.l10n.extDisplayOrientationLabel,
+            labelWidth: 68,
+            child: SessionSegmented(
+              labels: [
+                context.l10n.landscape,
+                context.l10n.portrait,
+                context.l10n.extDisplayOrientationFollow,
+              ],
+              selected: orientations.indexOf(
+                s.extendedDisplayOrientation,
+              ),
+              onSelect: (i) => widget.onApplyExtendedDisplayConfig?.call(
+                orientation: orientations[i],
+              ),
+            ),
+          ),
+        ] else ...[
+          _LabeledRow(
+            label: context.l10n.streamResolution,
+            child: SessionSegmented(
+              mono: true,
+              labels: [for (final r in resolutions) r.$3],
+              selected: resolutions.indexWhere(
+                (r) => s.desiredWidth == r.$1 && s.desiredHeight == r.$2,
+              ),
+              onSelect: (i) => applyVideo(
+                s.copyWith(
+                  desiredWidth: resolutions[i].$1,
+                  desiredHeight: resolutions[i].$2,
+                ),
+              ),
+            ),
+          ),
+          _LabeledRow(
+            label: context.l10n.frameRate,
+            child: SessionSegmented(
+              mono: true,
+              labels: [for (final f in fps) '$f'],
+              selected: fps.indexOf(s.desiredFps),
+              onSelect: (i) => applyVideo(s.copyWith(desiredFps: fps[i])),
+            ),
+          ),
+        ],
         SessionToggleRow(
           label: context.l10n.autoBitrate,
           value: s.autoBitrate,
@@ -1067,10 +1201,15 @@ class _ConfirmButton extends StatelessWidget {
 }
 
 class _LabeledRow extends StatelessWidget {
-  const _LabeledRow({required this.label, required this.child});
+  const _LabeledRow({
+    required this.label,
+    this.labelWidth = 50,
+    required this.child,
+  });
 
   final String label;
   final Widget child;
+  final double labelWidth;
 
   @override
   Widget build(BuildContext context) {
@@ -1079,7 +1218,7 @@ class _LabeledRow extends StatelessWidget {
       child: Row(
         children: [
           SizedBox(
-            width: 50,
+            width: labelWidth,
             child: Text(
               label,
               style: TextStyle(

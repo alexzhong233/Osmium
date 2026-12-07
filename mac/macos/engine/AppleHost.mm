@@ -2049,13 +2049,33 @@ EXPORT int32_t OsmiumMac_CreateVirtualDisplay(
         CGVirtualDisplay* vd = [[displayClass alloc] initWithDescriptor:desc];
         if (!vd || vd.displayID == kCGNullDirectDisplay) return 0;
 
-        CGVirtualDisplayMode* mode = [[modeClass alloc] initWithWidth:static_cast<unsigned int>(clampedW)
-                                                               height:static_cast<unsigned int>(clampedH)
-                                                          refreshRate:static_cast<double>(clampedHz)];
+        CGVirtualDisplayMode* nativeMode = [[modeClass alloc] initWithWidth:static_cast<unsigned int>(clampedW)
+                                                                     height:static_cast<unsigned int>(clampedH)
+                                                                refreshRate:static_cast<double>(clampedHz)];
         CGVirtualDisplaySettings* settings = [[settingsClass alloc] init];
-        if (!mode || !settings) return 0;
-        settings.hiDPI = 0;
-        settings.modes = @[mode];
+        if (!nativeMode || !settings) return 0;
+
+        const double ppi = physicalWidthMm > 0
+            ? (static_cast<double>(clampedW) / (static_cast<double>(physicalWidthMm) / 25.4))
+            : 0.0;
+        const bool enableHiDpi = (ppi >= 180.0 && clampedW >= 1400 && clampedH >= 800);
+        if (enableHiDpi) {
+            const unsigned int logicalW = std::max<unsigned int>(320U, (static_cast<unsigned int>(clampedW) / 2U) & ~1U);
+            const unsigned int logicalH = std::max<unsigned int>(320U, (static_cast<unsigned int>(clampedH) / 2U) & ~1U);
+            CGVirtualDisplayMode* hiDpiMode = [[modeClass alloc] initWithWidth:logicalW
+                                                                        height:logicalH
+                                                                   refreshRate:static_cast<double>(clampedHz)];
+            if (hiDpiMode) {
+                settings.hiDPI = 1;
+                settings.modes = @[hiDpiMode, nativeMode];
+            } else {
+                settings.hiDPI = 0;
+                settings.modes = @[nativeMode];
+            }
+        } else {
+            settings.hiDPI = 0;
+            settings.modes = @[nativeMode];
+        }
         if (![vd applySettings:settings]) return 0;
 
         const CGDirectDisplayID did = vd.displayID;
@@ -2068,8 +2088,15 @@ EXPORT int32_t OsmiumMac_CreateVirtualDisplay(
             reg.displayIds.insert(did);
         }
 
-        const int32_t actualW = static_cast<int32_t>(CGDisplayPixelsWide(did));
-        const int32_t actualH = static_cast<int32_t>(CGDisplayPixelsHigh(did));
+        int32_t actualW = 0;
+        int32_t actualH = 0;
+        if (auto modeRef = CGDisplayCopyDisplayMode(did)) {
+            actualW = static_cast<int32_t>(CGDisplayModeGetPixelWidth(modeRef));
+            actualH = static_cast<int32_t>(CGDisplayModeGetPixelHeight(modeRef));
+            CGDisplayModeRelease(modeRef);
+        }
+        if (actualW <= 0) actualW = static_cast<int32_t>(CGDisplayPixelsWide(did));
+        if (actualH <= 0) actualH = static_cast<int32_t>(CGDisplayPixelsHigh(did));
         if (outDisplayId) *outDisplayId = did;
         if (outActualWidth) *outActualWidth = actualW > 0 ? actualW : clampedW;
         if (outActualHeight) *outActualHeight = actualH > 0 ? actualH : clampedH;

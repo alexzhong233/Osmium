@@ -476,6 +476,65 @@ class AppLocalizationsEn extends AppLocalizations {
   }
 
   @override
+  String get extDisplayPresetNative => 'Native';
+
+  @override
+  String get extDisplayPresetComfortable => 'Scaled';
+
+  @override
+  String get extDisplayPreset1080p => '1080P';
+
+  @override
+  String get extDisplayPreset1440p => '2K';
+
+  @override
+  String get extDisplayScaleLabel => 'Clarity';
+
+  @override
+  String get extDisplayRefreshCapLabel => 'Refresh cap';
+
+  @override
+  String get extDisplayRefreshAuto => 'Native';
+
+  @override
+  String get extDisplayOrientationLabel => 'Orientation';
+
+  @override
+  String get extDisplayOrientationFollow => 'Auto';
+
+  @override
+  String get extDisplayPureDisplayMode =>
+      'Pure display (prevent accidental touch)';
+
+  @override
+  String get extDisplayPureDisplayShort => 'Lock touch';
+
+  @override
+  String get extDisplayRotate => 'Rotate';
+
+  @override
+  String get extDisplayReconnecting => 'Applying display settings...';
+
+  @override
+  String get extDisplayLaunchTitle => 'Wireless extended display';
+
+  @override
+  String extDisplayLaunchBody(
+    String device,
+    int height,
+    int refreshRate,
+    int width,
+  ) {
+    return 'Connect this device as a wireless extended display for $device.\n\nOutput: $width × $height @ ${refreshRate}Hz';
+  }
+
+  @override
+  String get extDisplayConnectNow => 'Connect';
+
+  @override
+  String get extDisplaySpecSummary => 'Virtual display';
+
+  @override
   String get restart => 'Restart';
 
   @override

@@ -7,6 +7,7 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import 'package:osmium_mobile/core/constants/osmium_constants.dart';
 import 'package:osmium_mobile/core/models/account_models.dart';
+import 'package:osmium_mobile/core/models/extended_display_spec.dart';
 import 'package:osmium_mobile/core/models/osmium_settings.dart';
 import 'package:osmium_mobile/core/models/remote_session_profile.dart';
 import 'package:osmium_mobile/core/models/touch_key_layout.dart';
@@ -31,11 +32,13 @@ class RemoteSessionPage extends ConsumerStatefulWidget {
 }
 
 class _RemoteSessionPageState extends ConsumerState<RemoteSessionPage> {
+  late SessionConnectRequest _activeRequest = widget.request;
   late final RemoteSessionController _session;
   late final SessionSignals _signals;
   late final AppController _appController;
   bool _panelOpen = false;
   bool _closing = false;
+  bool _reconnectingExtendedDisplay = false;
 
   /// Port mapping, a second-level page of the "操作" panel.
   bool _portMappingOpen = false;
@@ -95,12 +98,12 @@ class _RemoteSessionPageState extends ConsumerState<RemoteSessionPage> {
     final app = ref.read(appControllerProvider);
     app.setRemoteSessionActive(true);
     app.recordConnectionHistory(
-      deviceId: widget.request.targetDeviceId,
-      deviceName: widget.request.targetDeviceName,
-      savedAccessCode: widget.request.sameAccount
+      deviceId: _activeRequest.targetDeviceId,
+      deviceName: _activeRequest.targetDeviceName,
+      savedAccessCode: _activeRequest.sameAccount
           ? ''
-          : widget.request.accessCode,
-      sameAccount: widget.request.sameAccount,
+          : _activeRequest.accessCode,
+      sameAccount: _activeRequest.sameAccount,
     );
     String ltoken = app.accountService.currentLtoken;
     final sess = app.accountService.session;
@@ -117,7 +120,7 @@ class _RemoteSessionPageState extends ConsumerState<RemoteSessionPage> {
       ltoken = app.accountService.currentLtoken;
     }
     if (!mounted) return;
-    await _session.connect(widget.request, ltoken: ltoken);
+    await _session.connect(_activeRequest, ltoken: ltoken);
   }
 
   Future<bool> _solveCaptcha(AccountChallengeInfo challenge) async {
@@ -146,11 +149,63 @@ class _RemoteSessionPageState extends ConsumerState<RemoteSessionPage> {
     if (_session.phase == SessionPhase.ended || _session.phase == SessionPhase.failed) {
       _appController.setRemoteSessionActive(false);
     }
-    if (_session.phase == SessionPhase.ended && !_closing) {
+    if (_session.phase == SessionPhase.ended &&
+        !_closing &&
+        !_reconnectingExtendedDisplay) {
       scheduleMicrotask(() {
-        if (mounted) unawaited(_exitSession());
+        if (mounted && !_reconnectingExtendedDisplay) {
+          unawaited(_exitSession());
+        }
       });
     }
+  }
+
+  Future<void> _applyExtendedDisplayConfig({
+    ExtendedDisplayScalePreset? scalePreset,
+    ExtendedDisplayOrientation? orientation,
+    int? maxFps,
+  }) async {
+    if (_reconnectingExtendedDisplay) return;
+    _updateSettings(
+      _session.settings.copyWith(
+        extendedDisplayScalePreset: scalePreset,
+        extendedDisplayOrientation: orientation,
+        extendedDisplayMaxFps: maxFps,
+      ),
+    );
+    final metrics = await _session.platformBridge.getDisplayMetrics();
+    if (!mounted) return;
+    final spec = resolveExtendedDisplaySpec(
+      metrics: metrics,
+      scalePreset: _session.settings.extendedDisplayScalePreset,
+      orientation: _session.settings.extendedDisplayOrientation,
+      maxFps: _session.settings.extendedDisplayMaxFps,
+    );
+    _closePanel();
+    _reconnectingExtendedDisplay = true;
+    try {
+      await _session.disconnect();
+      _activeRequest = _activeRequest.copyWith(
+        extendedDisplayWidth: spec.width,
+        extendedDisplayHeight: spec.height,
+        extendedDisplayRefreshRate: spec.refreshRate,
+        extendedDisplayPhysicalWidthMm: spec.physicalWidthMm,
+        extendedDisplayPhysicalHeightMm: spec.physicalHeightMm,
+        extendedDisplayPortrait: spec.isPortrait,
+        extendedDisplayInviteId: '',
+      );
+      await _startConnect();
+    } finally {
+      _reconnectingExtendedDisplay = false;
+    }
+  }
+
+  Future<void> _toggleExtendedDisplayOrientation() async {
+    final next = _session.settings.extendedDisplayOrientation ==
+            ExtendedDisplayOrientation.landscape
+        ? ExtendedDisplayOrientation.portrait
+        : ExtendedDisplayOrientation.landscape;
+    await _applyExtendedDisplayConfig(orientation: next);
   }
 
   Future<void> _exitSession() async {
@@ -594,6 +649,9 @@ class _RemoteSessionPageState extends ConsumerState<RemoteSessionPage> {
               onToggleControlMode: _toggleControlMode,
               onKeyboardModeChanged: _setKeyboardMode,
               onSettingsChanged: _updateSettings,
+              onApplyExtendedDisplayConfig: _applyExtendedDisplayConfig,
+              onToggleExtendedDisplayOrientation:
+                  _toggleExtendedDisplayOrientation,
               touchButtons: _activeTouchButtons,
               touchEnabled: _touchEnabled,
               touchGameMode: _touchGameMode,

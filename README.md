@@ -36,6 +36,10 @@ Compared to upstream [`OsmiumRemote/Osmium`](https://github.com/OsmiumRemote/Osm
 4. **macOS Client Input & Trackpad Fixes**:
    - Fixes swapped secondary/middle mouse button protocol IDs in `mac/lib` (`1=Left, 2=Middle, 3=Right`), including `swapMouseButtons` and gamepad mouse mode.
    - Adds `onPointerPanZoomUpdate` trackpad two-finger scroll handling and applies `swapMouseButtons` consistently in native pointer-capture mode.
+5. **Android Wireless Extended Display Enhancements**:
+   - Improves `AMediaCodec` compatibility fallback (drops forced 4K `MAX_WIDTH`/`MAX_HEIGHT` caps on fallback profile), keeps extended display resolution/FPS isolated from in-session bitrate/HDR changes, and disables `'audio-sep-v2'` advertising in extended display mode.
+   - Reports real Android physical dimensions (`physicalWidthMm` / `physicalHeightMm`) and refresh rate for proper host DPI scaling, enables conditional Retina `hiDPI` mode on macOS hosts (`AppleHost.mm`), and fixes macOS peer eligibility in Windows `PeerDevicePage`.
+   - Adds pre-connect and in-session clarity/scale presets (`Native` / `Scaled` / `1080P` / `2K`), refresh rate caps (`Native` / `60` / `90` / `120`), orientation switching (`Landscape` / `Portrait` / `Auto`), plus a dedicated fullscreen extended display UI (rail folded by default, view-only touch lock, and pruned panel controls).
 
 ---
 

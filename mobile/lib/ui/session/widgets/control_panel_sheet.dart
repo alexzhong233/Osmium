@@ -39,6 +39,7 @@ class ControlPanelSheet extends StatefulWidget {
     required this.settings,
     required this.onSettingsChanged,
     this.onChangeExtendedDisplayResolution,
+    this.onToggleExtendedDisplayOrientation,
     required this.onOpenKeyboard,
     required this.onClose,
     required this.onDisconnect,
@@ -59,6 +60,7 @@ class ControlPanelSheet extends StatefulWidget {
   final OsmiumSettings settings;
   final ValueChanged<OsmiumSettings> onSettingsChanged;
   final VoidCallback? onChangeExtendedDisplayResolution;
+  final VoidCallback? onToggleExtendedDisplayOrientation;
   final ValueChanged<KeyboardOverlayMode> onOpenKeyboard;
   final VoidCallback onClose;
   final VoidCallback onDisconnect;
@@ -887,7 +889,7 @@ class _ControlPanelSheetState extends State<ControlPanelSheet>
           ),
         ),
         if (Platform.isAndroid) ...[
-          if (widget.onChangeExtendedDisplayResolution case final change?)
+          if (widget.onChangeExtendedDisplayResolution case final change?) ...[
             _LabeledRow(
               label: context.l10n.extendedDisplayResolution,
               child: TextButton(
@@ -898,8 +900,18 @@ class _ControlPanelSheetState extends State<ControlPanelSheet>
                       : context.l10n.extendedDisplayChange,
                 ),
               ),
-            )
-          else ...[
+            ),
+            if (widget.onToggleExtendedDisplayOrientation case final rotate?)
+              _LabeledRow(
+                label: context.l10n.extDisplayOrientationLabel,
+                child: TextButton.icon(
+                  onPressed:
+                      ctrl.phase == SessionPhase.streaming ? rotate : null,
+                  icon: const Icon(Icons.screen_rotation_rounded, size: 16),
+                  label: Text(context.l10n.extDisplayRotate),
+                ),
+              ),
+          ] else ...[
             _streamSourceRow(
               label: context.l10n.streamResolution,
               source: s.resolutionSource,

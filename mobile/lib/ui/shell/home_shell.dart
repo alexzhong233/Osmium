@@ -189,6 +189,10 @@ class _HomeShellState extends ConsumerState<HomeShell>
           'width': request.extendedDisplayWidth,
           'height': request.extendedDisplayHeight,
           'refreshRate': request.extendedDisplayRefreshRate,
+          if (request.extendedDisplayPhysicalWidthMm > 0)
+            'physicalWidthMm': request.extendedDisplayPhysicalWidthMm,
+          if (request.extendedDisplayPhysicalHeightMm > 0)
+            'physicalHeightMm': request.extendedDisplayPhysicalHeightMm,
           'inviteId': invite.inviteId,
         },
       );

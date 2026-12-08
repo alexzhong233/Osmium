@@ -13,6 +13,31 @@ class NativeSurfaceInfo {
   final int surfaceHandleId;
 }
 
+/// Physical screen characteristics reported by the native Android layer.
+class NativeDisplayMetrics {
+  const NativeDisplayMetrics({
+    required this.widthPx,
+    required this.heightPx,
+    required this.xdpi,
+    required this.ydpi,
+    required this.density,
+    required this.refreshRate,
+    required this.physicalWidthMm,
+    required this.physicalHeightMm,
+    required this.isPortrait,
+  });
+
+  final int widthPx;
+  final int heightPx;
+  final double xdpi;
+  final double ydpi;
+  final double density;
+  final double refreshRate;
+  final double physicalWidthMm;
+  final double physicalHeightMm;
+  final bool isPortrait;
+}
+
 sealed class NativeInputEvent {
   const NativeInputEvent();
 }
@@ -166,6 +191,29 @@ class PlatformBridge {
       return false;
     } on MissingPluginException {
       return false;
+    }
+  }
+
+  Future<NativeDisplayMetrics?> getDisplayMetrics() async {
+    if (!Platform.isAndroid) return null;
+    try {
+      final res = await _methodChannel.invokeMapMethod<String, dynamic>(
+        'getDisplayMetrics',
+      );
+      if (res == null) return null;
+      return NativeDisplayMetrics(
+        widthPx: (res['widthPx'] as num?)?.toInt() ?? 0,
+        heightPx: (res['heightPx'] as num?)?.toInt() ?? 0,
+        xdpi: (res['xdpi'] as num?)?.toDouble() ?? 0,
+        ydpi: (res['ydpi'] as num?)?.toDouble() ?? 0,
+        density: (res['density'] as num?)?.toDouble() ?? 0,
+        refreshRate: (res['refreshRate'] as num?)?.toDouble() ?? 0,
+        physicalWidthMm: (res['physicalWidthMm'] as num?)?.toDouble() ?? 0,
+        physicalHeightMm: (res['physicalHeightMm'] as num?)?.toDouble() ?? 0,
+        isPortrait: res['isPortrait'] == true,
+      );
+    } catch (_) {
+      return null;
     }
   }
 

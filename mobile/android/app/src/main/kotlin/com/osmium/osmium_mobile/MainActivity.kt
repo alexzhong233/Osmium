@@ -13,6 +13,7 @@ import android.net.wifi.WifiManager
 import android.os.Build
 import android.os.Bundle
 import android.util.Base64
+import android.util.DisplayMetrics
 import android.view.KeyEvent
 import android.view.MotionEvent
 import android.view.Surface
@@ -36,6 +37,7 @@ import java.io.ByteArrayOutputStream
 import java.io.File
 import java.util.concurrent.Executors
 import kotlin.math.min
+import kotlin.math.roundToInt
 
 class SessionDebugLogProvider : FileProvider()
 
@@ -218,6 +220,51 @@ class MainActivity : FlutterActivity() {
         return combined.replace(Regex("\\s+"), " ").trim().take(48)
     }
 
+    private fun resolveDisplayMetrics(): Map<String, Any> {
+        val dm = resources.displayMetrics
+        val widthPx: Int
+        val heightPx: Int
+        val refreshRate: Double
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
+            val bounds = windowManager.currentWindowMetrics.bounds
+            widthPx = bounds.width()
+            heightPx = bounds.height()
+            refreshRate = (display?.refreshRate ?: 60f).toDouble()
+        } else {
+            @Suppress("DEPRECATION")
+            val realDm = DisplayMetrics()
+            @Suppress("DEPRECATION")
+            windowManager.defaultDisplay.getRealMetrics(realDm)
+            widthPx = realDm.widthPixels
+            heightPx = realDm.heightPixels
+            @Suppress("DEPRECATION")
+            refreshRate = windowManager.defaultDisplay.refreshRate.toDouble()
+        }
+        val xdpi = dm.xdpi
+        val ydpi = dm.ydpi
+        val physicalWidthMm = if (xdpi in 40f..1200f && widthPx > 0) {
+            ((widthPx / xdpi) * 25.4f).roundToInt().coerceIn(40, 1500)
+        } else {
+            0
+        }
+        val physicalHeightMm = if (ydpi in 40f..1200f && heightPx > 0) {
+            ((heightPx / ydpi) * 25.4f).roundToInt().coerceIn(40, 1000)
+        } else {
+            0
+        }
+        return mapOf(
+            "widthPx" to widthPx,
+            "heightPx" to heightPx,
+            "xdpi" to xdpi.toDouble(),
+            "ydpi" to ydpi.toDouble(),
+            "density" to dm.density.toDouble(),
+            "refreshRate" to refreshRate,
+            "physicalWidthMm" to physicalWidthMm,
+            "physicalHeightMm" to physicalHeightMm,
+            "isPortrait" to (heightPx > widthPx)
+        )
+    }
+
     override fun configureFlutterEngine(flutterEngine: FlutterEngine) {
         super.configureFlutterEngine(flutterEngine)
 
@@ -272,6 +319,9 @@ class MainActivity : FlutterActivity() {
                 }
                 "getDeviceBrandModel" -> {
                     result.success(resolveDeviceBrandModel())
+                }
+                "getDisplayMetrics" -> {
+                    result.success(resolveDisplayMetrics())
                 }
                 "setConnectionPresence" -> {
                     val enabled = call.argument<Boolean>("enabled") == true

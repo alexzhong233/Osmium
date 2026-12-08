@@ -160,18 +160,20 @@ public sealed class CloudRelayTransport : IDisposable
         int peerReadyTimeoutMs,
         CancellationToken ct,
         SignalingClient? signaling = null,
-        RelayFallbackEventArgs? allocation = null)
+        RelayFallbackEventArgs? allocation = null,
+        Func<bool>? canOpen = null)
     {
         bool ok;
         if (signaling == null || allocation == null || string.IsNullOrEmpty(allocation.RouteId))
         {
-            ok = await ConnectPathAsync(relayUri, sessionToken16, localRole, peerReadyTimeoutMs, ct, _cts.Token);
+            ok = await ConnectPathAsync(relayUri, sessionToken16, localRole, peerReadyTimeoutMs, ct, _cts.Token,
+                canOpen: canOpen);
         }
         else
         {
             var ready = new TaskCompletionSource<bool>(TaskCreationOptions.RunContinuationsAsynchronously);
             _routeTask = FollowAllocationsAsync(signaling, allocation, sessionToken16, localRole, peerReadyTimeoutMs,
-                ready, ct);
+                ready, ct, canOpen);
             ok = await ready.Task;
         }
 
@@ -179,7 +181,8 @@ public sealed class CloudRelayTransport : IDisposable
     }
 
     private async Task FollowAllocationsAsync(SignalingClient signaling, RelayFallbackEventArgs first,
-        byte[] sessionToken, int localRole, int timeoutMs, TaskCompletionSource<bool> ready, CancellationToken startup)
+        byte[] sessionToken, int localRole, int timeoutMs, TaskCompletionSource<bool> ready, CancellationToken startup,
+        Func<bool>? canOpen)
     {
         var updates = Channel.CreateBounded<RelayFallbackEventArgs>(new BoundedChannelOptions(8)
         {
@@ -210,6 +213,7 @@ public sealed class CloudRelayTransport : IDisposable
             bool wasConnected = false;
             while (!sessionLifetime.IsCancellationRequested && !route.Unavailable && seen.Add(route.RouteId))
             {
+                if (!wasConnected && canOpen?.Invoke() == false) break;
                 using var lifetime = CancellationTokenSource.CreateLinkedTokenSource(sessionLifetime.Token);
                 var path = route.Channel == "audio" ? route.AudioRelayPath : route.RelayPath;
                 var ticket = route.Channel == "audio" ? route.AudioRelayToken : route.RelayToken;
@@ -225,7 +229,7 @@ public sealed class CloudRelayTransport : IDisposable
                     using var initial = wasConnected ? null :
                         CancellationTokenSource.CreateLinkedTokenSource(lifetime.Token, startup);
                     var opening = ConnectPathAsync(uri, sessionToken, localRole, timeoutMs, initial?.Token ?? lifetime.Token,
-                        lifetime.Token, signaling, route, ticket, preparedFlow);
+                        lifetime.Token, signaling, route, ticket, preparedFlow, wasConnected ? null : canOpen);
                     if (await Task.WhenAny(opening, next) == opening && await opening)
                     {
                         wasConnected = true;
@@ -268,6 +272,7 @@ public sealed class CloudRelayTransport : IDisposable
 
                 lifetime.Cancel();
                 RelayFallbackEventArgs? queued = await next;
+                if (!wasConnected && canOpen?.Invoke() == false) break;
                 if (wasConnected && (queued == null || queued.Unavailable) && !sessionLifetime.IsCancellationRequested)
                 {
                     queued = await RecoverRelayAsync(signaling, route, updates.Reader, seen, failureReason, sessionLifetime.Token);
@@ -380,7 +385,7 @@ public sealed class CloudRelayTransport : IDisposable
     private async Task<bool> ConnectPathAsync(Uri relayUri, byte[] sessionToken16, int localRole,
         int peerReadyTimeoutMs, CancellationToken ct, CancellationToken connectionLifetime,
         SignalingClient? signaling = null, RelayFallbackEventArgs? allocation = null, string? ticket = null,
-        bool? preparedFlow = null)
+        bool? preparedFlow = null, Func<bool>? canOpen = null)
     {
         try
         {
@@ -388,6 +393,7 @@ public sealed class CloudRelayTransport : IDisposable
             _isHost = localRole == 2;
             if (preparedFlow == null)
             {
+                if (canOpen?.Invoke() == false) return false;
                 await OpenRelaySocketAsync(_ws, relayUri, allocation, ticket, linked.Token);
                 if (allocation != null)
                 {
@@ -401,7 +407,7 @@ public sealed class CloudRelayTransport : IDisposable
             bool BindNative()
             {
                 if (_sendDelegate != null) return true;
-                if (linked.IsCancellationRequested) return false;
+                if (linked.IsCancellationRequested || canOpen?.Invoke() == false) return false;
                 _sendDelegate = OnNativeSendRelay;
                 if (NativeMethods.Osmium_EnableTransportRelay(
                         _nativeTransport,

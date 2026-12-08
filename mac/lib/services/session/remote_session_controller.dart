@@ -1972,6 +1972,9 @@ class RemoteSessionController extends ChangeNotifier {
     if (trimmed == 'HOST_CAPTURE_INIT_FAILED') {
       return '被控端屏幕采集初始化失败';
     }
+    if (trimmed == 'HOST_VIDEO_STALLED') {
+      return '被控端视频编码已停止响应，已结束本次连接，请重新连接';
+    }
     String codecArg(String s) {
       final idx = s.indexOf(':');
       if (idx < 0 || idx + 1 >= s.length) return '';

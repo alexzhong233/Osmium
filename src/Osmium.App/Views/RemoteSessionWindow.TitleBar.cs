@@ -478,7 +478,7 @@ public sealed partial class RemoteSessionWindow : Window
 
     private void CaptureWindowPlacement()
     {
-        if (_isFullscreen || _appWindow?.Presenter is not OverlappedPresenter presenter) return;
+        if (!_sessionPlacementApplied || _isFullscreen || _appWindow?.Presenter is not OverlappedPresenter presenter) return;
 
         var state = presenter.State;
         if (state == OverlappedPresenterState.Maximized)
@@ -503,7 +503,8 @@ public sealed partial class RemoteSessionWindow : Window
 
     private void TryAdaptWindowSizeToHostAspect(int hostW, int hostH, bool recenter, bool markAdapted)
     {
-        if (_isClosed || _appWindow == null || _hasRememberedWindowSize || _isFullscreen || hostW < 64 || hostH < 64) return;
+        if (!_sessionPlacementApplied || _isClosed || _appWindow == null || _hasRememberedWindowSize ||
+            _isFullscreen || hostW < 64 || hostH < 64) return;
         if ((_viewQuarterTurns & 1) != 0) (hostW, hostH) = (hostH, hostW);
 
         if (_appWindow.Presenter is OverlappedPresenter op && op.State != OverlappedPresenterState.Restored)
@@ -802,14 +803,14 @@ public sealed partial class RemoteSessionWindow : Window
         }
     }
 
-    private void RefreshVideoParamsForRoute(bool renderedOnStableRoute = false)
+    private void RefreshVideoParamsForRoute(bool verifiedRouteResponse = false)
     {
         int route = _latestStats.TransportRoute;
         if (_clientHandle == IntPtr.Zero || route <= 0 || route == _videoParamsRoute) return;
 
         bool usesRelay = route == 4;
         int hostRoute = _hostStatus.TransportRoute;
-        bool hostReady = hostRoute > 0 ? (hostRoute == 4) == usesRelay : renderedOnStableRoute;
+        bool hostReady = verifiedRouteResponse || (hostRoute > 0 && (hostRoute == 4) == usesRelay);
         if (!hostReady) return;
 
         int previousRoute = _videoParamsRoute;

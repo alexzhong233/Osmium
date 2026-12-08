@@ -475,6 +475,7 @@ class RemoteSessionController extends ChangeNotifier {
       ? _stats.transportRoute == 4
       : _relayPreferred || _relaySwitchPending;
   bool get relaySwitchPending => _relaySwitchPending;
+  bool get isLanVideo => engine.getTransportRoute(_transportHandle) == 1;
   final _relayBound = <int>{};
   WebSocket? _relayWs;
   Timer? _relayPumpTimer;
@@ -1126,6 +1127,7 @@ class RemoteSessionController extends ChangeNotifier {
       );
 
       Future<bool> switchToRelay() async {
+        if (isLanVideo) return false;
         _setPhase(
           SessionPhase.connectingRelay,
           OsmiumI18n.current.connectingToTheCloudRelay,
@@ -1194,6 +1196,10 @@ class RemoteSessionController extends ChangeNotifier {
       if (automaticVideoRecovery && !relayOnly) {
         engine.enableIpv4Standby(_transportHandle!);
       }
+      engine.setAutomaticRelayFallback(
+        _transportHandle,
+        automaticVideoRecovery && _settings.automaticRelayFallback,
+      );
       engine.configureTransportP2pUpgrade(
         transport: _transportHandle!,
         enabled: !relayOnly,
@@ -1470,21 +1476,28 @@ class RemoteSessionController extends ChangeNotifier {
     Uint8List sessionToken,
     bool Function() aborted, {
     bool liveSwitch = false,
+    bool Function()? canOpen,
   }) async {
     _videoCommunityRelay?.close();
+    var opened = false;
     final connection = _videoCommunityRelay = CommunityRelayConnection(
       signaling,
-      (offer, cancelled, lost, commit) => _connectCloudRelay(
-        sessionId: route.sessionId,
-        relayPath: offer.relayPath,
-        relayToken: offer.relayToken,
-        sessionToken: sessionToken,
-        aborted: () => aborted() || cancelled(),
-        connectionLost: lost,
-        allocation: offer,
-        commit: commit,
-        requirePeerReady: liveSwitch,
-      ),
+      (offer, cancelled, lost, commit) async {
+        final connected = await _connectCloudRelay(
+          sessionId: route.sessionId,
+          relayPath: offer.relayPath,
+          relayToken: offer.relayToken,
+          sessionToken: sessionToken,
+          aborted: () => aborted() || cancelled(),
+          connectionLost: lost,
+          allocation: offer,
+          commit: commit,
+          requirePeerReady: liveSwitch,
+          canOpen: opened ? null : canOpen,
+        );
+        if (connected) opened = true;
+        return connected;
+      },
       (defer) {
         _relayPumpTimer?.cancel();
         _relayPumpTimer = null;
@@ -1496,7 +1509,17 @@ class RemoteSessionController extends ChangeNotifier {
         closeRelaySocket(socket, defer);
       },
     );
-    final connected = await connection.start(route);
+    final admissionCheck = canOpen == null
+        ? null
+        : Timer.periodic(const Duration(milliseconds: 250), (_) {
+            if (!_isVideoOnRelay && !canOpen()) connection.close();
+          });
+    final bool connected;
+    try {
+      connected = await connection.start(route);
+    } finally {
+      admissionCheck?.cancel();
+    }
     if (!connected && identical(_videoCommunityRelay, connection)) {
       _videoCommunityRelay = null;
       connection.close();
@@ -1513,7 +1536,7 @@ class RemoteSessionController extends ChangeNotifier {
     final transport = _transportHandle;
     final token = _sessionRelayToken;
     final sid = _sessionId.toUpperCase();
-    if (_relaySwitchPending || _phase != SessionPhase.streaming ||
+    if (_relaySwitchPending || isLanVideo || _phase != SessionPhase.streaming ||
         _sessionHandle == null || transport == null || token == null || sid.isEmpty) {
       return;
     }
@@ -1522,7 +1545,7 @@ class RemoteSessionController extends ChangeNotifier {
     final automatic = recovery != null;
     bool aborted() =>
         _isStale(epoch) || _transportHandle != transport || _sessionHandle == null;
-    bool recoveryObsolete() => aborted() || recovery?.stillNeeded() == false;
+    bool recoveryObsolete() => aborted() || isLanVideo || recovery?.stillNeeded() == false;
 
     if (automatic && (wasOnRelay || recoveryObsolete())) return;
     if (!automatic) {
@@ -1571,7 +1594,13 @@ class RemoteSessionController extends ChangeNotifier {
           signaling.sendRelayFallback(sessionId: sid);
           final route = await pendingRoute;
           if (!recoveryObsolete() && !route.unavailable && route.routeId.isNotEmpty && route.relayToken.isNotEmpty) {
-            switched = await _openCommunityVideoRelay(route, token, aborted, liveSwitch: true);
+            switched = await _openCommunityVideoRelay(
+              route,
+              token,
+              aborted,
+              liveSwitch: true,
+              canOpen: automatic ? () => !recoveryObsolete() : null,
+            );
           }
         }
       }
@@ -1627,10 +1656,12 @@ class RemoteSessionController extends ChangeNotifier {
     RelayFallbackEvent? allocation,
     CommitRelay? commit,
     bool requirePeerReady = false,
+    bool Function()? canOpen,
   }) async {
     Uri? relayUri;
     WebSocket? opened;
     try {
+      if (aborted() || canOpen?.call() == false) return false;
       relayUri = _buildRelayUri(
         relayPath: relayPath,
         sessionId: sessionId,
@@ -1642,7 +1673,7 @@ class RemoteSessionController extends ChangeNotifier {
       final ws = await openVerifiedRelaySocket(
         relayUri, allocation?.node?.address, () => WebSocket.connect(relayUri.toString(), headers: headers), headers,
       );
-      if (aborted() || _transportHandle == null) {
+      if (aborted() || canOpen?.call() == false || _transportHandle == null) {
         await ws.close();
         return false;
       }
@@ -1654,6 +1685,7 @@ class RemoteSessionController extends ChangeNotifier {
       var socketBound = false;
       bool bindNative() {
         if (socketBound) return true;
+        if (aborted() || canOpen?.call() == false) return false;
         if ((!_relayBound.contains(transportAddr) ||
                 (commit == null && requirePeerReady) ||
                 _isVideoOnRelay) &&
@@ -1936,30 +1968,11 @@ class RemoteSessionController extends ChangeNotifier {
   bool _canRecoverDirectVideo(SessionStatsSnapshot stats) =>
       _phase == SessionPhase.streaming &&
       !_relayPreferred &&
+      _settings.automaticRelayFallback &&
       _settings.connectionMode == RemoteConnectionMode.auto &&
       stats.sessionActive &&
-      stats.transportRoute >= 1 &&
+      stats.transportRoute >= 2 &&
       stats.transportRoute <= 3;
-
-  bool _hasDirectVideoStall(SessionStatsSnapshot stats, bool trafficSilent) {
-    final minimumLoss = stats.transportRoute == 2 ? 12.0 : 25.0;
-    return stats.fps == 0 &&
-        (trafficSilent ||
-            (stats.packetLossPercent >= minimumLoss &&
-                engine.getStalledVideoRoute(_sessionHandle) == stats.transportRoute));
-  }
-
-  bool _hasLowFrameRate(SessionStatsSnapshot stats) =>
-      stats.firstFrameRendered && stats.fps < 20 && stats.bitrateKbps < 10000;
-
-  bool _hasLowFrameRateWithLoss(SessionStatsSnapshot stats) {
-    final minimumLoss = stats.transportRoute == 2 ? 12.0 : 25.0;
-    return stats.firstFrameRendered &&
-        stats.fps <= 12 &&
-        stats.bitrateKbps > 0 &&
-        stats.bitrateKbps <= 2000 &&
-        stats.packetLossPercent >= minimumLoss;
-  }
 
   void _setupRuntimePipelines({required bool allowAutomaticVideoRecovery}) {
     _auxChannel?.dispose();
@@ -2164,14 +2177,9 @@ class RemoteSessionController extends ChangeNotifier {
     _weakNetwork = false;
     final networkClock = Stopwatch()..start();
     int? networkChangeSince;
-    int? directVideoStallSince;
+    int? severeLossSince;
     int? ipv4SwitchRequestedAt;
     int? ipv4RecoveryProbeRound;
-    int? lowFrameRateSince;
-    int? previousLowFps;
-    var largeFpsChanges = 0;
-    var lossyLowFpsEvidenceMs = 0;
-    var sustainedLowFpsWithLoss = false;
     var nextRelayRecoveryAt = 0;
     var lastNetworkSampleAt = 0;
     var lastNetworkRoute = 0;
@@ -2199,8 +2207,9 @@ class RemoteSessionController extends ChangeNotifier {
       }
       final relaySession = _sessionId;
       if (relaySession.isNotEmpty && next.transportRoute == 4 &&
-          next.sessionActive && next.bitrateKbps > 0) {
-        signaling.reportRelayLoss(relaySession, next.packetLossPercent);
+          next.sessionActive) {
+        final loss = engine.getTransportLossSample(_transportHandle);
+        if (loss != null) signaling.reportRelayLoss(relaySession, loss);
       }
       if (next.firstFrameRendered && !_hasReceivedFirstFrame) {
         _onFirstFrameRendered();
@@ -2223,55 +2232,19 @@ class RemoteSessionController extends ChangeNotifier {
       lastNetworkSampleAt = now;
       if (allowAutomaticVideoRecovery) {
         final canRecover = _canRecoverDirectVideo(next);
-        final lowFrameRate = canRecover && _hasLowFrameRate(next);
-        if (routeChanged || missedStats || !lowFrameRate) {
-          lowFrameRateSince = null;
-          previousLowFps = null;
-          largeFpsChanges = 0;
-        }
-        if (lowFrameRate) {
-          lowFrameRateSince ??= now;
-          final previous = previousLowFps;
-          if (previous != null && (next.fps - previous).abs() > 6) {
-            largeFpsChanges++;
-          }
-          previousLowFps = next.fps;
-        }
-
-        if (routeChanged || missedStats || !canRecover) {
-          lossyLowFpsEvidenceMs = 0;
-          sustainedLowFpsWithLoss = false;
-        } else {
-          final requiredEvidenceMs = next.transportRoute == 2 ? 6000 : 8000;
-          lossyLowFpsEvidenceMs = _hasLowFrameRateWithLoss(next)
-              ? min(requiredEvidenceMs, lossyLowFpsEvidenceMs + sampleIntervalMs)
-              : max(0, lossyLowFpsEvidenceMs - sampleIntervalMs);
-          if (lossyLowFpsEvidenceMs >= requiredEvidenceMs) {
-            sustainedLowFpsWithLoss = true;
-          } else if (lossyLowFpsEvidenceMs <= requiredEvidenceMs ~/ 2) {
-            sustainedLowFpsWithLoss = false;
-          }
-        }
-
         final standby = engine.getDirectStandbyStatus(
           canRecover ? _transportHandle : null,
         );
-        final videoStalled =
-            canRecover && _hasDirectVideoStall(next, standby.trafficSilent);
-        if (routeChanged || missedStats || !videoStalled) {
-          directVideoStallSince = null;
+        if (routeChanged || missedStats || !standby.severeLoss) {
+          severeLossSince = null;
         }
-        if (videoStalled) directVideoStallSince ??= now;
-        final stalledSince = directVideoStallSince;
-        final holdMs = next.transportRoute == 2 ? 4100 : 6100;
-        final sustainedStall = stalledSince != null && now - stalledSince >= holdMs;
-        final lowSince = lowFrameRateSince;
-        final oscillatingFps = lowSince != null &&
-            now - lowSince >= 10000 && largeFpsChanges >= 3;
-        final recoveryReason = switch ((sustainedLowFpsWithLoss, oscillatingFps, sustainedStall)) {
-          (true, _, _) => 'sustained_low_fps_high_loss',
-          (_, true, _) => 'sustained_low_fps',
-          (_, _, true) => 'direct_video_stall',
+        if (standby.severeLoss) severeLossSince ??= now;
+        final started = severeLossSince;
+        final holdMs = next.transportRoute == 2 ? 8000 : 10000;
+        final sustainedLoss = started != null && now - started >= holdMs;
+        final recoveryReason = switch ((standby.trafficSilent, sustainedLoss)) {
+          (true, _) => 'direct_transport_silent',
+          (false, true) => 'sustained_direct_packet_loss',
           _ => null,
         };
         if (routeChanged || missedStats || recoveryReason == null || !standby.canProbeIpv4) {
@@ -2305,13 +2278,14 @@ class RemoteSessionController extends ChangeNotifier {
                 true,
                 recovery: (
                   reason: recoveryReason,
-                  holdRelay: recoveryReason != 'direct_video_stall',
+                  holdRelay: !standby.trafficSilent,
                   stillNeeded: () {
                     if (_stats.transportRoute != route || !_canRecoverDirectVideo(_stats)) return false;
-                    if (sustainedLowFpsWithLoss) return true;
-                    if (oscillatingFps) return _hasLowFrameRate(_stats);
                     final status = engine.getDirectStandbyStatus(_transportHandle);
-                    return _hasDirectVideoStall(_stats, status.trafficSilent);
+                    if (status.trafficSilent) return true;
+                    final lossSince = severeLossSince;
+                    return status.severeLoss && lossSince != null &&
+                        networkClock.elapsedMilliseconds - lossSince >= holdMs;
                   },
                 ),
               ).whenComplete(() {
@@ -2763,6 +2737,14 @@ class RemoteSessionController extends ChangeNotifier {
   void applySettings(OsmiumSettings next) {
     final previous = _settings;
     _settings = next;
+    if (previous.automaticRelayFallback != next.automaticRelayFallback ||
+        previous.connectionMode != next.connectionMode) {
+      engine.setAutomaticRelayFallback(
+        _transportHandle,
+        next.automaticRelayFallback &&
+            next.connectionMode == RemoteConnectionMode.auto,
+      );
+    }
     final precisionMouse = next.controlMode == ControlMode.precisionMouse;
     if (Platform.isAndroid &&
         (previous.controlMode != next.controlMode ||

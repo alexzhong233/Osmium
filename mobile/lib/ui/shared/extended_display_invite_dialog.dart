@@ -143,8 +143,8 @@ Future<SessionConnectRequest?> chooseExtendedDisplaySession(
     extendedDisplayHeight: selection.height,
     extendedDisplayRefreshRate: resolvedSpec.refreshRate,
     extendedDisplayInviteId: invite?.inviteId ?? '',
-    extendedDisplayPhysicalWidthMm: physW,
-    extendedDisplayPhysicalHeightMm: physH,
+    extendedDisplayPhysicalWidthMm: physW.clamp(0, 1500),
+    extendedDisplayPhysicalHeightMm: physH.clamp(0, 1000),
     extendedDisplayPortrait: portrait,
   );
 }

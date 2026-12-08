@@ -4,6 +4,7 @@ using System.Net.Sockets;
 using System.Net.WebSockets;
 using System.Text;
 using System.Text.Json;
+using Osmium.Core.Interop;
 using Osmium.Core.Models;
 using Osmium.Core.Services;
 
@@ -1505,6 +1506,7 @@ public sealed partial class SignalingClient : IDisposable
     }
 
     private readonly SemaphoreSlim _relayPathProbeGate = new(1, 1);
+    private const SocketOptionName IpUnicastInterface = (SocketOptionName)31;
     private long _nextRelayPathProbeAt;
     private event Action<string, string, string>? RelaySwitchCommit;
 
@@ -1575,14 +1577,32 @@ public sealed partial class SignalingClient : IDisposable
         if (bytes[0] is 0 or 10 or 127 or >= 224 || bytes[0] == 169 && bytes[1] == 254 ||
             bytes[0] == 192 && bytes[1] == 168 || bytes[0] == 172 && bytes[1] is >= 16 and <= 31 ||
             bytes[0] == 100 && bytes[1] is >= 64 and <= 127) return measurements;
+
+        uint interfaceIndex;
+        uint source;
+        try
+        {
+            if (NativeMethods.Osmium_ResolveRelayProbeIpv4Route(BitConverter.ToUInt32(bytes),
+                    out interfaceIndex, out source) == 0)
+                return measurements;
+        }
+        catch (Exception ex) when (ex is EntryPointNotFoundException or DllNotFoundException)
+        {
+            return measurements;
+        }
+
+        var localEndpoint = new IPEndPoint(new IPAddress(BitConverter.GetBytes(source)), 0);
+        int interfaceOption = IPAddress.HostToNetworkOrder((int)interfaceIndex);
         for (int i = 0; i < measurements.Length; i++)
         {
             using var timeout = new CancellationTokenSource(TimeSpan.FromMilliseconds(1500));
             CancellationToken ct = timeout.Token;
             using var socket = new Socket(AddressFamily.InterNetwork, SocketType.Stream, ProtocolType.Tcp) { NoDelay = true };
-            long start = Environment.TickCount64;
             try
             {
+                socket.SetSocketOption(SocketOptionLevel.IP, IpUnicastInterface, interfaceOption);
+                socket.Bind(localEndpoint);
+                long start = Environment.TickCount64;
                 await socket.ConnectAsync(ip, endpoint.Port, ct);
                 int tcpRtt = (int)Math.Clamp(Environment.TickCount64 - start, 1, 2500);
                 using var wire = new NetworkStream(socket, ownsSocket: false);

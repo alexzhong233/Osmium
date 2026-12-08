@@ -2038,7 +2038,7 @@ namespace osmium::mobile
     bool MobileTransport::EnableRelay(const uint8_t sessionToken[16], const char* label)
     {
         std::unique_lock<std::mutex> upgradeLock(m_UpgradeMutex);
-        if (!sessionToken || m_Closed.load(std::memory_order_acquire)) return false;
+        if (!sessionToken || IsLanPath() || m_Closed.load(std::memory_order_acquire)) return false;
         m_RelayRebinding.store(true, std::memory_order_release);
         StopKcp();
         std::memcpy(m_SessionToken, sessionToken, 16);
@@ -2069,17 +2069,6 @@ namespace osmium::mobile
             }
         }
         {
-            std::lock_guard<std::mutex> rl(m_RecvCryptoMutex);
-            m_WinStartMs = 0;
-            m_WinRecv = 0;
-            m_WinLost = 0;
-            m_PrevWinRecv = 0;
-            m_PrevWinLost = 0;
-            m_RecentLossX100.store(0, std::memory_order_relaxed);
-            m_RecvPacketCount.store(0, std::memory_order_relaxed);
-            m_LostPacketCount.store(0, std::memory_order_relaxed);
-        }
-        {
             std::lock_guard<std::mutex> ql(m_RelayRecvMutex);
             m_RelayRecvQueue.clear();
         }
@@ -2091,8 +2080,7 @@ namespace osmium::mobile
             m_RelayDropSendQueue.clear();
         }
 
-        m_RelayMode.store(true, std::memory_order_release);
-        m_Route.store(static_cast<int32_t>(TransportRoute::CloudRelay), std::memory_order_release);
+        SwitchMediaPath(static_cast<int32_t>(TransportRoute::CloudRelay), true);
         m_Connected.store(true, std::memory_order_release);
         m_RelayRebinding.store(false, std::memory_order_release);
         LOGI("Cloud Relay enabled: %s", label ? label : "WSS");
@@ -2251,10 +2239,39 @@ namespace osmium::mobile
         return true;
     }
 
-    bool MobileTransport::RecordReceivedSequence(uint64_t seq)
+    void MobileTransport::SwitchMediaPath(int32_t route, bool resetPacketTotals)
+    {
+        std::lock_guard<std::mutex> lock(m_RecvCryptoMutex);
+        m_FirstRecvSeq = m_MaxRecvSeq = m_RecvWindowMask = 0;
+        m_WinStartMs = m_WinRecv = m_WinLost = m_PrevWinRecv = m_PrevWinLost = 0;
+        if (resetPacketTotals)
+        {
+            m_RecvPacketCount.store(0, std::memory_order_relaxed);
+            m_LostPacketCount.store(0, std::memory_order_relaxed);
+        }
+        m_RecentLossX100.store(0, std::memory_order_relaxed);
+        m_RecentReceivedSamples.store(0, std::memory_order_relaxed);
+        m_RecentLossSampleMs.store(0, std::memory_order_relaxed);
+        m_RttMs.store(0, std::memory_order_relaxed);
+        m_MediaPathChangedAtUs = NowMicros();
+        m_RelayMode.store(route == static_cast<int32_t>(TransportRoute::CloudRelay), std::memory_order_release);
+        m_Route.store(route, std::memory_order_release);
+    }
+
+    bool MobileTransport::RecordPongRtt(uint64_t sentAtUs, uint64_t receivedAtUs)
+    {
+        std::lock_guard<std::mutex> lock(m_RecvCryptoMutex);
+        if (sentAtUs < m_MediaPathChangedAtUs || receivedAtUs < sentAtUs) return false;
+        RecordRttMs(static_cast<uint32_t>(std::clamp<uint64_t>((receivedAtUs - sentAtUs) / 1000, 1, 65535)));
+        return true;
+    }
+
+    bool MobileTransport::RecordReceivedSequence(uint64_t seq, bool viaRelay)
     {
         std::lock_guard<std::mutex> lock(m_RecvCryptoMutex);
         if (!m_ReplayWindow.Accept(seq)) return false;
+        if (m_MaxRecvSeq == 0 && viaRelay != m_RelayMode.load(std::memory_order_relaxed)) return true;
+
         uint64_t newlyLost = 0;
         if (m_MaxRecvSeq == 0)
         {
@@ -2332,11 +2349,14 @@ namespace osmium::mobile
                                      ? static_cast<uint32_t>(std::min<uint64_t>(
                                            10000ULL, ((m_WinLost + m_PrevWinLost) * 10000ULL) / winTotal))
                                      : 0U;
+        m_RecentReceivedSamples.store(m_WinRecv + m_PrevWinRecv, std::memory_order_relaxed);
         m_RecentLossX100.store(pctX100, std::memory_order_relaxed);
+        m_RecentLossSampleMs.store(nowMs, std::memory_order_release);
         return true;
     }
 
-    bool MobileTransport::DecryptFrame(const uint8_t* wire, size_t wireLen, std::vector<uint8_t>& outPlain)
+    bool MobileTransport::DecryptFrame(
+        const uint8_t* wire, size_t wireLen, std::vector<uint8_t>& outPlain, bool viaRelay)
     {
         if (wireLen < sizeof(proto::EncryptedFrameHeader)) return false;
         const auto* hdr = reinterpret_cast<const proto::EncryptedFrameHeader*>(wire);
@@ -2373,10 +2393,11 @@ namespace osmium::mobile
         }
         if (!m_QualityProbe && !outPlain.empty() &&
             outPlain[0] == static_cast<uint8_t>(proto::AppPacketType::P2pPathProbe)) return false;
-        return RecordReceivedSequence(seq);
+        return RecordReceivedSequence(seq, viaRelay);
     }
 
-    bool MobileTransport::UnframePlaintext(const uint8_t* wire, size_t wireLen, std::vector<uint8_t>& outPlain)
+    bool MobileTransport::UnframePlaintext(
+        const uint8_t* wire, size_t wireLen, std::vector<uint8_t>& outPlain, bool viaRelay)
     {
         if (wireLen < sizeof(proto::EncryptedFrameHeader)) return false;
         const auto* hdr = reinterpret_cast<const proto::EncryptedFrameHeader*>(wire);
@@ -2396,7 +2417,7 @@ namespace osmium::mobile
         }
         const bool qualityProbe = wireLen > sizeof(proto::EncryptedFrameHeader) &&
             wire[sizeof(proto::EncryptedFrameHeader)] == static_cast<uint8_t>(proto::AppPacketType::P2pPathProbe);
-        if ((qualityProbe && !m_QualityProbe) || !RecordReceivedSequence(seq)) return false;
+        if ((qualityProbe && !m_QualityProbe) || !RecordReceivedSequence(seq, viaRelay)) return false;
 
         size_t bodyLen = wireLen - sizeof(proto::EncryptedFrameHeader);
         outPlain.resize(bodyLen);
@@ -2896,8 +2917,8 @@ namespace osmium::mobile
             if (!m_RelayMode.load(std::memory_order_acquire) &&
                 wire.size() != sizeof(proto::EncryptedFrameHeader) + sizeof(proto::P2pUpgradeHeader)) continue;
             bool ok = m_EncryptionEnabled.load(std::memory_order_acquire)
-                          ? DecryptFrame(wire.data(), wire.size(), outPlain)
-                          : UnframePlaintext(wire.data(), wire.size(), outPlain);
+                          ? DecryptFrame(wire.data(), wire.size(), outPlain, true)
+                          : UnframePlaintext(wire.data(), wire.size(), outPlain, true);
             if (!ok) continue;
             if (outPlain.size() >= sizeof(proto::P2pUpgradeHeader) &&
                 static_cast<proto::AppPacketType>(outPlain[0]) == proto::AppPacketType::P2pUpgradeControl)
@@ -3000,11 +3021,14 @@ namespace osmium::mobile
                 }
             }
 
+            if (m_RelayMode.load(std::memory_order_acquire) ||
+                m_ActiveSock.load(std::memory_order_acquire) != activeSock) return 0;
             bool ok = m_EncryptionEnabled.load(std::memory_order_acquire)
-                          ? DecryptFrame(wireBuf, static_cast<size_t>(n), outPlain)
-                          : UnframePlaintext(wireBuf, static_cast<size_t>(n), outPlain);
+                          ? DecryptFrame(wireBuf, static_cast<size_t>(n), outPlain, false)
+                          : UnframePlaintext(wireBuf, static_cast<size_t>(n), outPlain, false);
             if (!ok) continue;
-            if (m_ActiveSock.load(std::memory_order_acquire) != activeSock) return 0;
+            if (m_RelayMode.load(std::memory_order_acquire) ||
+                m_ActiveSock.load(std::memory_order_acquire) != activeSock) return 0;
             m_LastAuthRxMs.store(NowMillis(), std::memory_order_relaxed);
             if (!udpConn && !m_UdpConnected.load(std::memory_order_acquire))
             {
@@ -3112,6 +3136,12 @@ namespace osmium::mobile
         return m_RecentLossX100.load(std::memory_order_relaxed);
     }
 
+    int32_t MobileTransport::GetCongestionFeedbackLossX100() const
+    {
+        return relaypath::HasFreshLossSample(NowMillis(), m_RecentLossSampleMs.load(std::memory_order_acquire),
+            m_RecentReceivedSamples.load(std::memory_order_relaxed)) ? static_cast<int32_t>(GetPacketLossPercentX100()) : -1;
+    }
+
 #if defined(__ANDROID__)
     void MobileTransport::RequestIpv4StandbySwitch(bool enabled)
     {
@@ -3127,15 +3157,19 @@ namespace osmium::mobile
     {
         constexpr int32_t silenceFlag = 1 << 16;
         constexpr int32_t ipv4AvailableFlag = 1 << 17;
+        constexpr int32_t severeLossFlag = 1 << 18;
         const auto route = static_cast<TransportRoute>(GetRoute());
         if (!IsConnected() || !IsEncryptionEnabled() ||
             (GetPeerCaps() & proto::kPeerCapDirectRecovery) == 0 ||
-            (route != TransportRoute::PublicIPv6 && !ManagesDirectRecovery()) ||
-            route == TransportRoute::CloudRelay || route == TransportRoute::Unknown) return 0;
+            (route != TransportRoute::PublicIPv6 && route != TransportRoute::P2pIPv4)) return 0;
 
         const auto lastRx = m_LastAuthRxMs.load(std::memory_order_relaxed);
         const auto now = NowMillis();
-        const bool silent = lastRx != 0 && now >= lastRx && now - lastRx >= 4000ULL;
+        const bool silent = relaypath::DirectUnreachable(now, lastRx);
+        const auto lossSample = m_RecentLossSampleMs.load(std::memory_order_acquire);
+        const bool severeLoss = relaypath::SevereDirectLoss(now, lossSample, GetPacketLossPercentX100(),
+            m_RecentReceivedSamples.load(std::memory_order_relaxed), route == TransportRoute::PublicIPv6,
+            IsVideoReassemblyStalled());
         std::lock_guard<std::mutex> lock(m_UpgradeMutex);
         const auto round = m_ActiveUpgradeProbe && !m_ActiveUpgradeProbe->m_ProbeCancelled.load()
             ? m_ActiveIpv4ProbeRound : 0;
@@ -3143,7 +3177,8 @@ namespace osmium::mobile
             m_Ipv4StandbyEnabled.load(std::memory_order_acquire) && UsesPersistentRoutes() &&
             (GetPeerCaps() & proto::kPeerCapAdaptiveRoute) != 0 &&
             m_UpgradeEnabled && !m_UpgradeStop && !m_UpgradeDeclined;
-        return round | (silent ? silenceFlag : 0) | (canProbeIpv4 ? ipv4AvailableFlag : 0);
+        return round | (silent ? silenceFlag : 0) | (canProbeIpv4 ? ipv4AvailableFlag : 0) |
+            (severeLoss ? severeLossFlag : 0);
     }
 #endif
 
@@ -3180,12 +3215,18 @@ namespace osmium::mobile
             (GetPeerCaps() & proto::kPeerCapPersistentRoutes) != 0;
     }
 
+    bool MobileTransport::IsLanPath() const
+    {
+        return GetRoute() == static_cast<int32_t>(TransportRoute::LanIPv4);
+    }
+
     int32_t MobileTransport::SetRelayPreference(bool enabled)
     {
         if (m_Closed.load(std::memory_order_acquire) || !m_Connected.load(std::memory_order_acquire)) return 0;
         uint8_t sessionToken[16]{};
         {
             std::lock_guard<std::mutex> lock(m_UpgradeMutex);
+            if (enabled && IsLanPath()) return 0;
             m_RelayPreferred = enabled;
             if (enabled) std::memcpy(sessionToken, m_SessionToken, sizeof(sessionToken));
             if (enabled && m_RelayMode.load(std::memory_order_acquire) && m_ActiveUpgradeProbe)
@@ -3215,7 +3256,7 @@ namespace osmium::mobile
 
     void MobileTransport::MaybeStartUpgradeLoop()
     {
-        if (m_Closed.load(std::memory_order_acquire)) return;
+        if (m_Closed.load(std::memory_order_acquire) || IsLanPath()) return;
         if (!m_RelayMode.load(std::memory_order_acquire) && !UsesPersistentRoutes()) return;
         if (m_LocalRole != proto::PeerRole::Client) return;
         if ((GetPeerCaps() & proto::kPeerCapAdaptiveRoute) == 0) return;
@@ -3385,13 +3426,12 @@ namespace osmium::mobile
         const uint64_t promotedAt = m_DirectPromotedAt.load(std::memory_order_acquire);
         const uint64_t now = NowMillis();
         const uint64_t changed = m_DirectPathChangedAt.load(std::memory_order_acquire);
-        if (!m_RelayMode.load(std::memory_order_acquire) &&
+        if (!m_RelayMode.load(std::memory_order_acquire) && !IsLanPath() &&
             (changed == 0 || now >= changed + 1500) &&
             UsesPersistentRoutes())
         {
             const uint64_t since = m_MediaPathHealth.Update(now, m_LastAuthRxMs.load(std::memory_order_relaxed),
-                m_RecentLossX100.load(std::memory_order_relaxed), m_RttMs.load(std::memory_order_relaxed),
-                m_VideoReassemblyStalled.load(std::memory_order_relaxed));
+                (std::max)(0, GetCongestionFeedbackLossX100()), m_RttMs.load(std::memory_order_relaxed));
             const uint64_t previous = m_DirectBadSince.exchange(since, std::memory_order_acq_rel);
             if (since != 0 && previous == 0) m_UpgradeCv.notify_all();
         }
@@ -3412,7 +3452,7 @@ namespace osmium::mobile
                 m_LastDirectKeepaliveAttemptMs = now;
                 SendUpgradeControl(proto::P2pUpgradeOp::RelayKeepalive, 0, m_SessionToken, "");
             }
-            if (promotedAt == 0) return;
+            if (promotedAt == 0 || IsLanPath()) return;
         }
 
         if (now - m_LastStandbyTxMs >= relaypath::kStandbyKeepaliveMs)
@@ -3421,18 +3461,16 @@ namespace osmium::mobile
             SendUpgradeControl(proto::P2pUpgradeOp::RelayKeepalive, 0, m_SessionToken, "", true);
         }
 
-        if (promotedAt == 0 || m_RelayMode.load(std::memory_order_acquire)) return;
+        if (promotedAt == 0 || m_RelayMode.load(std::memory_order_acquire) ||
+            !m_AutomaticRelayFallback.load(std::memory_order_acquire)) return;
 
         const auto lastDirect = m_LastAuthRxMs.load(std::memory_order_relaxed);
 #if defined(__ANDROID__)
-        const auto route = static_cast<TransportRoute>(GetRoute());
-        if (ManagesDirectRecovery()) return;
-        if (m_ReceivingVideo.load(std::memory_order_relaxed) &&
-            (route == TransportRoute::LanIPv4 || route == TransportRoute::P2pIPv4) &&
-            (lastDirect == 0 || now < lastDirect || now - lastDirect < 6500ULL)) return;
+        if ((GetPeerCaps() & proto::kPeerCapDirectRecovery) != 0 &&
+            (ManagesDirectRecovery() || m_ReceivingVideo.load(std::memory_order_relaxed))) return;
 #endif
         const bool shouldReturn = m_DirectHealth.ShouldReturn(now, promotedAt, lastDirect, m_LastStandbyRxMs,
-            m_RecentLossX100.load(std::memory_order_relaxed),
+            (std::max)(0, GetCongestionFeedbackLossX100()),
             m_VideoReassemblyStalled.load(std::memory_order_relaxed));
         if (!shouldReturn) return;
 
@@ -3450,7 +3488,7 @@ namespace osmium::mobile
     {
         {
             std::lock_guard<std::mutex> lock(m_UpgradeMutex);
-            if (m_RelayMode.load(std::memory_order_acquire) ||
+            if (IsLanPath() || m_RelayMode.load(std::memory_order_acquire) ||
                 m_DirectPromotedAt.load(std::memory_order_acquire) == 0 || epoch != m_RelayEpoch.load(std::memory_order_acquire)) return;
 #if defined(__ANDROID__)
             if (!ManagesDirectRecovery())
@@ -3459,8 +3497,7 @@ namespace osmium::mobile
             if (m_ActiveUpgradeProbe) m_ActiveUpgradeProbe->m_ProbeCancelled.store(true);
             m_DirectPromotedAt.store(0, std::memory_order_release);
             m_DirectStandbyRxMs.store(0, std::memory_order_relaxed);
-            m_RelayMode.store(true, std::memory_order_release);
-            m_Route.store(static_cast<int32_t>(TransportRoute::CloudRelay), std::memory_order_release);
+            SwitchMediaPath(static_cast<int32_t>(TransportRoute::CloudRelay));
             StopKcp();
         }
         m_UpgradeCv.notify_all();
@@ -3555,17 +3592,8 @@ namespace osmium::mobile
         m_UdpConnected.store(false, std::memory_order_release);
         m_LastAuthRxMs.store(NowMillis(), std::memory_order_relaxed);
         m_ActiveSock.store(wonSock, std::memory_order_release);
-        m_Route.store(wonRoute, std::memory_order_release);
-
-
         const auto now = NowMillis();
         m_DirectPathChangedAt.store(now, std::memory_order_release);
-        m_RttMs.store(0, std::memory_order_relaxed);
-        {
-            std::lock_guard<std::mutex> recvLock(m_RecvCryptoMutex);
-            m_WinStartMs = m_WinRecv = m_WinLost = m_PrevWinRecv = m_PrevWinLost = 0;
-            m_RecentLossX100.store(0, std::memory_order_relaxed);
-        }
         if (fromRoute == static_cast<int32_t>(TransportRoute::CloudRelay))
         {
             m_RelayEpoch.store(UsesPersistentRoutes() ? round : 0, std::memory_order_release);
@@ -3573,7 +3601,7 @@ namespace osmium::mobile
         }
         m_DirectStandbyRxMs.store(0, std::memory_order_relaxed);
         m_DirectBadSince.store(0, std::memory_order_release);
-        m_RelayMode.store(false, std::memory_order_release);
+        SwitchMediaPath(wonRoute);
         m_RelayRecvCv.notify_all();
         {
             std::lock_guard<std::mutex> lock(m_RelaySendMutex);
@@ -3617,7 +3645,8 @@ namespace osmium::mobile
             {
                 if (hdr->roundId == 0) m_LastStandbyRxMs = NowMillis();
             }
-            else ReturnToRelay(hdr->roundId);
+            else if (m_LocalRole == proto::PeerRole::Host || m_AutomaticRelayFallback.load(std::memory_order_acquire))
+                ReturnToRelay(hdr->roundId);
             return;
         }
 
@@ -3799,7 +3828,7 @@ namespace osmium::mobile
                     return !m_RelayPreferred || !m_RelayMode.load(std::memory_order_acquire) ||
                         m_UpgradeStop || m_UpgradeDeclined || m_Closed.load(std::memory_order_acquire);
                 });
-                if (m_UpgradeStop || m_UpgradeDeclined || m_Closed.load(std::memory_order_acquire)) break;
+                if (m_UpgradeStop || m_UpgradeDeclined || m_Closed.load(std::memory_order_acquire) || IsLanPath()) break;
                 fromRoute = GetRoute();
                 fromRelay = fromRoute == static_cast<int32_t>(TransportRoute::CloudRelay);
 #if defined(__ANDROID__)

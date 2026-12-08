@@ -14,8 +14,6 @@ public sealed partial class RemoteConnectPage : Page
     private bool _isConnecting = false;
     private bool _hideAccessCode = true;
     private int _copyFeedbackVersion = 0;
-    private Action<string>? _activeStageSink;
-    private Action? _activeStreamStartedSink;
     private readonly DispatcherTimer _cooldownTimer;
 
     public RemoteConnectPage()
@@ -29,13 +27,10 @@ public sealed partial class RemoteConnectPage : Page
         LocalizationService.LanguageChanged += () => DispatcherQueue.TryEnqueue(ApplyLocalization);
 
         var coord = App.Engine.Coordinator;
-        // Progress is delivered through ClientConnectUiSink on the connect call itself so another
-        // simultaneous session cannot drive this dialog (issue #28).
 
         coord.ClientStatsUpdated += stats =>
             DispatcherQueue.TryEnqueue(() =>
             {
-                _activeStreamStartedSink?.Invoke();
                 ClientLiveStatsCard.Visibility = Visibility.Visible;
                 ClientLiveStatsText.Text =
                     $"{stats.VideoWidth}×{stats.VideoHeight} @ {stats.Fps:F1} FPS - {stats.BitrateMbps:F2} Mbps - {stats.DecoderName} - {stats.DecodeLatencyMs:F2} ms - RTT {stats.RttMs} ms";

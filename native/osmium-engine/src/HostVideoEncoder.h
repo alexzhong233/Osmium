@@ -98,6 +98,7 @@ namespace osmium
         bool IsHardwareEncoder() const { return m_IsHardware; }
         bool SupportsRuntimeBitrate() const { return m_RuntimeBitrate; }
         bool RequiresImmediateRecovery() const;
+        bool EnableQsvCompatibility();
 
 
         bool BitrateChangeForcesIdr() const { return m_IsNvenc || !m_RuntimeBitrate; }
@@ -173,6 +174,7 @@ namespace osmium
         uint32_t m_ConsecutiveForcedIdrMisses = 0;
         int64_t m_PendingForcedPts = -1;
         bool m_RuntimeBitrate = false;
+        bool m_QsvCompatibility = false;
         std::atomic<bool> m_ForceIdr{true};
         std::vector<uint8_t> m_CachedParamSets;
         std::vector<std::string> m_ExcludedEncoders;

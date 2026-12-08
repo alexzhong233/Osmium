@@ -4,7 +4,6 @@ using Microsoft.Windows.AppLifecycle;
 using Osmium.App.Services;
 using Osmium.App.Views;
 using Osmium.Core.Models;
-using Osmium.Core.Network;
 using Osmium.Core.Services;
 
 namespace Osmium.App;
@@ -45,6 +44,7 @@ public partial class App : Application
 
     // Several remote windows can be open at once (issue #28): one per controlled device.
     private readonly Dictionary<string, RemoteSessionWindow> _remoteWindows = new(StringComparer.Ordinal);
+    private readonly HashSet<RemoteSessionWindow> _connectionWindows = [];
     private readonly object _remoteWindowsLock = new();
     private int _executingRestart;
 
@@ -55,7 +55,7 @@ public partial class App : Application
     {
         get
         {
-            lock (_remoteWindowsLock) return _remoteWindows.Count > 0;
+            lock (_remoteWindowsLock) return _remoteWindows.Count > 0 || _connectionWindows.Count > 0;
         }
     }
 
@@ -69,8 +69,9 @@ public partial class App : Application
         RemoteSessionWindow[] windows;
         lock (_remoteWindowsLock)
         {
-            windows = _remoteWindows.Values.ToArray();
+            windows = _remoteWindows.Values.Concat(_connectionWindows).ToArray();
             _remoteWindows.Clear();
+            _connectionWindows.Clear();
         }
 
         foreach (var window in windows)
@@ -91,17 +92,17 @@ public partial class App : Application
         InitializeComponent();
         UnhandledException += OnAppUnhandledException;
         Engine = new EngineService();
+        LocalizationService.Initialize(Engine.SettingsService.Settings.Language);
         try
         {
             if (StartupWindowsUpdate.HasSignedUpdater) Engine.Signaling.RemoteUpdateRequested = QueueRemoteUpdate;
-            Engine.Initialize();
+            Engine.Initialize(LocalizationService.GetString("Set_KeepAwake"));
         }
         catch (Exception ex)
         {
             Engine.Logging.Error($"Engine initialization exception: {ex}");
         }
 
-        LocalizationService.Initialize(Engine.SettingsService.Settings.Language);
         Engine.Coordinator.Localizer = (key, args) => LocalizationService.Format(key, args);
         Engine.AccountService.Localizer = (key, args) => LocalizationService.Format(key, args);
 
@@ -159,6 +160,7 @@ public partial class App : Application
         }
         else
         {
+            MainWindowInstance.ShowLaunchSplash();
             MainWindowInstance.Activate();
         }
 
@@ -388,82 +390,6 @@ public partial class App : Application
             catch
             {
                 tcs.TrySetResult(false);
-            }
-        });
-
-        return tcs.Task;
-    }
-
-    private Task LaunchRemoteSessionWindowAsync(RemoteSessionLaunchArgs launchArgs)
-    {
-        var tcs = new TaskCompletionSource<object?>(TaskCreationOptions.RunContinuationsAsynchronously);
-        var queue = MainWindowInstance?.DispatcherQueue;
-        if (queue == null)
-        {
-            tcs.TrySetException(new InvalidOperationException("Main UI DispatcherQueue unavailable"));
-            return tcs.Task;
-        }
-
-        queue.TryEnqueue(() =>
-        {
-            try
-            {
-                if (!Engine.Coordinator.CanLaunchClientSession(launchArgs.SessionId))
-                {
-                    tcs.TrySetResult(null);
-                    return;
-                }
-                // Additive: a second session must not tear down the first one. Only a window that
-                // already shows the same remote session is replaced.
-                RemoteSessionWindow? replaced = null;
-                lock (_remoteWindowsLock)
-                {
-                    if (_remoteWindows.Remove(launchArgs.SessionId, out var existing))
-                    {
-                        replaced = existing;
-                    }
-                }
-
-                if (replaced != null)
-                {
-                    try
-                    {
-                        replaced.Close();
-                    }
-                    catch
-                    {
-                    }
-                }
-
-                var win = new RemoteSessionWindow(launchArgs);
-                lock (_remoteWindowsLock)
-                {
-                    _remoteWindows[launchArgs.SessionId] = win;
-                }
-
-                win.Closed += (_, _) =>
-                {
-                    lock (_remoteWindowsLock)
-                    {
-                        if (_remoteWindows.TryGetValue(launchArgs.SessionId, out var current) &&
-                            ReferenceEquals(current, win))
-                        {
-                            _remoteWindows.Remove(launchArgs.SessionId);
-                        }
-                    }
-
-                    tcs.TrySetResult(null);
-                    TryExecutePendingRestartIfIdle();
-                    TryShowUpdateAnnouncement();
-                };
-                if (Engine.Coordinator.CanLaunchClientSession(launchArgs.SessionId))
-                    win.Activate();
-                else
-                    win.Close();
-            }
-            catch (Exception ex)
-            {
-                tcs.TrySetException(ex);
             }
         });
 

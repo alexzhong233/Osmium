@@ -13,6 +13,7 @@ internal static class Win32CursorHelper
     private const int IdcArrow = 32512;
     private const uint DibRgbColors = 0;
     private const uint BiRgb = 0;
+    private const int MaxBitmapCursorSide = 512;
 
     private static readonly Guid IidInputCursorStaticsInterop = new("ac6f5065-90c4-46ce-beb7-05e138e54117");
     
@@ -49,6 +50,87 @@ internal static class Win32CursorHelper
         if (hCursor != IntPtr.Zero)
         {
             DestroyCursor(hCursor);
+        }
+    }
+
+    public static int GetBitmapMaskLength(int width, int height, int hotX, int hotY, bool hasColor, int length)
+    {
+        if (width is <= 0 or > MaxBitmapCursorSide || height is <= 0 or > MaxBitmapCursorSide ||
+            (uint)hotX >= (uint)width || (uint)hotY >= (uint)height) return 0;
+
+        int maskBytes = ((width + 31) / 32) * 4 * height * (hasColor ? 1 : 2);
+        int colorBytes = hasColor ? width * height * 4 : 0;
+        return maskBytes + colorBytes == length ? maskBytes : 0;
+    }
+
+    public static unsafe InputCursor? CreateBitmapCursor(ReadOnlySpan<byte> pixels, int width, int height,
+        int hotX, int hotY, bool hasColor)
+    {
+        int maskLength = GetBitmapMaskLength(width, height, hotX, hotY, hasColor, pixels.Length);
+        if (maskLength == 0) return null;
+
+        var maskInfo = new BitmapInfo1Bpp
+        {
+            bmiHeader = new BitmapInfoHeader
+            {
+                biSize = (uint)sizeof(BitmapInfoHeader),
+                biWidth = width,
+                biHeight = hasColor ? -height : -height * 2,
+                biPlanes = 1,
+                biBitCount = 1,
+                biCompression = BiRgb
+            },
+            color1 = 0x00FFFFFFu
+        };
+        void* maskBits = null;
+        IntPtr mask = (IntPtr)PInvoke.CreateDIBSection(default, (BITMAPINFO*)&maskInfo, (DIB_USAGE)DibRgbColors,
+            &maskBits, default, 0);
+        if (mask == IntPtr.Zero || maskBits == null)
+        {
+            if (mask != IntPtr.Zero) DeleteObject(mask);
+            return null;
+        }
+
+        IntPtr color = IntPtr.Zero;
+        IntPtr cursor = IntPtr.Zero;
+        try
+        {
+            pixels[..maskLength].CopyTo(new Span<byte>(maskBits, maskLength));
+            if (hasColor)
+            {
+                var header = new BitmapInfoHeader
+                {
+                    biSize = (uint)sizeof(BitmapInfoHeader),
+                    biWidth = width,
+                    biHeight = -height,
+                    biPlanes = 1,
+                    biBitCount = 32,
+                    biCompression = BiRgb
+                };
+                color = CreateDIBSection(IntPtr.Zero, ref header, DibRgbColors, out IntPtr bits, IntPtr.Zero, 0);
+                if (color == IntPtr.Zero || bits == IntPtr.Zero) return null;
+                pixels[maskLength..].CopyTo(new Span<byte>((void*)bits, pixels.Length - maskLength));
+            }
+
+            var info = new IconInfo
+            {
+                xHotspot = (uint)hotX,
+                yHotspot = (uint)hotY,
+                hbmMask = mask,
+                hbmColor = color
+            };
+            cursor = CreateIconIndirect(ref info);
+            return CreateInputCursorFromHCursor(cursor);
+        }
+        catch (Exception ex) when (ex is COMException or TypeLoadException or InvalidCastException)
+        {
+            return null;
+        }
+        finally
+        {
+            DestroyCursorHandle(cursor);
+            if (color != IntPtr.Zero) DeleteObject(color);
+            DeleteObject(mask);
         }
     }
 

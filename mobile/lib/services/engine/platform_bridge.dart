@@ -244,6 +244,29 @@ class PlatformBridge {
     return null;
   }
 
+  Future<NativeDisplayMetrics?> getDisplayMetrics() async {
+    if (!Platform.isAndroid) return null;
+    try {
+      final res = await _methodChannel.invokeMapMethod<String, dynamic>(
+        'getDisplayMetrics',
+      );
+      if (res == null) return null;
+      return NativeDisplayMetrics(
+        widthPx: (res['widthPx'] as num?)?.toInt() ?? 0,
+        heightPx: (res['heightPx'] as num?)?.toInt() ?? 0,
+        xdpi: (res['xdpi'] as num?)?.toDouble() ?? 0,
+        ydpi: (res['ydpi'] as num?)?.toDouble() ?? 0,
+        density: (res['density'] as num?)?.toDouble() ?? 0,
+        refreshRate: (res['refreshRate'] as num?)?.toDouble() ?? 0,
+        physicalWidthMm: (res['physicalWidthMm'] as num?)?.toDouble() ?? 0,
+        physicalHeightMm: (res['physicalHeightMm'] as num?)?.toDouble() ?? 0,
+        isPortrait: res['isPortrait'] == true,
+      );
+    } catch (_) {
+      return null;
+    }
+  }
+
   Future<String?> getDeviceBrandModel() async {
     if (!_hasMobileBridge) return null;
     try {

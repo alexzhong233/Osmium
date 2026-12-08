@@ -5,11 +5,13 @@ using Microsoft.UI.Xaml;
 using Microsoft.UI.Xaml.Controls;
 using Microsoft.UI.Xaml.Media;
 using Microsoft.UI.Xaml.Media.Animation;
+using Osmium.App.Controls;
 using Osmium.App.Helpers;
 using Osmium.App.Services;
 using Osmium.App.Views;
 using Osmium.Core.Models;
 using Osmium.Core.Network;
+using Windows.UI.ViewManagement;
 
 namespace Osmium.App;
 
@@ -105,6 +107,8 @@ public sealed partial class MainWindow : Window
         });
         Closed += (_, _) =>
         {
+            (LaunchSplashHost.Child as LaunchSplashControl)?.Dismiss();
+            StopLanNavigation();
             _remoteLockTimer?.Stop();
             _remoteLockTimer = null;
             ImmersiveWindowHelper.SetCloseAndMinimizeBlocked(this, false);
@@ -115,6 +119,25 @@ public sealed partial class MainWindow : Window
         };
 
         NavView.SelectedItem = GetDefaultDeviceNavItem();
+        InitializeLanNavigation();
+    }
+
+    internal void ShowLaunchSplash()
+    {
+        if (!new UISettings().AnimationsEnabled) return;
+
+        var splash = new LaunchSplashControl();
+        splash.Completed += LaunchSplash_Completed;
+        LaunchSplashHost.Child = splash;
+    }
+
+    private void LaunchSplash_Completed(object? sender, EventArgs e)
+    {
+        if (sender is LaunchSplashControl splash)
+        {
+            splash.Completed -= LaunchSplash_Completed;
+            LaunchSplashHost.Child = null;
+        }
     }
 
     private NavigationViewItem GetDefaultDeviceNavItem()
@@ -167,6 +190,9 @@ public sealed partial class MainWindow : Window
         NavQuickLaunchText.Text = LocalizationService.GetString("Nav_QuickLaunch");
         NavGamepadText.Text = LocalizationService.GetString("Nav_GamepadMapper");
         NavPortMappingText.Text = LocalizationService.GetString("Nav_PortMapping");
+        NavHeaderLan.Content = LocalizationService.GetString("Lan_Title");
+        NavLanText.Text = LocalizationService.GetString("Lan_Manage");
+        SyncLanNavigation();
 
         string accountLabel = App.Engine.AccountService.IsLoggedIn &&
                               !string.IsNullOrWhiteSpace(App.Engine.AccountService.CurrentUsername)
@@ -764,6 +790,7 @@ public sealed partial class MainWindow : Window
     public void HideToTray()
     {
         if (_forceExit || _isRemoteWindowLocked || _appWindow == null) return;
+        (LaunchSplashHost.Child as LaunchSplashControl)?.Dismiss();
         _isHiddenInTray = true;
         EnsureTrayIcon();
         _trayIcon?.SetVisible(true, BuildTrayTooltip());

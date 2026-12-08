@@ -3,8 +3,6 @@ using Microsoft.UI.Xaml.Controls;
 using Microsoft.UI.Xaml.Input;
 using Osmium.App.Services;
 using Osmium.Core.Models;
-using Osmium.Core.Network;
-using Windows.ApplicationModel.DataTransfer;
 using Windows.System;
 
 namespace Osmium.App.Views;
@@ -122,167 +120,17 @@ public sealed partial class RemoteConnectPage : Page
         _isConnecting = true;
         ConnectButton.IsEnabled = false;
 
-        using var cts = new CancellationTokenSource();
-
         try
         {
-            string normalizedTarget = DeviceIdentity.NormalizeDeviceId(TargetDeviceIdBox.Text);
-            string formattedTarget = DeviceIdentity.FormatDeviceId(normalizedTarget);
+            if (App.CurrentApp is not { } app) return;
 
-            var connectTask = App.Engine.Coordinator.ConnectToRemoteAsync(
-                TargetDeviceIdBox.Text,
-                TargetAccessCodeBox.Password,
-                cts.Token,
-                uiSink: new ClientConnectUiSink
-                {
-                    Stage = stage => DispatcherQueue.TryEnqueue(() => _activeStageSink?.Invoke(stage)),
-                    StreamStarted = () => DispatcherQueue.TryEnqueue(() => _activeStreamStartedSink?.Invoke())
-                });
-
-            if (connectTask.IsCompleted)
-            {
-                var (okImmediate, msgImmediate) = await connectTask;
-                RefreshRecentSessions();
-                if (!okImmediate)
-                {
-                    await ShowErrorDialogAsync(msgImmediate);
-                }
-
-                return;
-            }
-
-            var targetLabel = new TextBlock
-            {
-                Text = LocalizationService.Format("Assist_TargetLabel",
-                    string.IsNullOrEmpty(formattedTarget) ? TargetDeviceIdBox.Text.Trim() : formattedTarget),
-                FontSize = 12,
-                Opacity = 0.72,
-                TextWrapping = TextWrapping.Wrap
-            };
-
-            var progressRing = new ProgressRing
-            {
-                IsActive = true,
-                Width = 22,
-                Height = 22,
-                VerticalAlignment = VerticalAlignment.Center
-            };
-
-            var stageText = new TextBlock
-            {
-                Text = LocalizationService.GetString("Assist_Connecting"),
-                FontSize = 13,
-                TextWrapping = TextWrapping.Wrap,
-                HorizontalAlignment = HorizontalAlignment.Stretch,
-                VerticalAlignment = VerticalAlignment.Center
-            };
-
-            var stageScroll = new ScrollViewer
-            {
-                MaxHeight = 260,
-                HorizontalScrollBarVisibility = ScrollBarVisibility.Disabled,
-                VerticalScrollBarVisibility = ScrollBarVisibility.Auto,
-                VerticalAlignment = VerticalAlignment.Center,
-                Content = stageText
-            };
-
-            var statusRow = new Grid
-            {
-                ColumnSpacing = 12
-            };
-            statusRow.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
-            statusRow.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
-            Grid.SetColumn(progressRing, 0);
-            Grid.SetColumn(stageScroll, 1);
-            statusRow.Children.Add(progressRing);
-            statusRow.Children.Add(stageScroll);
-
-            var bodyPanel = new StackPanel
-            {
-                Spacing = 12,
-                MinWidth = 320,
-                MaxWidth = 420
-            };
-            bodyPanel.Children.Add(targetLabel);
-            bodyPanel.Children.Add(statusRow);
-
-            var dlg = new ContentDialog
-            {
-                XamlRoot = XamlRoot,
-                RequestedTheme = ActualTheme,
-                Title = LocalizationService.GetString("Assist_ConnectingTitle"),
-                Content = bodyPanel,
-                CloseButtonText = LocalizationService.GetString("Assist_CancelBtn"),
-                DefaultButton = ContentDialogButton.Close
-            };
-
-            bool userCanceled = false;
-            bool closedForStream = false;
-            bool switchedToError = false;
-
-            _activeStageSink = stage =>
-            {
-                if (!switchedToError && !closedForStream)
-                {
-                    stageText.Text = stage;
-                }
-            };
-
-            _activeStreamStartedSink = () =>
-            {
-                if (!closedForStream && !switchedToError)
-                {
-                    closedForStream = true;
-                    dlg.Hide();
-                }
-            };
-
-            dlg.Closing += (_, _) =>
-            {
-                if (!closedForStream && !switchedToError)
-                {
-                    userCanceled = true;
-                    cts.Cancel();
-                }
-            };
-
-            var dialogTask = dlg.ShowAsync().AsTask();
-            var completedFirst = await Task.WhenAny(connectTask, dialogTask);
-
-            if (completedFirst == connectTask)
-            {
-                var (ok, msg) = await connectTask;
-                RefreshRecentSessions();
-
-                if (!ok && !userCanceled && !closedForStream)
-                {
-                    switchedToError = true;
-                    progressRing.IsActive = false;
-                    progressRing.Visibility = Visibility.Collapsed;
-                    statusRow.ColumnSpacing = 0;
-                    stageText.IsTextSelectionEnabled = true;
-                    dlg.Title = LocalizationService.GetString("Assist_ErrorTitle");
-                    stageText.Text = msg;
-                    dlg.CloseButtonText = LocalizationService.GetString("Assist_OkBtn");
-                    await dialogTask;
-                }
-                else
-                {
-                    closedForStream = true;
-                    dlg.Hide();
-                    await dialogTask;
-                }
-            }
-            else
-            {
-                await dialogTask;
-                var (ok, msg) = await connectTask;
-                RefreshRecentSessions();
-                if (!ok && !userCanceled)
-                {
-                    await ShowErrorDialogAsync(msg);
-                }
-            }
+            string targetId = TargetDeviceIdBox.Text;
+            string code = TargetAccessCodeBox.Password;
+            string targetLabel = DeviceIdentity.FormatDeviceId(DeviceIdentity.NormalizeDeviceId(targetId));
+            await app.RunRemoteConnectionAsync(
+                string.IsNullOrEmpty(targetLabel) ? targetId.Trim() : targetLabel,
+                (ui, token) => App.Engine.Coordinator.ConnectToRemoteAsync(targetId, code, token, uiSink: ui));
+            RefreshRecentSessions();
         }
         catch (Exception ex)
         {
@@ -290,8 +138,6 @@ public sealed partial class RemoteConnectPage : Page
         }
         finally
         {
-            _activeStageSink = null;
-            _activeStreamStartedSink = null;
             _isConnecting = false;
             UpdateConnectButtonState();
             ClientLiveStatsCard.Visibility = Visibility.Collapsed;

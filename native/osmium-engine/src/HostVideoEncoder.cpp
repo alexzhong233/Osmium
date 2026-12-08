@@ -410,6 +410,13 @@ namespace osmium
             (m_LastCodecError < 0 && m_EncoderName.ends_with("_qsv"));
     }
 
+    bool HostVideoEncoder::EnableQsvCompatibility()
+    {
+        if (m_QsvCompatibility) return false;
+        m_QsvCompatibility = true;
+        return true;
+    }
+
     void HostVideoEncoder::UpdateBitrate(int bitrateKbps)
     {
         if (!m_CodecCtx || !m_RuntimeBitrate) return;
@@ -954,16 +961,21 @@ namespace osmium
                 if (supportedFmts[i] == AV_PIX_FMT_YUV444P10LE) supportsYuv444p10 = true;
             }
             if (wantHdr && wantYuv444 && supportsYuv444p10) chosenFmt = AV_PIX_FMT_YUV444P10LE;
-            else if (wantYuv444 && supportsYuv444) chosenFmt = AV_PIX_FMT_YUV444P;
             else if (wantHdr && supportsP010) chosenFmt = AV_PIX_FMT_P010LE;
+            else if (wantYuv444 && supportsYuv444) chosenFmt = AV_PIX_FMT_YUV444P;
             else if (hasNv12) chosenFmt = AV_PIX_FMT_NV12;
             else if (hasYuv420p) chosenFmt = AV_PIX_FMT_YUV420P;
             else chosenFmt = supportedFmts[0];
         }
         ctx->pix_fmt = chosenFmt;
 
-        bool hdrUsed = wantHdr && (chosenFmt == AV_PIX_FMT_P010LE || chosenFmt == AV_PIX_FMT_YUV444P10LE);
-        bool yuv444Used = (chosenFmt == AV_PIX_FMT_YUV444P || chosenFmt == AV_PIX_FMT_YUV444P10LE);
+        const bool hdrUsed = wantHdr && (chosenFmt == AV_PIX_FMT_P010LE || chosenFmt == AV_PIX_FMT_YUV444P10LE);
+        const bool yuv444Used = (chosenFmt == AV_PIX_FMT_YUV444P || chosenFmt == AV_PIX_FMT_YUV444P10LE);
+        if (wantHdr && !hdrUsed)
+        {
+            avcodec_free_context(&ctx);
+            return false;
+        }
         if (hdrUsed)
         {
             ctx->color_primaries = AVCOL_PRI_BT2020;
@@ -983,6 +995,7 @@ namespace osmium
         const bool isNvenc = (name.find("nvenc") != std::string::npos);
         const bool isAmf = (name.find("amf") != std::string::npos);
         const bool isQsv = (name.find("qsv") != std::string::npos);
+        const bool qsvCompatibility = isQsv && m_QsvCompatibility;
         if (isNvenc)
         {
             av_opt_set(ctx->priv_data, "preset", "p1", 0);
@@ -1032,6 +1045,16 @@ namespace osmium
             av_opt_set(ctx->priv_data, "preset", "veryfast", 0);
             av_opt_set(ctx->priv_data, "async_depth", "1", 0);
             av_opt_set_int(ctx->priv_data, "forced_idr", 1, 0);
+            if (hdrUsed && cand.codecId == proto::VideoCodecId::HEVC)
+                av_opt_set(ctx->priv_data, "profile", "main10", 0);
+            if (qsvCompatibility)
+            {
+                ctx->rc_max_rate = ctx->bit_rate;
+                ctx->rc_buffer_size = 0;
+                ctx->rc_initial_buffer_occupancy = 0;
+                if (cand.codecId == proto::VideoCodecId::HEVC)
+                    av_opt_set_int(ctx->priv_data, "gpb", 0, 0);
+            }
         }
         else if (name.find("_mf") != std::string::npos)
         {
@@ -1060,7 +1083,8 @@ namespace osmium
                 (isNvenc && gpuTarget->vendorId == 0x10DE) ||
                 (isAmf && gpuTarget->vendorId == 0x1002) ||
                 (isQsv && gpuTarget->vendorId == 0x8086);
-            if (vendorMatches && allowHardwareFrames && chosenFmt == AV_PIX_FMT_NV12 && !wantHdr && !wantYuv444)
+            if (vendorMatches && allowHardwareFrames && !qsvCompatibility && chosenFmt == AV_PIX_FMT_NV12 &&
+                !wantHdr && !wantYuv444)
             {
                 if (supportsD3D11 && (isNvenc || isAmf))
                 {
@@ -1474,6 +1498,14 @@ namespace osmium
                 {
                     m_LastCodecError = r;
                     OSM_LOG_WARN("HostVideoEncoder(%s) avcodec_receive_packet failed: %d", m_EncoderName.c_str(), r);
+                    return false;
+                }
+
+                if ((m_Pkt->flags & AV_PKT_FLAG_CORRUPT) != 0)
+                {
+                    av_packet_unref(m_Pkt);
+                    m_LastCodecError = AVERROR_INVALIDDATA;
+                    ForceKeyFrame();
                     return false;
                 }
 

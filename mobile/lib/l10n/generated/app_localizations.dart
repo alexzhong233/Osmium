@@ -2766,6 +2766,12 @@ abstract class AppLocalizations {
   /// **'Switch the current session to a relay.'**
   String get sessionUseRelayHint;
 
+  String get sessionAutomaticRelayFallback;
+
+  String get sessionAutomaticRelayFallbackHint;
+
+  String get sessionLanDirectOnlyHint;
+
   /// No description provided for @sessionRelaySwitching.
   ///
   /// In en, this message translates to:

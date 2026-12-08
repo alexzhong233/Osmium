@@ -357,7 +357,8 @@ public static class Program
             engine.Coordinator.HostSessionEnded += _ =>
                 ServiceAutoStartHelper.SetNativeEventState(streamingEvt, false);
 
-            if (!engine.Initialize())
+            LocalizationService.Initialize(engine.SettingsService.Settings.Language);
+            if (!engine.Initialize(LocalizationService.GetString("Set_KeepAwake")))
             {
                 return 1;
             }

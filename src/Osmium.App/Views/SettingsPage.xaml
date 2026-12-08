@@ -412,6 +412,14 @@
                                                       Toggled="HostPermissionSwitch_Toggled" />
                                     </controls:SettingsRowCard>
 
+                                    <Border Style="{StaticResource OsmiumHorizontalDividerStyle}" />
+
+                                    <controls:SettingsRowCard x:Name="RowHostDisableEnergySaver" IsGrouped="True" ShowIcon="False">
+                                        <ToggleSwitch x:Name="HostDisableEnergySaverSwitch"
+                                                      Style="{StaticResource OsmiumCompactToggleStyle}"
+                                                      Toggled="HostPermissionSwitch_Toggled" />
+                                    </controls:SettingsRowCard>
+
                                     <Border x:Name="HostPrivacyScreenDivider"
                                             Style="{StaticResource OsmiumHorizontalDividerStyle}" />
 
@@ -939,6 +947,12 @@
                             <ComboBox x:Name="ConnectionModeCombo"
                                       Style="{StaticResource OsmiumRowComboBoxStyle}"
                                       SelectionChanged="ConnectionModeCombo_Changed" />
+                        </controls:SettingsRowCard>
+
+                        <controls:SettingsRowCard x:Name="RowAutomaticRelayFallback" Glyph="&#xE8AB;">
+                            <ToggleSwitch x:Name="AutomaticRelayFallbackSwitch"
+                                          Style="{StaticResource OsmiumCompactToggleStyle}"
+                                          Toggled="AutomaticRelayFallbackSwitch_Toggled" />
                         </controls:SettingsRowCard>
 
                         <controls:SettingsRowCard x:Name="RowConservativeNatPunch" Glyph="&#xE83D;">

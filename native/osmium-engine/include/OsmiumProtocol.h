@@ -70,6 +70,8 @@ namespace osmium::proto
         ControlKeyboard = 0x49,
         InputMouseClick = 0x4A,
         ControlSessionVirtualDisplay = 0x4B,
+        HostCursorImage = 0x4C,
+        ClientCursorImageState = 0x4D,
         KcpSegment = 0x50,
         P2pUpgradeControl = 0x51,
         P2pPathProbe = 0x52
@@ -85,6 +87,8 @@ namespace osmium::proto
     constexpr uint8_t kVideoFlagHdr = 0x01;
     constexpr uint8_t kVideoFlagYuv444 = 0x02;
     constexpr uint8_t kAppFlagHasActionSeq = 0x01;
+    constexpr uint8_t kVideoIdrFlagDecoderFailure = 0x02;
+    constexpr uint8_t kVideoIdrFlagHdrPlaybackFailure = 0x04;
     constexpr uint8_t kMouseMotionFlagModeChange = 0x01;
     constexpr uint8_t kMouseButtonCount = 8;
     constexpr size_t kKeyboardKeyCount = 1024;
@@ -167,6 +171,14 @@ namespace osmium::proto
         uint8_t type;
         uint8_t flags;
         uint16_t reserved;
+    };
+
+    struct VideoDecoderFailurePayload
+    {
+        AppPacketHeader hdr;
+        uint32_t frameId;
+        uint16_t width;
+        uint16_t height;
     };
 
     struct AuthRequestPayload
@@ -513,6 +525,30 @@ namespace osmium::proto
         uint16_t reserved2;
     };
 
+    constexpr uint16_t kMaxCursorImageSide = 512;
+    constexpr size_t kCursorImageChunkBytes = 1024;
+    constexpr uint8_t kCursorImageHasColor = 0x01;
+    constexpr uint8_t kCursorImageCompressed = 0x02;
+
+    struct HostCursorImageHeader
+    {
+        AppPacketHeader hdr;
+        uint64_t revision;
+        uint32_t encodedBytes;
+        uint16_t shapeId;
+        uint16_t width;
+        uint16_t height;
+        uint16_t hotX;
+        uint16_t hotY;
+        uint16_t chunkIndex;
+    };
+
+    struct ClientCursorImageStatePayload
+    {
+        AppPacketHeader hdr;
+        uint64_t receivedRevision;
+    };
+
     struct HostGamepadRumblePayload
     {
         AppPacketHeader hdr;
@@ -526,6 +562,7 @@ namespace osmium::proto
 
     constexpr int kMaxAudioOpusBytes = 1080;
     static_assert(kMaxAudioOpusBytes + sizeof(AudioFrameHeader) + sizeof(EncryptedFrameHeader) + 48 <= 1200);
+    static_assert(kCursorImageChunkBytes + sizeof(HostCursorImageHeader) + sizeof(EncryptedFrameHeader) + 48 <= 1200);
 
     inline uint16_t EarlierAudioRepairBytes(const AudioFrameHeader& frame, size_t packetBytes)
     {

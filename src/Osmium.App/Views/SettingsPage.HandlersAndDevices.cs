@@ -455,6 +455,12 @@ public sealed partial class SettingsPage : Page
         settings.SaveSettings();
     }
 
+    private void AutomaticRelayFallbackSwitch_Toggled(object sender, RoutedEventArgs e)
+    {
+        if (_loading || AutomaticRelayFallbackSwitch.IsOn == App.Engine.SettingsService.Settings.AutomaticRelayFallback) return;
+        App.Engine.Coordinator.SetAutomaticRelayFallback(AutomaticRelayFallbackSwitch.IsOn);
+    }
+
     private void ConnectionModeCombo_Changed(object sender, SelectionChangedEventArgs e)
     {
         if (_loading) return;

@@ -1123,16 +1123,38 @@ class _ControlPanelSheetState extends State<ControlPanelSheet>
             builder: (context, _) => _MoreSwitchCard(
               icon: Icons.swap_horizontal_circle_outlined,
               title: context.l10n.sessionUseRelay,
-              subtitle: ctrl.relaySwitchPending
-                  ? context.l10n.sessionRelaySwitching
-                  : context.l10n.sessionUseRelayHint,
+              subtitle: ctrl.isLanVideo
+                  ? context.l10n.sessionLanDirectOnlyHint
+                  : ctrl.relaySwitchPending
+                      ? context.l10n.sessionRelaySwitching
+                      : context.l10n.sessionUseRelayHint,
               value: ctrl.relayToggleIsOn,
-              onChanged: ctrl.relaySwitchPending
+              onChanged: ctrl.relaySwitchPending || ctrl.isLanVideo
                   ? null
                   : (value) => unawaited(ctrl.setRelayPreferred(value)),
             ),
           ),
           const SizedBox(height: 10),
+          if (Platform.isAndroid && ctrl.settings.connectionMode == RemoteConnectionMode.auto)
+            ListenableBuilder(
+              listenable: ctrl,
+              builder: (context, _) => Padding(
+                padding: const EdgeInsets.only(bottom: 10),
+                child: _MoreSwitchCard(
+                  icon: Icons.alt_route_rounded,
+                  title: context.l10n.sessionAutomaticRelayFallback,
+                  subtitle: ctrl.isLanVideo
+                      ? context.l10n.sessionLanDirectOnlyHint
+                      : context.l10n.sessionAutomaticRelayFallbackHint,
+                  value: !ctrl.isLanVideo && ctrl.settings.automaticRelayFallback,
+                  onChanged: ctrl.isLanVideo
+                      ? null
+                      : (value) => widget.onSettingsChanged(
+                            ctrl.settings.copyWith(automaticRelayFallback: value),
+                          ),
+                ),
+              ),
+            ),
 
           // Card 4: Port Mapping (Image 7 card slot)
           _MoreActionCard(

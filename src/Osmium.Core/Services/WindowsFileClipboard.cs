@@ -62,6 +62,7 @@ internal sealed class WindowsFileClipboard : IDisposable
                 uint sequence = WindowsClipboardHelper.GetSequenceNumber();
                 if (_selection?.Sequence == sequence) return true;
                 if (!WindowsClipboardHelper.TryReadDropFiles(out var paths, out uint readSequence)) return true;
+                if (readSequence != WindowsClipboardHelper.GetSequenceNumber()) return true;
                 if (!paths.Any(WindowsClipboardHelper.IsInsideStagingDir))
                 {
                     // Reading a delayed CF_HDROP can advance the Windows clipboard sequence.
@@ -80,7 +81,7 @@ internal sealed class WindowsFileClipboard : IDisposable
         }
     }
 
-    internal void HandleMessage(byte[] message)
+    internal void HandleMessage(byte[] message, uint? expectedSequence)
     {
         if (message.Length != MessageSize) return;
         var kind = (MessageKind)message[0];
@@ -106,9 +107,10 @@ internal sealed class WindowsFileClipboard : IDisposable
 
             _remoteRevision = revision;
             _paste = null;
-            if (kind == MessageKind.Offer && CanReceiveFiles())
+            if (kind == MessageKind.Offer && CanReceiveFiles() && expectedSequence is uint expected &&
+                WindowsClipboardHelper.SetFileOffer(_clipboardWritten, expected) is uint sequence)
             {
-                _offerSequence = WindowsClipboardHelper.SetFileOffer(_clipboardWritten);
+                _offerSequence = sequence;
             }
             else
             {
@@ -153,11 +155,11 @@ internal sealed class WindowsFileClipboard : IDisposable
         lock (_gate)
         {
             return !_disposed && _paste is { } paste && paste.RequestId == request &&
-                   paste.Sequence == WindowsClipboardHelper.GetSequenceNumber();
+                   WindowsClipboardHelper.IsCurrentFileOffer(paste.Sequence);
         }
     }
 
-    internal bool ReceiveFiles(IReadOnlyList<string> roots, uint request)
+    internal bool ReceiveFiles(IReadOnlyList<string> roots, uint request, uint? expectedSequence)
     {
         lock (_gate)
         {
@@ -165,14 +167,18 @@ internal sealed class WindowsFileClipboard : IDisposable
             if (request == 0)
             {
                 // Explicit file sends and older peers still deliver a normal file clipboard.
-                _paste = null;
-                _offerSequence = null;
-                WindowsClipboardHelper.TrySetDropFiles(roots, _clipboardWritten);
+                if (expectedSequence is uint expected &&
+                    WindowsClipboardHelper.TrySetDropFiles(roots, _clipboardWritten, expected))
+                {
+                    _paste = null;
+                    _offerSequence = null;
+                }
                 return false;
             }
 
             if (_paste is not { } paste || paste.RequestId != request) return false;
             _paste = null;
+            if (!WindowsClipboardHelper.IsCurrentFileOffer(paste.Sequence)) return false;
             uint stagedSequence = 0;
             if (!WindowsClipboardHelper.TrySetDropFiles(roots, sequence =>
                 {
@@ -198,7 +204,7 @@ internal sealed class WindowsFileClipboard : IDisposable
         try
         {
             if (_disposed || _offerSequence is not uint sequence ||
-                sequence != WindowsClipboardHelper.GetSequenceNumber() || !CanReceiveFiles()) return false;
+                !WindowsClipboardHelper.IsCurrentFileOffer(sequence) || !CanReceiveFiles()) return false;
             long now = Environment.TickCount64;
             if (_paste is { } pending && (now - pending.StartedAt < RequestStartTimeoutMs ||
                 _channel.HasIncomingFileRequest(pending.RequestId))) return true;
@@ -273,11 +279,10 @@ internal sealed class WindowsFileClipboard : IDisposable
                 _swallowV = false;
                 return (IntPtr)1;
             }
-            if (message == (IntPtr)0x100 &&
-                (_swallowV || (KeyDown(VkControl) && !HasOtherModifiers() && TryBeginPaste())))
+            if (message == (IntPtr)0x100)
             {
-                _swallowV = true;
-                return (IntPtr)1;
+                _swallowV = KeyDown(VkControl) && !HasOtherModifiers() && TryBeginPaste();
+                if (_swallowV) return (IntPtr)1;
             }
         }
         return CallNextHookEx(IntPtr.Zero, code, message, data);

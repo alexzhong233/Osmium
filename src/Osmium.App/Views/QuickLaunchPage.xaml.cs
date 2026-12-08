@@ -25,8 +25,6 @@ public sealed partial class QuickLaunchPage : Page
     private bool _isLaunching;
     private bool _suppressToggle;
     private bool _suppressFilter;
-    private Action<string>? _activeStageSink;
-    private Action? _activeStreamStartedSink;
 
     public QuickLaunchPage()
     {
@@ -66,7 +64,6 @@ public sealed partial class QuickLaunchPage : Page
         App.Engine.Coordinator.HostSessionStarted += OnHostSessionChanged;
         App.Engine.Coordinator.HostSessionEnded -= OnHostSessionEnded;
         App.Engine.Coordinator.HostSessionEnded += OnHostSessionEnded;
-        // Connect progress is scoped per call via ClientConnectUiSink (issue #28).
 
         SnapToLauncherMainImmediate();
         ApplyLocalization();
@@ -785,153 +782,28 @@ public sealed partial class QuickLaunchPage : Page
         }
 
         _isLaunching = true;
-        using var cts = new CancellationTokenSource();
         try
         {
-            var progressRing = new ProgressRing
-            {
-                IsActive = true,
-                Width = 22,
-                Height = 22,
-                VerticalAlignment = VerticalAlignment.Center
-            };
-            var stageText = new TextBlock
-            {
-                Text = LocalizationService.GetString("QL_StageChecking"),
-                FontSize = 13,
-                TextWrapping = TextWrapping.Wrap,
-                VerticalAlignment = VerticalAlignment.Center
-            };
-            var statusRow = new Grid { ColumnSpacing = 12, MinWidth = 320, MaxWidth = 420 };
-            statusRow.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
-            statusRow.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
-            Grid.SetColumn(progressRing, 0);
-            Grid.SetColumn(stageText, 1);
-            statusRow.Children.Add(progressRing);
-            statusRow.Children.Add(stageText);
+            if (App.CurrentApp is not { } application) return;
 
-            var dlg = new ContentDialog
-            {
-                XamlRoot = XamlRoot,
-                RequestedTheme = ActualTheme,
-                Title = LocalizationService.Format("QL_LaunchingTitleFmt", app.Name),
-                Content = statusRow,
-                CloseButtonText = LocalizationService.GetString("Assist_CancelBtn"),
-                DefaultButton = ContentDialogButton.Close
-            };
-
-            bool userCanceled = false;
-            bool closedForStream = false;
-            bool switchedToError = false;
-
-            _activeStageSink = s =>
-            {
-                if (!switchedToError && !closedForStream) stageText.Text = s;
-            };
-            _activeStreamStartedSink = () =>
-            {
-                if (!closedForStream && !switchedToError)
-                {
-                    closedForStream = true;
-                    dlg.Hide();
-                }
-            };
-            dlg.Closing += (_, _) =>
-            {
-                if (!closedForStream && !switchedToError)
-                {
-                    userCanceled = true;
-                    cts.Cancel();
-                }
-            };
-
-            async Task<(bool Ok, string Message)> RunFullLaunchAsync()
+            await application.RunRemoteConnectionAsync(peer.DeviceName, async (ui, token) =>
             {
                 var startRes = await App.Engine.QuickLaunch.StartRemoteAppAsync(
-                    targetId,
-                    app.Id,
-                    app.ExePath,
-                    app.Name,
+                    targetId, app.Id, app.ExePath, app.Name,
                     status =>
                     {
                         if (string.Equals(status, "launching", StringComparison.OrdinalIgnoreCase))
-                        {
-                            DispatcherQueue.TryEnqueue(() =>
-                            {
-                                if (!switchedToError && !closedForStream)
-                                {
-                                    stageText.Text = LocalizationService.GetString("QL_StageWaitingForeground");
-                                }
-                            });
-                        }
-                    },
-                    cts.Token);
+                            ui.Stage?.Invoke(LocalizationService.GetString("QL_StageWaitingForeground"));
+                    }, token);
 
                 if (!startRes.Ok || !string.Equals(startRes.Status, "ready", StringComparison.OrdinalIgnoreCase))
-                {
                     return (false, FormatQuickLaunchError(startRes.Code, startRes.Reason));
-                }
 
-                DispatcherQueue.TryEnqueue(() =>
-                {
-                    if (!switchedToError && !closedForStream)
-                    {
-                        stageText.Text = LocalizationService.GetString("QL_StageStartingRemote");
-                    }
-                });
-
+                ui.Stage?.Invoke(LocalizationService.GetString("QL_StageStartingRemote"));
                 return await App.Engine.Coordinator.ConnectToSameAccountDeviceAsync(targetId, viewOnly: false,
-                    cts.Token,
-                    new ClientConnectUiSink
-                    {
-                        Stage = stage => DispatcherQueue.TryEnqueue(() =>
-                        {
-                            if (!switchedToError && !closedForStream) _activeStageSink?.Invoke(stage);
-                        }),
-                        StreamStarted = () => DispatcherQueue.TryEnqueue(() => _activeStreamStartedSink?.Invoke())
-                    });
-            }
-
-            var workTask = RunFullLaunchAsync();
-            var dialogTask = dlg.ShowAsync().AsTask();
-            var finished = await Task.WhenAny(workTask, dialogTask);
-            if (finished == workTask)
-            {
-                var (ok, msg) = await workTask;
-                if (!ok && !userCanceled && !closedForStream)
-                {
-                    switchedToError = true;
-                    progressRing.IsActive = false;
-                    progressRing.Visibility = Visibility.Collapsed;
-                    statusRow.ColumnSpacing = 0;
-                    dlg.Title = LocalizationService.GetString("Assist_ErrorTitle");
-                    stageText.Text = msg;
-                    dlg.CloseButtonText = LocalizationService.GetString("Assist_OkBtn");
-                    await dialogTask;
-                }
-                else
-                {
-                    closedForStream = true;
-                    dlg.Hide();
-                    await dialogTask;
-                }
-            }
-            else
-            {
-                await dialogTask;
-                try
-                {
-                    var (ok, msg) = await workTask;
-                    if (!ok && !userCanceled)
-                        await ShowMessageDialogAsync(LocalizationService.GetString("Assist_ErrorTitle"), msg);
-                }
-                catch (OperationCanceledException)
-                {
-                }
-            }
-        }
-        catch (OperationCanceledException)
-        {
+                    ct: token, uiSink: ui);
+            }, heading: LocalizationService.Format("QL_LaunchingTitleFmt", app.Name),
+                initialStage: LocalizationService.GetString("QL_StageChecking"));
         }
         catch (Exception ex)
         {
@@ -939,8 +811,6 @@ public sealed partial class QuickLaunchPage : Page
         }
         finally
         {
-            _activeStageSink = null;
-            _activeStreamStartedSink = null;
             _isLaunching = false;
         }
     }

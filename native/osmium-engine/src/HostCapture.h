@@ -6,6 +6,7 @@
 #include <dxgi1_6.h>
 #include <wrl/client.h>
 #include <atomic>
+#include <span>
 #include <string>
 #include <vector>
 
@@ -24,6 +25,13 @@ namespace osmium
         bool updated = false;
         bool isHdr10Pq = false;
         bool isNv12 = false;
+    };
+
+    struct CapturedCursorShape
+    {
+        DXGI_OUTDUPL_POINTER_SHAPE_INFO info{};
+        std::span<const uint8_t> pixels;
+        uint64_t generation = 0;
     };
 
     class HostCapture
@@ -49,6 +57,7 @@ namespace osmium
         ID3D11Device* GetDevice() const { return m_Device.Get(); }
         bool CaptureNextFrame(CapturedFrame& outFrame, int initialWaitMs, bool preferPqHdr = false,
                               const std::atomic<bool>* privacyScreenActive = nullptr, int cachedFrameWaitMs = -1);
+        CapturedCursorShape GetCursorShape(HCURSOR cursor) const;
         bool OnSecureDesktop() const { return m_OnSecureDesktop.load(std::memory_order_relaxed); }
         bool HasDesktopDuplication() const { return m_Duplication != nullptr; }
         void RefreshOutputHdrState();
@@ -82,12 +91,16 @@ namespace osmium
         bool CaptureSecureDesktop(CapturedFrame& outFrame, bool captureCursor);
         void OverlayCursor(CapturedFrame& frame);
         bool EnsureHdrTonemapPipeline(UINT width, UINT height, DXGI_FORMAT srcFmt, DXGI_FORMAT dstFmt);
+        bool IsHdrCaptureFormat(DXGI_FORMAT format) const;
         bool ConvertAcquiredTexture(ID3D11Texture2D* srcTex, const D3D11_TEXTURE2D_DESC& srcDesc, bool outputPqHdr,
                                     bool copyToStaging = true);
+        bool QueueHdrReadback(ID3D11Texture2D* source, const D3D11_TEXTURE2D_DESC& desc);
+        HRESULT ReadPendingHdrFrame();
         bool PrepareNv12Conversion(int sourceWidth, int sourceHeight);
         bool CaptureNv12(ID3D11Texture2D* source, bool keepOnGpu, bool captureCursor);
         bool FlushPendingNv12Readback();
         bool ReadStagingPixels(ID3D11Texture2D* texture, size_t rowBytes, size_t rows);
+        HRESULT MapStagingPixels(ID3D11Texture2D* texture, size_t rowBytes, size_t rows, UINT flags);
         void QueryOutputHdrStateAndWhite(const wchar_t* gdiDeviceName, DXGI_COLOR_SPACE_TYPE dxgiColorSpace,
                                          bool& outIsHdr, float& outSdrScale) const;
 
@@ -141,16 +154,20 @@ namespace osmium
 
         Microsoft::WRL::ComPtr<ID3D11Device> m_Device;
         Microsoft::WRL::ComPtr<ID3D11DeviceContext> m_Context;
+        Microsoft::WRL::ComPtr<IDXGIOutput6> m_CaptureOutput;
         Microsoft::WRL::ComPtr<IDXGIOutputDuplication> m_Duplication;
+        bool m_DuplicationOpenedForHdr = false;
         bool m_DuplicationFrameHeld = false;
         Microsoft::WRL::ComPtr<ID3D11Texture2D> m_StagingTex;
         DXGI_FORMAT m_StagingFmt = DXGI_FORMAT_UNKNOWN;
+        uint64_t m_HdrReadbackQueuedUs = 0;
 
         Microsoft::WRL::ComPtr<ID3D11Texture2D> m_SrcCopyTex;
         DXGI_FORMAT m_SrcCopyFmt = DXGI_FORMAT_UNKNOWN;
         UINT m_SrcCopyW = 0;
         UINT m_SrcCopyH = 0;
         Microsoft::WRL::ComPtr<ID3D11ShaderResourceView> m_SrcCopySrv;
+        bool m_HasTonemapSource = false;
         Microsoft::WRL::ComPtr<ID3D11Texture2D> m_TonemapRtTex;
         DXGI_FORMAT m_TonemapFmt = DXGI_FORMAT_UNKNOWN;
         UINT m_TonemapW = 0;
@@ -245,6 +262,9 @@ namespace osmium
         int m_DxgiPointerW = 0;
         int m_DxgiPointerH = 0;
         uint64_t m_DxgiPointerShapeGen = 0;
+        DXGI_OUTDUPL_POINTER_SHAPE_INFO m_DxgiPointerShapeInfo{};
+        size_t m_DxgiPointerShapeBytes = 0;
+        HCURSOR m_DxgiPointerHandle = nullptr;
         std::vector<uint8_t> m_DxgiPointerRawBuf;
         std::vector<uint32_t> m_DxgiPointerBlack;
         std::vector<uint32_t> m_DxgiPointerWhite;

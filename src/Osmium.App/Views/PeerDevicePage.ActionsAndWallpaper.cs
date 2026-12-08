@@ -155,104 +155,16 @@ public sealed partial class PeerDevicePage : Page
         _isConnecting = true;
         UpdateDockCooldownState();
 
-        using var cts = new CancellationTokenSource();
         try
         {
-            var connectTask =
-                App.Engine.Coordinator.ConnectToSameAccountDeviceAsync(_targetDeviceId, viewOnly, cts.Token,
-                    new ClientConnectUiSink
-                    {
-                        Stage = stage => DispatcherQueue.TryEnqueue(() => _activeStageSink?.Invoke(stage)),
-                        StreamStarted = () => DispatcherQueue.TryEnqueue(() => _activeStreamStartedSink?.Invoke())
-                    });
-            if (connectTask.IsCompleted)
-            {
-                var (okImm, msgImm) = await connectTask;
-                if (!okImm) await ShowErrorDialogAsync(msgImm);
-                return;
-            }
+            if (App.CurrentApp is not { } app) return;
 
-            var progressRing = new ProgressRing
-                { IsActive = true, Width = 22, Height = 22, VerticalAlignment = VerticalAlignment.Center };
-            var stageText = new TextBlock
-            {
-                Text = LocalizationService.GetString("Assist_Connecting"),
-                FontSize = 13,
-                TextWrapping = TextWrapping.Wrap,
-                VerticalAlignment = VerticalAlignment.Center
-            };
-            var statusRow = new Grid { ColumnSpacing = 12, MinWidth = 300, MaxWidth = 420 };
-            statusRow.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
-            statusRow.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
-            Grid.SetColumn(progressRing, 0);
-            Grid.SetColumn(stageText, 1);
-            statusRow.Children.Add(progressRing);
-            statusRow.Children.Add(stageText);
-
-            var dlg = new ContentDialog
-            {
-                XamlRoot = XamlRoot,
-                RequestedTheme = ActualTheme,
-                Title = LocalizationService.GetString("Assist_ConnectingTitle"),
-                Content = statusRow,
-                CloseButtonText = LocalizationService.GetString("Assist_CancelBtn"),
-                DefaultButton = ContentDialogButton.Close
-            };
-
-            bool userCanceled = false;
-            bool closedForStream = false;
-            bool switchedToError = false;
-
-            _activeStageSink = s =>
-            {
-                if (!switchedToError && !closedForStream) stageText.Text = s;
-            };
-            _activeStreamStartedSink = () =>
-            {
-                if (!closedForStream && !switchedToError)
-                {
-                    closedForStream = true;
-                    dlg.Hide();
-                }
-            };
-            dlg.Closing += (_, _) =>
-            {
-                if (!closedForStream && !switchedToError)
-                {
-                    userCanceled = true;
-                    cts.Cancel();
-                }
-            };
-
-            var dialogTask = dlg.ShowAsync().AsTask();
-            var finished = await Task.WhenAny(connectTask, dialogTask);
-            if (finished == connectTask)
-            {
-                var (ok, msg) = await connectTask;
-                if (!ok && !userCanceled && !closedForStream)
-                {
-                    switchedToError = true;
-                    progressRing.IsActive = false;
-                    progressRing.Visibility = Visibility.Collapsed;
-                    statusRow.ColumnSpacing = 0;
-                    dlg.Title = LocalizationService.GetString("Assist_ErrorTitle");
-                    stageText.Text = msg;
-                    dlg.CloseButtonText = LocalizationService.GetString("Assist_OkBtn");
-                    await dialogTask;
-                }
-                else
-                {
-                    closedForStream = true;
-                    dlg.Hide();
-                    await dialogTask;
-                }
-            }
-            else
-            {
-                await dialogTask;
-                var (ok, msg) = await connectTask;
-                if (!ok && !userCanceled) await ShowErrorDialogAsync(msg);
-            }
+            string targetId = _targetDeviceId;
+            string targetName = string.IsNullOrWhiteSpace(PeerDeviceNameText.Text)
+                ? DeviceIdentity.FormatDeviceId(targetId)
+                : PeerDeviceNameText.Text;
+            await app.RunRemoteConnectionAsync(targetName,
+                (ui, token) => App.Engine.Coordinator.ConnectToSameAccountDeviceAsync(targetId, viewOnly, token, ui));
         }
         catch (Exception ex)
         {
@@ -260,8 +172,6 @@ public sealed partial class PeerDevicePage : Page
         }
         finally
         {
-            _activeStageSink = null;
-            _activeStreamStartedSink = null;
             _isConnecting = false;
             UpdateDockCooldownState();
         }

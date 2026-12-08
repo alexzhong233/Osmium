@@ -8,6 +8,7 @@ internal sealed class DirectRelayRecovery : IDisposable
 {
     private readonly SignalingClient _signaling;
     private readonly string _sessionId;
+    private readonly IntPtr _transport;
     private readonly CancellationTokenSource _stop = new();
     private readonly Channel<RelayFallbackEventArgs> _offers =
         Channel.CreateBounded<RelayFallbackEventArgs>(new BoundedChannelOptions(4)
@@ -24,10 +25,11 @@ internal sealed class DirectRelayRecovery : IDisposable
 
     public DirectRelayRecovery(SignalingClient signaling, LoggingService log, string sessionId,
         string signalingOrigin, byte[] sessionToken, IntPtr transport, int role, int timeout, bool automatic = true,
-        Func<bool>? hasExistingRelay = null)
+        Func<bool>? hasExistingRelay = null, Func<bool>? automaticEnabled = null)
     {
         _signaling = signaling;
         _sessionId = sessionId;
+        _transport = transport;
         _signaling.RelayFallbackReceived += OnOffer;
         _task = Task.Run(async () =>
         {
@@ -38,9 +40,10 @@ internal sealed class DirectRelayRecovery : IDisposable
                 using var timer = new PeriodicTimer(TimeSpan.FromMilliseconds(200));
                 while (await timer.WaitForNextTickAsync(token))
                 {
-                    if (NativeMethods.Osmium_GetTransportRoute(transport) == 4)
+                    int route = NativeMethods.Osmium_GetTransportRoute(transport);
+                    if (route is 1 or 4)
                     {
-                        Volatile.Read(ref _manualRequest)?.Completion.TrySetResult(true);
+                        Volatile.Read(ref _manualRequest)?.Completion.TrySetResult(route == 4);
                         while (_offers.Reader.TryRead(out _)) { }
                         continue;
                     }
@@ -53,7 +56,7 @@ internal sealed class DirectRelayRecovery : IDisposable
                     var manual = Volatile.Read(ref _manualRequest);
                     bool requested = manual != null && !manual.Deadline.IsCancellationRequested &&
                         !manual.Completion.Task.IsCompleted;
-                    bool recover = automatic && state == 2;
+                    bool recover = automatic && (automaticEnabled?.Invoke() ?? true) && state == 2;
                     if (ConnectionInfo != null || hasExistingRelay?.Invoke() == true)
                     {
                         while (_offers.Reader.TryRead(out _)) { }
@@ -62,6 +65,12 @@ internal sealed class DirectRelayRecovery : IDisposable
                     if (_offers.Reader.TryRead(out var offer) && (role == 2 || recover || requested) &&
                         !offer.Unavailable && offer.RelayToken.Length != 0 && offer.RouteId.Length != 0)
                     {
+                        bool CanOpenRelay() => NativeMethods.Osmium_GetTransportRoute(transport) is 2 or 3 &&
+                            (role == 2 || (manual != null && !manual.Deadline.IsCancellationRequested &&
+                                          !manual.Completion.Task.IsCompleted) ||
+                             (automatic && (automaticEnabled?.Invoke() ?? true) &&
+                              NativeMethods.Osmium_GetDirectRecoveryState(transport) == 2));
+                        if (!CanOpenRelay()) continue;
                         var uri = CloudRelayTransport.BuildRelayUri(signalingOrigin, offer.RelayPath,
                             sessionId, role == 2 ? "host" : "client", offer.RelayToken);
                         var relay = new CloudRelayTransport(transport, "Relay", log);
@@ -73,7 +82,7 @@ internal sealed class DirectRelayRecovery : IDisposable
                                 : null;
                             connected = await relay.ConnectAndBindAsync(uri, sessionToken, role, timeout,
                                 manualLifetime?.Token ?? token,
-                                signaling, offer);
+                                signaling, offer, canOpen: CanOpenRelay);
                             if (connected)
                             {
                                 Interlocked.Exchange(ref _relay, relay)?.Dispose();
@@ -114,6 +123,7 @@ internal sealed class DirectRelayRecovery : IDisposable
     public async Task<bool> RequestRelayAsync()
     {
         if (_task.IsCompleted) return ConnectionInfo != null;
+        if (NativeMethods.Osmium_GetTransportRoute(_transport) == 1) return false;
         using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(45));
         var request = new ManualRequest(new(TaskCreationOptions.RunContinuationsAsynchronously), timeout.Token);
         if (Interlocked.CompareExchange(ref _manualRequest, request, null) is { } current)

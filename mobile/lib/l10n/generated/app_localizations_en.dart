@@ -1447,6 +1447,15 @@ class AppLocalizationsEn extends AppLocalizations {
   String get sessionUseRelayHint => 'Switch the current session to a relay.';
 
   @override
+  String get sessionAutomaticRelayFallback => 'Switch to relay during a session';
+
+  @override
+  String get sessionAutomaticRelayFallbackHint => 'Switch automatically if the internet connection remains unusable. Relay can still be used if a new connection fails.';
+
+  @override
+  String get sessionLanDirectOnlyHint => 'Local connections stay direct.';
+
+  @override
   String get sessionRelaySwitching => 'Connecting to a relay';
 
   @override

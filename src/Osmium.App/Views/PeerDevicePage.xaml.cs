@@ -33,8 +33,6 @@ public sealed partial class PeerDevicePage : Page
     private readonly DispatcherTimer _durationTimer = new();
     private readonly DispatcherTimer _cooldownTimer = new();
     private readonly HeroCardShadowController _heroShadow = new();
-    private Action<string>? _activeStageSink;
-    private Action? _activeStreamStartedSink;
 
     public PeerDevicePage()
     {
@@ -84,7 +82,6 @@ public sealed partial class PeerDevicePage : Page
         App.Engine.DeviceWallpapers.WallpaperChanged += OnDeviceWallpaperChanged;
         App.Engine.Coordinator.ConnectCooldownChanged -= OnCooldownChanged;
         App.Engine.Coordinator.ConnectCooldownChanged += OnCooldownChanged;
-        // Connect progress is scoped per call via ClientConnectUiSink (issue #28).
         App.Engine.Coordinator.HostSessionStarted -= OnHostSessionStarted;
         App.Engine.Coordinator.HostSessionStarted += OnHostSessionStarted;
         App.Engine.Coordinator.HostSessionEnded -= OnHostSessionEnded;

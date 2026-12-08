@@ -214,7 +214,8 @@ public sealed partial class RemoteSessionWindow : Window
             Win32CursorHelper.DestroyCursorHandle(oldH);
         }
 
-        if (!_isClosed && !_remoteSessionEnded && _remoteCursorShape == IdcReverseArrow)
+        if (!_isClosed && !_remoteSessionEnded &&
+            (_remoteCursorShape == IdcReverseArrow || _remoteImageShape == IdcReverseArrow))
         {
             ApplyRemoteCursorShapeToSurface();
         }
@@ -228,15 +229,25 @@ public sealed partial class RemoteSessionWindow : Window
             VideoInputSurface.CustomCursor = EnsureWinUiBlankCursor();
             return;
         }
-        if (_remoteCursorShape == IdcArrow || _remoteCursorShape == 0)
+        int shapeId = _remoteCursorShape;
+        if (_mouseMode == 0 && CanUseRemoteCursor && _remoteImageShape is int imageShape)
+        {
+            if (_remoteImageCursor != null || imageShape == 0)
+            {
+                VideoInputSurface.CustomCursor = _remoteImageCursor ?? EnsureWinUiBlankCursor();
+                return;
+            }
+            shapeId = imageShape;
+        }
+        if (shapeId == IdcArrow || shapeId == 0)
         {
             VideoInputSurface.CustomCursor = null;
             return;
         }
 
-        if (!_remoteInputCursors.TryGetValue(_remoteCursorShape, out var cursor))
+        if (!_remoteInputCursors.TryGetValue(shapeId, out var cursor))
         {
-            if (_remoteCursorShape == IdcReverseArrow &&
+            if (shapeId == IdcReverseArrow &&
                 Win32CursorHelper.TryCreateMirroredSystemArrowCursor(out IntPtr reverseH, out InputCursor? reverseCursor) &&
                 reverseCursor != null)
             {
@@ -247,11 +258,11 @@ public sealed partial class RemoteSessionWindow : Window
                 }
 
                 cursor = reverseCursor;
-                _remoteInputCursors[_remoteCursorShape] = cursor;
+                _remoteInputCursors[shapeId] = cursor;
             }
             else
             {
-                var shape = _remoteCursorShape switch
+                InputSystemCursorShape? shape = shapeId switch
                 {
                     32513 => InputSystemCursorShape.IBeam,
                     32514 => InputSystemCursorShape.Wait,
@@ -268,14 +279,72 @@ public sealed partial class RemoteSessionWindow : Window
                     32651 => InputSystemCursorShape.Help,
                     IdcPin => InputSystemCursorShape.Pin,
                     IdcPerson => InputSystemCursorShape.Person,
-                    _ => InputSystemCursorShape.Arrow
+                    _ => null
                 };
-                cursor = InputSystemCursor.Create(shape);
-                _remoteInputCursors[_remoteCursorShape] = cursor;
+                if (shape is not { } systemShape)
+                {
+                    VideoInputSurface.CustomCursor = null;
+                    return;
+                }
+                cursor = InputSystemCursor.Create(systemShape);
+                _remoteInputCursors[shapeId] = cursor;
             }
         }
 
         VideoInputSurface.CustomCursor = cursor;
+    }
+
+    private sealed record RemoteCursorImage(int ShapeId, int Width, int Height, int HotX, int HotY,
+        bool HasColor, byte[] Pixels);
+
+    private OsmiumClientCursorImageDelegate? _cursorImageDel;
+    private RemoteCursorImage? _queuedRemoteCursorImage;
+    private InputCursor? _remoteImageCursor;
+    private int? _remoteImageShape;
+
+    private void QueueRemoteCursorImage(int shapeId, int width, int height, int hotX, int hotY,
+        int hasColor, IntPtr pixels, int length)
+    {
+        if (_isClosed || _remoteSessionEnded || _mouseMode != 0) return;
+        byte[] image = [];
+        if (length != 0)
+        {
+            if (pixels == IntPtr.Zero ||
+                Win32CursorHelper.GetBitmapMaskLength(width, height, hotX, hotY, hasColor != 0, length) == 0)
+                return;
+            image = new byte[length];
+            Marshal.Copy(pixels, image, 0, length);
+        }
+
+        var frame = new RemoteCursorImage(shapeId, width, height, hotX, hotY, hasColor != 0, image);
+        if (Interlocked.Exchange(ref _queuedRemoteCursorImage, frame) == null &&
+            !DispatcherQueue.TryEnqueue(ApplyQueuedRemoteCursorImage))
+            Interlocked.Exchange(ref _queuedRemoteCursorImage, null);
+    }
+
+    private void ApplyQueuedRemoteCursorImage()
+    {
+        var frame = Interlocked.Exchange(ref _queuedRemoteCursorImage, null);
+        if (frame == null || _isClosed || _remoteSessionEnded || _mouseMode != 0) return;
+
+        var previous = _remoteImageCursor;
+        _remoteImageCursor = frame.Pixels.Length == 0 ? null :
+            Win32CursorHelper.CreateBitmapCursor(frame.Pixels, frame.Width, frame.Height, frame.HotX, frame.HotY,
+                frame.HasColor);
+        _remoteImageShape = frame.ShapeId;
+        ApplyRemoteCursorShapeToSurface();
+        previous?.Dispose();
+    }
+
+    private void ClearRemoteCursorImage()
+    {
+        Interlocked.Exchange(ref _queuedRemoteCursorImage, null);
+        _remoteImageShape = null;
+        if (_remoteImageCursor == null) return;
+        if (ReferenceEquals(VideoInputSurface.CustomCursor, _remoteImageCursor))
+            VideoInputSurface.CustomCursor = null;
+        _remoteImageCursor.Dispose();
+        _remoteImageCursor = null;
     }
 
     private void ReleaseCursorCapture(bool manualPause)
@@ -349,7 +418,7 @@ public sealed partial class RemoteSessionWindow : Window
     }
 
 
-    private void UpdateLinkInterruptionNotice(int silentMs, int route, bool renderedNewFrame)
+    private void UpdateLinkInterruptionNotice(int silentMs, int route)
     {
         long now = Environment.TickCount64;
         if (!_linkInterrupted)
@@ -363,7 +432,7 @@ public sealed partial class RemoteSessionWindow : Window
             SyncKeyboardHookAndCursorCapture();
         }
 
-        if (silentMs < 1000 && renderedNewFrame)
+        if (silentMs < 1000)
         {
             _linkInterrupted = false;
             SyncKeyboardHookAndCursorCapture();
@@ -373,7 +442,7 @@ public sealed partial class RemoteSessionWindow : Window
 
         long elapsedSeconds = (now - _linkInterruptedSince) / 1000;
         int limitSeconds = route == 4 ? CloudRelayTransport.RecoveryTimeoutSeconds :
-            _launchArgs.AutomaticVideoRecovery ? 35 : 20;
+            _launchArgs.AutomaticVideoRecovery && App.Engine.SettingsService.Settings.AutomaticRelayFallback ? 35 : 20;
         if (elapsedSeconds >= limitSeconds)
         {
             HandleRemoteSessionEnded(LocalizationService.Format("Session_LinkLostReason", limitSeconds));
@@ -385,14 +454,33 @@ public sealed partial class RemoteSessionWindow : Window
 
     private bool _topToastHiding;
     private bool _relaySwitchPending;
-    private bool IsUsingVideoRelay => (_latestStats.TransportRoute > 0
-        ? _latestStats.TransportRoute : _launchArgs.TransportRoute) == 4;
+    private int CurrentVideoRoute => _latestStats.TransportRoute > 0
+        ? _latestStats.TransportRoute : _launchArgs.TransportRoute;
+    private bool IsUsingVideoRelay => CurrentVideoRoute == 4;
+    private bool IsLanVideo => _launchArgs.IsLan || CurrentVideoRoute == 1;
+
+    private void UpdateRelayMenuItems()
+    {
+        UseRelayMenuItem.Visibility = IsLanVideo ? Visibility.Collapsed : Visibility.Visible;
+        UseRelayMenuItem.IsChecked = IsUsingVideoRelay;
+        UseRelayMenuItem.IsEnabled = !IsLanVideo && !_relaySwitchPending;
+        AutomaticRelayFallbackMenuItem.Visibility = !IsLanVideo && _launchArgs.CanAutomaticallyUseRelay
+            ? Visibility.Visible : Visibility.Collapsed;
+        AutomaticRelayFallbackMenuItem.IsChecked = App.Engine.SettingsService.Settings.AutomaticRelayFallback;
+    }
+
+    private void AutomaticRelayFallbackMenuItem_Click(object sender, RoutedEventArgs e)
+    {
+        if (_isClosed || _remoteSessionEnded || IsLanVideo || !_launchArgs.CanAutomaticallyUseRelay) return;
+        App.Engine.Coordinator.SetAutomaticRelayFallback(AutomaticRelayFallbackMenuItem.IsChecked);
+        UpdateRelayMenuItems();
+    }
 
     private async void UseRelayMenuItem_Click(object sender, RoutedEventArgs e)
     {
         bool preferRelay = UseRelayMenuItem.IsChecked;
         UseRelayMenuItem.IsChecked = IsUsingVideoRelay;
-        if (_isClosed || _remoteSessionEnded || _relaySwitchPending) return;
+        if (_isClosed || _remoteSessionEnded || _relaySwitchPending || IsLanVideo) return;
 
         _relaySwitchPending = true;
         UseRelayMenuItem.IsEnabled = false;
@@ -407,7 +495,7 @@ public sealed partial class RemoteSessionWindow : Window
                 for (int attempt = 0; attempt < 12 && state != 4; ++attempt)
                 {
                     await Task.Delay(250);
-                    if (_isClosed || _remoteSessionEnded) return;
+                    if (_isClosed || _remoteSessionEnded || IsLanVideo) return;
                     state = NativeMethods.Osmium_SetTransportRelayPreference(_launchArgs.Transport, 1);
                 }
                 applied = state == 4;
@@ -436,8 +524,7 @@ public sealed partial class RemoteSessionWindow : Window
             _relaySwitchPending = false;
             if (!_isClosed && !_remoteSessionEnded)
             {
-                UseRelayMenuItem.IsChecked = IsUsingVideoRelay;
-                UseRelayMenuItem.IsEnabled = true;
+                UpdateRelayMenuItems();
                 UseRelayMenuItem.Text = LocalizationService.GetString("Session_UseRelay");
                 if (preferRelay)
                     ShowTopToast(LocalizationService.GetString(applied ? "Session_RelaySwitched" : "Session_RelaySwitchFailed"));
@@ -555,6 +642,7 @@ public sealed partial class RemoteSessionWindow : Window
         bool isOurFgNow = _hwnd != IntPtr.Zero && IsSessionWindowForeground(out _);
         if (_isWindowFocused != isOurFgNow)
         {
+            if (!isOurFgNow) RememberClipboardOnDeactivation();
             _isWindowFocused = isOurFgNow;
             SyncKeyboardHookAndCursorCapture();
         }
@@ -704,10 +792,13 @@ public sealed partial class RemoteSessionWindow : Window
             string peerEp = !string.IsNullOrWhiteSpace(s.PeerEndpoint) ? s.PeerEndpoint : _launchArgs.ActiveEndpoint;
             sb.AppendLine(LocalizationService.Format("Session_DbgLinePeerFmt", peerEp));
         }
-        AppendRelayDebugLine(sb, "Session_DbgLineAudioRelayFmt", _launchArgs.GetAudioRelayInfo?.Invoke());
-        sb.AppendLine(LocalizationService.Format("Session_DbgLineSigHostFmt", _launchArgs.SignalingServerHost,
-            _launchArgs.SignalingServerIp));
-        sb.AppendLine(LocalizationService.Format("Session_DbgLineSigUriFmt", _launchArgs.SignalingServerUrl));
+        if (!_launchArgs.IsLan)
+        {
+            AppendRelayDebugLine(sb, "Session_DbgLineAudioRelayFmt", _launchArgs.GetAudioRelayInfo?.Invoke());
+            sb.AppendLine(LocalizationService.Format("Session_DbgLineSigHostFmt", _launchArgs.SignalingServerHost,
+                _launchArgs.SignalingServerIp));
+            sb.AppendLine(LocalizationService.Format("Session_DbgLineSigUriFmt", _launchArgs.SignalingServerUrl));
+        }
         sb.AppendLine(LocalizationService.Format("Session_DbgLineNativeFmt", natW, natH));
         sb.AppendLine(LocalizationService.Format("Session_DbgLineStreamFmt", s.VideoWidth, s.VideoHeight));
         sb.AppendLine(LocalizationService.Format("Session_DbgLinePerfFmt", $"{s.Fps:F1}", s.RttMs,
@@ -1329,8 +1420,7 @@ public sealed partial class RemoteSessionWindow : Window
     private void SessionMenuFlyout_Opened(object? sender, object e)
     {
         UpdateNetworkOsdMenu();
-        UseRelayMenuItem.IsChecked = IsUsingVideoRelay;
-        UseRelayMenuItem.IsEnabled = !_relaySwitchPending;
+        UpdateRelayMenuItems();
         ShellAssistanceMenuItem.IsEnabled = PortMapping != null;
         CtrlAltDelMenuItem.Text = LocalizationService.GetString("Session_CtrlAltDel");
         ShellAssistanceMenuItem.Text = LocalizationService.GetString("Shell_MenuAction");

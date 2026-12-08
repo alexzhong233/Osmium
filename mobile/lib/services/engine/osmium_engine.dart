@@ -268,6 +268,12 @@ class OsmiumEngine {
     return b.getTransportRoute(transport);
   }
 
+  double? getTransportLossSample(Pointer<Void>? transport) {
+    if (transport == null || transport == nullptr) return null;
+    final sample = _bindings?.getTransportLossSample?.call(transport);
+    return sample == null || sample < 0 ? null : sample / 100;
+  }
+
   int setTransportRelayPreference(Pointer<Void> transport, bool enabled) {
     return _bindings?.setTransportRelayPreference?.call(transport, enabled ? 1 : 0) ?? 0;
   }
@@ -281,7 +287,12 @@ class OsmiumEngine {
     _bindings?.requestIpv4StandbySwitch?.call(transport, enabled ? 1 : 0);
   }
 
-  ({int probeRound, bool trafficSilent, bool canProbeIpv4}) getDirectStandbyStatus(
+  void setAutomaticRelayFallback(Pointer<Void>? transport, bool enabled) {
+    if (transport == null || transport == nullptr) return;
+    _bindings?.setAutomaticRelayFallback?.call(transport, enabled ? 1 : 0);
+  }
+
+  ({int probeRound, bool trafficSilent, bool canProbeIpv4, bool severeLoss}) getDirectStandbyStatus(
     Pointer<Void>? transport,
   ) {
     final status = transport == null || transport == nullptr
@@ -291,6 +302,7 @@ class OsmiumEngine {
       probeRound: status & 0xffff,
       trafficSilent: status & (1 << 16) != 0,
       canProbeIpv4: status & (1 << 17) != 0,
+      severeLoss: status & (1 << 18) != 0,
     );
   }
 

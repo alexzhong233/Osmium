@@ -110,10 +110,10 @@ public sealed partial class MainWindow : Window
     }
 
     private async Task<bool> ConfirmIncomingInSeparateWindowAsync(string title, string message,
-        CancellationToken cancellation)
+        CancellationToken cancellation, string? affirmative = null)
     {
         var answer = new TaskCompletionSource<bool>(TaskCreationOptions.RunContinuationsAsynchronously);
-        var allow = new Button { Content = LocalizationService.GetString("Dialog_Allow") };
+        var allow = new Button { Content = affirmative ?? LocalizationService.GetString("Dialog_Allow") };
         var deny = new Button { Content = LocalizationService.GetString("Dialog_Deny") };
         allow.Click += (_, _) => answer.TrySetResult(!cancellation.IsCancellationRequested);
         deny.Click += (_, _) => answer.TrySetResult(false);
@@ -150,7 +150,7 @@ public sealed partial class MainWindow : Window
                 presenter.IsMinimizable = false;
             }
 
-            WindowManagerHelper.ResizeWithDpi(prompt.AppWindow, prompt, 460, 250);
+            WindowManagerHelper.ResizeWithDpi(prompt.AppWindow, prompt, 460, affirmative == null ? 250 : 330);
             WindowManagerHelper.CenterWindowOnScreen(prompt.AppWindow);
             if (!cancellation.IsCancellationRequested) prompt.Activate();
             return await answer.Task;
@@ -277,8 +277,10 @@ public sealed partial class MainWindow : Window
         "QuickLaunch" => 3,
         "GamepadMapper" => 4,
         "PortMapping" => 5,
-        "Account" => 6,
-        "Settings" => 7,
+        "LanDevices" => 6,
+        var t when t.StartsWith("LanDevice:", StringComparison.Ordinal) => 7,
+        "Account" => 8,
+        "Settings" => 9,
         _ => -1
     };
 
@@ -295,6 +297,8 @@ public sealed partial class MainWindow : Window
             "QuickLaunch" => typeof(QuickLaunchPage),
             "GamepadMapper" => typeof(GamepadMapperPage),
             "PortMapping" => typeof(PortMappingPage),
+            "LanDevices" => typeof(LanDevicesPage),
+            var t when t.StartsWith("LanDevice:", StringComparison.Ordinal) => typeof(LanDevicesPage),
             "Account" => typeof(AccountPage),
             "Settings" => typeof(SettingsPage),
             _ => null
@@ -315,6 +319,10 @@ public sealed partial class MainWindow : Window
         else if (tag.StartsWith("PeerDevice:", StringComparison.Ordinal))
         {
             parameter = tag["PeerDevice:".Length..];
+        }
+        else if (tag.StartsWith("LanDevice:", StringComparison.Ordinal))
+        {
+            parameter = tag["LanDevice:".Length..];
         }
 
         int targetIndex = GetNavPageIndex(tag);

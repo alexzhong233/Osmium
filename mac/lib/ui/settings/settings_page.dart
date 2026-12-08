@@ -624,16 +624,27 @@ class _SettingsPageState extends ConsumerState<SettingsPage> {
                           ? () async {
                               final ok = await _platform
                                   .openHostPermissionSettings(permission);
-                              if (!ok && mounted) {
+                              if (!mounted) return;
+                              setState(() {
+                                _hostPermissions =
+                                    _platform.hostPermissionStatus();
+                              });
+                              if (!ok) {
                                 OsmiumToast.show(context, '无法打开系统设置');
                               }
                             }
                           : null,
-                      child: const Text('系统设置'),
+                      child: Text(
+                        snapshot.data?[permission] == true ? '系统设置' : '去授权',
+                      ),
                     ),
                   ],
                 ),
               ),
+            _Row(
+              title: '列表中找不到 Osmium？',
+              caption: '点击权限列表下方的 + 添加应用；屏幕录制授权后需要重新启动 Osmium 才会生效。',
+            ),
           ],
         ),
       ),

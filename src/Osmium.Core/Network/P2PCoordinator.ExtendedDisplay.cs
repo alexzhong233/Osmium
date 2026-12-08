@@ -592,6 +592,7 @@ public sealed partial class P2PCoordinator : IDisposable
 
                 async Task<bool> SwitchToRelayAsync()
                 {
+                    if (NativeMethods.Osmium_GetTransportRoute(transport) == 1) return false;
                     try
                     {
                         if (string.IsNullOrWhiteSpace(bridge.RelayToken) && !relayFallbackTcs.Task.IsCompleted)
@@ -660,7 +661,7 @@ public sealed partial class P2PCoordinator : IDisposable
                 int hostAuthTimeoutMs = transportRoute == 4 ? 12000 : (relayFallbackTcs.Task.IsCompleted ? 2500 : 5500);
                 int authOk = NativeMethods.Osmium_WaitClientAuthHost(
                     transport, tempTag, emptyFixed, 0, hostAuthTimeoutMs, out var negotiatedProfile);
-                if (authOk != 1 && transportRoute != 4 && await SwitchToRelayAsync())
+                if (authOk == 0 && transportRoute is 2 or 3 && await SwitchToRelayAsync())
                 {
                     NativeMethods.Osmium_SetTransportKcpEnabled(transport, 0);
                     authOk = NativeMethods.Osmium_WaitClientAuthHost(
@@ -786,7 +787,7 @@ public sealed partial class P2PCoordinator : IDisposable
                 }
 
                 runtime.HostHandle = hostHandle;
-                if (!relayOnly && hostEncrypt &&
+                if (!relayOnly && hostEncrypt && transportRoute != 1 &&
                     _settings.Settings.ConnectionMode != RemoteConnectionMode.DirectOnly)
                 {
                     runtime.RelayRecovery = new DirectRelayRecovery(_signaling, _log, args.SessionId,

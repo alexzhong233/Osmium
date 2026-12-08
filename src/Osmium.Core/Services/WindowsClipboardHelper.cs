@@ -156,51 +156,10 @@ public static class WindowsClipboardHelper
         }
     }
 
-    public static bool TrySetText(string text, Action<uint>? onBeforeClose = null)
+    public static bool TrySetText(string text, Action<uint>? onBeforeClose = null, uint? expectedSequence = null)
     {
-        text ??= string.Empty;
-        if (!TryOpenClipboardWithRetry()) return false;
-        try
-        {
-            if (!EmptyClipboard()) return false;
-
-            byte[] bytes = Encoding.Unicode.GetBytes(text + "\0");
-            IntPtr hGlobal = GlobalAlloc(GmemMoveable | GmemZeroInit, (UIntPtr)bytes.Length);
-            if (hGlobal == IntPtr.Zero) return false;
-
-            IntPtr ptr = GlobalLock(hGlobal);
-            if (ptr == IntPtr.Zero)
-            {
-                GlobalFree(hGlobal);
-                return false;
-            }
-
-            try
-            {
-                Marshal.Copy(bytes, 0, ptr, bytes.Length);
-            }
-            finally
-            {
-                GlobalUnlock(hGlobal);
-            }
-
-            if (SetClipboardData(CfUnicodeText, hGlobal) == IntPtr.Zero)
-            {
-                GlobalFree(hGlobal);
-                return false;
-            }
-
-            onBeforeClose?.Invoke(PInvoke.GetClipboardSequenceNumber());
-            return true;
-        }
-        catch
-        {
-            return false;
-        }
-        finally
-        {
-            CloseClipboard();
-        }
+        byte[] bytes = Encoding.Unicode.GetBytes((text ?? string.Empty) + "\0");
+        return SetClipboardFormats(CfUnicodeText, bytes, onBeforeClose, expectedSequence).HasValue;
     }
 
     public static bool TryReadDib(int maxRawBytes, out byte[] dibBytes)
@@ -242,37 +201,15 @@ public static class WindowsClipboardHelper
         return pngBytes != null && TryConvertPngToDib(pngBytes, cap, out dibBytes);
     }
 
-    public static bool TrySetDib(byte[] dibBytes, Action<uint>? onBeforeClose = null)
+    public static bool TrySetDib(byte[] dibBytes, Action<uint>? onBeforeClose = null, uint? expectedSequence = null)
     {
         if (dibBytes == null || dibBytes.Length < 40) return false;
 
-
-        TryConvertDibToPng(dibBytes, out byte[]? pngBytes);
         uint headerSize = BinaryPrimitives.ReadUInt32LittleEndian(dibBytes);
         uint primaryDibFormat = headerSize == 124 ? CfDibV5 : CfDib;
 
-        if (!TryOpenClipboardWithRetry()) return false;
-        try
-        {
-            if (!EmptyClipboard()) return false;
-            if (!TryWriteFormatLocked(primaryDibFormat, dibBytes)) return false;
-
-            if (CfPng != 0 && pngBytes != null && pngBytes.Length >= 8)
-            {
-                TryWriteFormatLocked(CfPng, pngBytes);
-            }
-
-            onBeforeClose?.Invoke(PInvoke.GetClipboardSequenceNumber());
-            return true;
-        }
-        catch
-        {
-            return false;
-        }
-        finally
-        {
-            CloseClipboard();
-        }
+        TryConvertDibToPng(dibBytes, out byte[]? pngBytes);
+        return SetClipboardFormats(primaryDibFormat, dibBytes, onBeforeClose, expectedSequence, CfPng, pngBytes).HasValue;
     }
 
     private static bool TryReadFormatLocked(uint format, int maxBytes, out byte[] data)
@@ -299,34 +236,72 @@ public static class WindowsClipboardHelper
         }
     }
 
-    private static bool TryWriteFormatLocked(uint format, byte[] data)
+    private static IntPtr AllocateClipboardData(byte[] data)
     {
         IntPtr hGlobal = GlobalAlloc(GmemMoveable | GmemZeroInit, (UIntPtr)data.Length);
-        if (hGlobal == IntPtr.Zero) return false;
+        if (hGlobal == IntPtr.Zero) return IntPtr.Zero;
 
         IntPtr ptr = GlobalLock(hGlobal);
         if (ptr == IntPtr.Zero)
         {
             GlobalFree(hGlobal);
-            return false;
+            return IntPtr.Zero;
         }
 
+        bool copied = false;
         try
         {
             Marshal.Copy(data, 0, ptr, data.Length);
+            copied = true;
+            return hGlobal;
         }
         finally
         {
             GlobalUnlock(hGlobal);
+            if (!copied) GlobalFree(hGlobal);
         }
+    }
 
-        if (SetClipboardData(format, hGlobal) == IntPtr.Zero)
+    private static uint? SetClipboardFormats(uint format, byte[] data, Action<uint>? onBeforeClose,
+        uint? expectedSequence, uint extraFormat = 0, byte[]? extraData = null)
+    {
+        IntPtr primary = IntPtr.Zero;
+        IntPtr extra = IntPtr.Zero;
+        try
         {
-            GlobalFree(hGlobal);
-            return false;
-        }
+            primary = AllocateClipboardData(data);
+            if (primary == IntPtr.Zero) return null;
+            if (extraFormat != 0 && extraData is { Length: > 0 })
+                extra = AllocateClipboardData(extraData);
 
-        return true;
+            if (!TryOpenClipboardForWrite(out IntPtr owner)) return null;
+            try
+            {
+                if (expectedSequence is uint expected && GetSequenceNumber() != expected) return null;
+                if (!EmptyClipboard() || SetClipboardData(format, primary) == IntPtr.Zero) return null;
+                primary = IntPtr.Zero;
+                if (extra != IntPtr.Zero && SetClipboardData(extraFormat, extra) != IntPtr.Zero)
+                    extra = IntPtr.Zero;
+
+                uint sequence = GetSequenceNumber();
+                onBeforeClose?.Invoke(sequence);
+                return sequence;
+            }
+            finally
+            {
+                CloseClipboard();
+                DestroyWindow(owner);
+            }
+        }
+        catch
+        {
+            return null;
+        }
+        finally
+        {
+            if (primary != IntPtr.Zero) GlobalFree(primary);
+            if (extra != IntPtr.Zero) GlobalFree(extra);
+        }
     }
 
     public static byte[]? BuildBmpFromDib(byte[] dibBytes)
@@ -484,6 +459,8 @@ public static class WindowsClipboardHelper
         sequence = 0;
         if (!IsClipboardFormatAvailable(CfHDrop)) return false;
         if (!TryOpenClipboardWithRetry()) return false;
+        List<string> result;
+        uint capturedSequence;
         try
         {
             IntPtr hDrop = GetClipboardData(CfHDrop);
@@ -492,7 +469,7 @@ public static class WindowsClipboardHelper
             uint count = DragQueryFileW(hDrop, 0xFFFFFFFF, null, 0);
             if (count == 0 || count > 4096) return false;
 
-            var result = new List<string>((int)count);
+            result = new List<string>((int)count);
             for (uint i = 0; i < count; i++)
             {
                 uint charLen = DragQueryFileW(hDrop, i, null, 0);
@@ -500,18 +477,11 @@ public static class WindowsClipboardHelper
                 var sb = new StringBuilder((int)charLen + 2);
                 if (DragQueryFileW(hDrop, i, sb, (uint)sb.Capacity) > 0)
                 {
-                    string p = sb.ToString();
-                    if (File.Exists(p) || Directory.Exists(p))
-                    {
-                        result.Add(p);
-                    }
+                    result.Add(sb.ToString());
                 }
             }
 
-            if (result.Count == 0) return false;
-            paths = result;
-            sequence = PInvoke.GetClipboardSequenceNumber();
-            return true;
+            capturedSequence = GetSequenceNumber();
         }
         catch
         {
@@ -521,32 +491,27 @@ public static class WindowsClipboardHelper
         {
             CloseClipboard();
         }
+
+        result.RemoveAll(path => !File.Exists(path) && !Directory.Exists(path));
+        if (result.Count == 0) return false;
+        paths = result;
+        sequence = capturedSequence;
+        return true;
     }
 
-    internal static uint? SetFileOffer(Action<uint> onBeforeClose)
-    {
-        if (CfOsmiumFileOffer == 0 || !TryOpenClipboardForWrite(out IntPtr owner)) return null;
-        try
-        {
-            if (!EmptyClipboard() || !TryWriteFormatLocked(CfOsmiumFileOffer, [1])) return null;
-            uint sequence = PInvoke.GetClipboardSequenceNumber();
-            onBeforeClose(sequence);
-            return sequence;
-        }
-        finally
-        {
-            CloseClipboard();
-            DestroyWindow(owner);
-        }
-    }
+    internal static uint? SetFileOffer(Action<uint> onBeforeClose, uint expectedSequence) =>
+        CfOsmiumFileOffer == 0 ? null : SetClipboardFormats(CfOsmiumFileOffer, [1], onBeforeClose, expectedSequence);
+
+    internal static bool IsCurrentFileOffer(uint sequence) =>
+        CfOsmiumFileOffer != 0 && GetSequenceNumber() == sequence && IsClipboardFormatAvailable(CfOsmiumFileOffer);
 
     internal static void ClearFileOffer(uint sequence, Action<uint> onBeforeClose)
     {
         if (!TryOpenClipboardForWrite(out IntPtr owner)) return;
         try
         {
-            if (PInvoke.GetClipboardSequenceNumber() == sequence && EmptyClipboard())
-                onBeforeClose(PInvoke.GetClipboardSequenceNumber());
+            if (IsCurrentFileOffer(sequence) && EmptyClipboard())
+                onBeforeClose(GetSequenceNumber());
         }
         finally
         {
@@ -582,89 +547,14 @@ public static class WindowsClipboardHelper
 
         byte[] pathBytes = Encoding.Unicode.GetBytes(sb.ToString());
         int dropFilesSize = Marshal.SizeOf<DropFilesStruct>();
-        int totalBytes = dropFilesSize + pathBytes.Length;
-
-        if (!TryOpenClipboardForWrite(out IntPtr owner)) return false;
-        try
-        {
-            if (expectedSequence.HasValue && PInvoke.GetClipboardSequenceNumber() != expectedSequence.Value) return false;
-            if (!EmptyClipboard()) return false;
-
-            IntPtr hDrop = GlobalAlloc(GmemMoveable | GmemZeroInit, (UIntPtr)totalBytes);
-            if (hDrop == IntPtr.Zero) return false;
-
-            IntPtr dropPtr = GlobalLock(hDrop);
-            if (dropPtr == IntPtr.Zero)
-            {
-                GlobalFree(hDrop);
-                return false;
-            }
-
-            try
-            {
-                var df = new DropFilesStruct
-                {
-                    PFiles = (uint)dropFilesSize,
-                    PtX = 0,
-                    PtY = 0,
-                    FNc = 0,
-                    FWide = 1
-                };
-                Marshal.StructureToPtr(df, dropPtr, fDeleteOld: false);
-                Marshal.Copy(pathBytes, 0, IntPtr.Add(dropPtr, dropFilesSize), pathBytes.Length);
-            }
-            finally
-            {
-                GlobalUnlock(hDrop);
-            }
-
-            if (SetClipboardData(CfHDrop, hDrop) == IntPtr.Zero)
-            {
-                GlobalFree(hDrop);
-                return false;
-            }
-
-            if (CfPreferredDropEffect != 0)
-            {
-                IntPtr hEffect = GlobalAlloc(GmemMoveable | GmemZeroInit, (UIntPtr)4);
-                if (hEffect != IntPtr.Zero)
-                {
-                    IntPtr effPtr = GlobalLock(hEffect);
-                    if (effPtr != IntPtr.Zero)
-                    {
-                        try
-                        {
-                            Marshal.WriteInt32(effPtr, unchecked((int)DropEffectCopy));
-                        }
-                        finally
-                        {
-                            GlobalUnlock(hEffect);
-                        }
-
-                        if (SetClipboardData(CfPreferredDropEffect, hEffect) == IntPtr.Zero)
-                        {
-                            GlobalFree(hEffect);
-                        }
-                    }
-                    else
-                    {
-                        GlobalFree(hEffect);
-                    }
-                }
-            }
-
-            onBeforeClose?.Invoke(PInvoke.GetClipboardSequenceNumber());
-            return true;
-        }
-        catch
-        {
-            return false;
-        }
-        finally
-        {
-            CloseClipboard();
-            DestroyWindow(owner);
-        }
+        var dropData = new byte[dropFilesSize + pathBytes.Length];
+        var header = new DropFilesStruct { PFiles = (uint)dropFilesSize, FWide = 1 };
+        MemoryMarshal.Write(dropData, in header);
+        pathBytes.CopyTo(dropData, dropFilesSize);
+        var dropEffect = new byte[sizeof(uint)];
+        BinaryPrimitives.WriteUInt32LittleEndian(dropEffect, DropEffectCopy);
+        return SetClipboardFormats(CfHDrop, dropData, onBeforeClose, expectedSequence,
+            CfPreferredDropEffect, dropEffect).HasValue;
     }
 
     public static byte[] CompressDib(byte[] dibBytes)

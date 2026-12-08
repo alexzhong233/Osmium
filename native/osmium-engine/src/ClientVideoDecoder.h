@@ -94,6 +94,8 @@ namespace osmium
             size_t len,
             const OsmiumClientStats& statsSnapshot,
             double& outDecodeMs,
+            bool& outVideoFailure,
+            bool& outPresented,
             bool forceImmediatePresent = false);
 
         void UpdateOverlayStats(const OsmiumClientStats& statsSnapshot);
@@ -139,7 +141,7 @@ namespace osmium
         bool CreateD3DDeviceForCandidate(const RenderDeviceCandidate& cand, bool requireVideoSupport);
         void ResetD3DDeviceResources();
         bool InitD3D11Hwnd(HWND hwnd);
-        bool InitD3D11Composition(IUnknown* panelUnk, bool hdr);
+        bool InitD3D11Composition(IUnknown* panelUnk);
         bool TryOpenHwDecoderOnDevice(const AVCodec* decoder, ID3D11Device* dev, ID3D11DeviceContext* ctx,
                                       int width, int height);
         bool InitVideoProcessor(int srcW, int srcH, DXGI_FORMAT srcFmt, bool srcHdr, bool outputHdr,
@@ -163,7 +165,6 @@ namespace osmium
         void DrawOverlay(const OsmiumClientStats& stats);
         void ResizeSwapChainIfNeeded(bool srcHdr);
         void RefreshClientHdrState(bool force = false);
-        void ApplySwapChainHdrMetadata(bool enableHdrMeta);
 
         static enum AVPixelFormat GetHwFormat(AVCodecContext* ctx, const enum AVPixelFormat* pixFmts);
 

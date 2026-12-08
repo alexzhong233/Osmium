@@ -160,6 +160,15 @@
                                    TextWrapping="NoWrap" />
                     </NavigationViewItem.Content>
                 </NavigationViewItem>
+                <NavigationViewItemHeader x:Name="NavHeaderLan" />
+                <NavigationViewItem x:Name="NavLanItem" Tag="LanDevices">
+                    <NavigationViewItem.Icon>
+                        <SymbolIcon Symbol="Add" />
+                    </NavigationViewItem.Icon>
+                    <NavigationViewItem.Content>
+                        <TextBlock x:Name="NavLanText" FontFamily="{StaticResource AppGlobalFont}" />
+                    </NavigationViewItem.Content>
+                </NavigationViewItem>
             </NavigationView.MenuItems>
 
             <NavigationView.FooterMenuItems>
@@ -213,6 +222,8 @@
                 </Frame>
             </Grid>
         </NavigationView>
+
+        <Border x:Name="LaunchSplashHost" Grid.RowSpan="2" />
 
         <Grid x:Name="RemoteLockOverlay"
               Grid.Row="0"

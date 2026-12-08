@@ -258,6 +258,11 @@
                                           MinWidth="240" MaxWidth="360" SelectionChanged="HostSettingChanged" />
                             </controls:SettingsRowCard>
 
+                            <controls:SettingsRowCard x:Name="RowHostDisplayBehavior" Glyph="&#xF35A;">
+                                <ComboBox x:Name="HostDisplayBehaviorCombo" Style="{StaticResource OsmiumRowComboBoxStyle}"
+                                          MinWidth="240" MaxWidth="360" SelectionChanged="HostDisplayBehaviorCombo_SelectionChanged" />
+                            </controls:SettingsRowCard>
+
                             <Border Style="{StaticResource OsmiumGroupedCardContainerStyle}">
                                 <StackPanel>
                                     <controls:SettingsRowCard x:Name="RowHostMaxRes" IsGrouped="True" Glyph="&#xF66F;">
@@ -306,6 +311,15 @@
                                             </controls:SettingsRowCard.FooterContent>
                                         </controls:SettingsRowCard>
                                     </StackPanel>
+
+                                    <Border Style="{StaticResource OsmiumHorizontalDividerStyle}" />
+
+                                    <controls:SettingsRowCard x:Name="RowHostFixedFrameRate" IsGrouped="True"
+                                                              ShowIcon="False">
+                                        <ToggleSwitch x:Name="HostFixedFrameRateSwitch"
+                                                      Style="{StaticResource OsmiumCompactToggleStyle}"
+                                                      Toggled="HostFixedFrameRateSwitch_Toggled" />
+                                    </controls:SettingsRowCard>
                                 </StackPanel>
                             </Border>
 

@@ -28,9 +28,15 @@ if (Test-Path -LiteralPath $osmiumUpdaterOutput) {
     }
     Remove-Item -LiteralPath $osmiumUpdaterResolved -Recurse -Force -ErrorAction Stop
 }
-dotnet publish $osmiumUpdaterProject -c $Configuration -r $Runtime --self-contained true -o $osmiumUpdaterOutput
-if ($LASTEXITCODE -ne 0 -or !(Test-Path -LiteralPath (Join-Path $osmiumUpdaterOutput 'Osmium.Updater.exe'))) {
-    throw 'The standalone updater did not publish successfully.'
+Push-Location -LiteralPath (Split-Path -Parent $PSScriptRoot)
+try {
+    dotnet publish $osmiumUpdaterProject -c $Configuration -r $Runtime --self-contained true -o $osmiumUpdaterOutput
+    if ($LASTEXITCODE -ne 0 -or !(Test-Path -LiteralPath (Join-Path $osmiumUpdaterOutput 'Osmium.Updater.exe'))) {
+        throw 'The standalone updater did not publish successfully.'
+    }
+}
+finally {
+    Pop-Location
 }
 
 $osmiumUpdateFiles = @(Get-ChildItem -LiteralPath $osmiumUpdateApp -File -Recurse | ForEach-Object {

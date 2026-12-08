@@ -346,6 +346,7 @@ public sealed partial class RemoteSessionWindow : Window
             ResetLowLevelModifierState();
             ReleaseSessionKeyboard();
         }
+        UpdateSystemKeyboardCapture();
     }
 
     private void RemoteSessionWindow_Closed(object sender, WindowEventArgs args)

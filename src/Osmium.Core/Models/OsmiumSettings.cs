@@ -18,6 +18,14 @@ public enum HardwarePreference
     ForceSoftware = 2
 }
 
+public enum HostDisplayBehavior
+{
+    Unchanged = 0,
+    Extend = 1,
+    Primary = 2,
+    Only = 3
+}
+
 public enum StreamWindowMode
 {
     Fullscreen = 0,
@@ -100,6 +108,13 @@ public enum OsdDetailLevel
     Compact = 0,
     Standard = 1,
     Detailed = 2
+}
+
+public enum NetworkOsdSize
+{
+    Small,
+    Medium,
+    Large
 }
 
 public enum RemoteMouseMode
@@ -398,6 +413,8 @@ public sealed class OsmiumSettings
         set;
     } = 0;
 
+    public HostDisplayBehavior HostDisplayBehavior { get; set; }
+
     public int HostMaxWidth
     {
         get;
@@ -411,6 +428,12 @@ public sealed class OsmiumSettings
     } = 0;
 
     public bool HostLimitVideoRates
+    {
+        get;
+        set;
+    }
+
+    public bool HostFixedFrameRate
     {
         get;
         set;
@@ -614,6 +637,10 @@ public sealed class OsmiumSettings
         set;
     } = OsdDetailLevel.Standard;
 
+    public bool ShowNetworkOsd { get; set; }
+
+    public NetworkOsdSize NetworkOsdSize { get; set; } = NetworkOsdSize.Medium;
+
     public int ClientScalePercent
     {
         get;
@@ -690,7 +717,7 @@ public sealed class OsmiumSettings
     {
         get;
         set;
-    } = CaptureSysKeysMode.FullscreenOnly;
+    } = CaptureSysKeysMode.Always;
 
     public bool MultiController
     {

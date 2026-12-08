@@ -13,6 +13,11 @@ namespace Osmium.App.Views;
 
 public sealed partial class RemoteSessionWindow
 {
+    private const uint KeyboardHookExtended = 0x01;
+    private const uint KeyboardHookInjected = 0x10;
+    private const uint AltGrSyntheticControlScan = 0x21D;
+    private const ushort PrintScreenVirtualKey = 0x2C;
+
     private enum KeyboardSource { Raw, Hook, Window }
 
     private readonly record struct PressedKey(ushort Scan, ushort Vk, KeyboardSource Source);
@@ -27,6 +32,7 @@ public sealed partial class RemoteSessionWindow
     private bool _preferVirtualKeyboard;
     private bool? _sentVirtualKeyboardPreference;
     private bool _keyboardForwarding;
+    private bool _captureKeyboardWithHook;
     private bool _keyboardTouched;
     private bool _llLeftWinDown;
     private bool _llRightWinDown;
@@ -49,7 +55,9 @@ public sealed partial class RemoteSessionWindow
     private static ushort NormalizeKeyboardScan(ushort vk, ushort scan) => vk switch
     {
         0x13 => 0xE145,
-        0x2C => 0xE037,
+        PrintScreenVirtualKey => 0xE037,
+        0x5B => 0xE05B,
+        0x5C => 0xE05C,
         0x90 => 0xE045,
         _ => (scan & 0xff) == 0 ? (ushort)0 : scan
     };
@@ -101,9 +109,20 @@ public sealed partial class RemoteSessionWindow
             NativeMethods.Osmium_ClientResetKeyboard(_clientHandle);
     }
 
+    private void UpdateSystemKeyboardCapture()
+    {
+        bool capture = _llKeyHook != IntPtr.Zero && CaptureSystemKeys;
+        if (_captureKeyboardWithHook == capture) return;
+        _captureKeyboardWithHook = capture;
+        ReleaseSessionKeyboard();
+    }
+
+    private bool IsWindowsKeyDown() => _llLeftWinDown || _llRightWinDown ||
+                                       GetAsyncKeyState(0x5B) < 0 || GetAsyncKeyState(0x5C) < 0;
+
     private bool UsesSystemShortcut(ushort vk)
     {
-        if (vk is 0x5B or 0x5C || _llLeftWinDown || _llRightWinDown) return true;
+        if (vk is 0x5B or 0x5C || IsWindowsKeyDown()) return true;
         if (vk is not (0x09 or 0x1B or 0x20 or 0x73)) return false;
         bool leftCtrl = _llLCtrlDown || (GetAsyncKeyState(0xA2) & 0x8000) != 0;
         bool rightAlt = _llRAltDown || (GetAsyncKeyState(0xA5) & 0x8000) != 0;
@@ -112,8 +131,9 @@ public sealed partial class RemoteSessionWindow
             (vk == 0x1B && (leftCtrl || _llRCtrlDown || (GetAsyncKeyState(0xA3) & 0x8000) != 0));
     }
 
-    private bool IsLocalSessionShortcut(ushort vk) => (VirtualKey)vk is VirtualKey.M or VirtualKey.Q or VirtualKey.F or VirtualKey.O &&
-                                                       AreTripleShortcutModifiersDown();
+    private bool IsLocalSessionShortcut(ushort vk) =>
+        (VirtualKey)vk is VirtualKey.M or VirtualKey.Q or VirtualKey.F or VirtualKey.O &&
+        AreTripleShortcutModifiersDown() && !IsWindowsKeyDown();
 
     private void RunKeyboardShortcut(ushort vk)
     {
@@ -146,34 +166,52 @@ public sealed partial class RemoteSessionWindow
         if (!down && message is not (WmKeyUp or WmSysKeyUp)) return CallNextHookEx(_llKeyHook, nCode, wParam, lParam);
 
         var input = Marshal.PtrToStructure<KbdLlHookStruct>(lParam);
-        ushort vk = (ushort)input.VkCode;
-        ushort scan = NormalizeKeyboardScan(vk, (ushort)((input.ScanCode & 0xff) | ((input.Flags & 1) != 0 ? 0xE000u : 0u)));
+        if ((input.Flags & KeyboardHookInjected) != 0 || input.VkCode is 0 or >= 255)
+            return CallNextHookEx(_llKeyHook, nCode, wParam, lParam);
+
+        bool canForward = CanForwardKeyboard && !IsTextInputFocused();
+        bool capture = _captureKeyboardWithHook && canForward;
+        if (input.ScanCode == AltGrSyntheticControlScan && capture) return new IntPtr(1);
+
+        bool extended = (input.Flags & KeyboardHookExtended) != 0;
+        ushort code = (ushort)(input.ScanCode & 0xff);
+        ushort vk = ResolveExactVk((ushort)input.VkCode, code, extended);
+        ushort scan = NormalizeKeyboardScan(vk, (ushort)(code | (extended ? 0xE000 : 0)));
+        if (scan is 0xE02A or 0xE036) return CallNextHookEx(_llKeyHook, nCode, wParam, lParam);
         ushort id = GetKeyboardKeyId(scan, vk);
         TrackLowLevelModifier(vk, down);
 
-        if (!down && _localShortcutKeys.Remove(id))
+        bool owned = _hookKeyboardKeys.Contains(id);
+        if (_localShortcutKeys.Contains(id))
         {
-            _hookKeyboardEdges[(id, false)] = input.Time;
+            if (!down) _localShortcutKeys.Remove(id);
+            _hookKeyboardEdges[(id, down)] = input.Time;
             return new IntPtr(1);
         }
-        if (down && (CanForwardKeyboard || _isCursorCaptured) && IsLocalSessionShortcut(vk))
+        if (down && !owned && (canForward || _isCursorCaptured) && !_pressedKeyboardKeys.ContainsKey(id) &&
+            IsLocalSessionShortcut(vk))
         {
             _hookKeyboardEdges[(id, true)] = input.Time;
-            if (_localShortcutKeys.Add(id))
-            {
-                if ((VirtualKey)vk == VirtualKey.M && _isCursorCaptured) ClipCursor(IntPtr.Zero);
-                DispatcherQueue.TryEnqueue(() => RunKeyboardShortcut(vk));
-            }
+            _localShortcutKeys.Add(id);
+            if ((VirtualKey)vk == VirtualKey.M && _isCursorCaptured) ClipCursor(IntPtr.Zero);
+            DispatcherQueue.TryEnqueue(() => RunKeyboardShortcut(vk));
             return new IntPtr(1);
         }
 
-        bool owned = _hookKeyboardKeys.Contains(id);
-        if (owned || (down && CanForwardKeyboard && CaptureSystemKeys && UsesSystemShortcut(vk)))
+        if (owned || (capture && (down || vk == PrintScreenVirtualKey)))
         {
             _hookKeyboardEdges[(id, down)] = input.Time;
-            if (down) _hookKeyboardKeys.Add(id);
-            else _hookKeyboardKeys.Remove(id);
-            ForwardKeyboardEdge(scan, vk, down, KeyboardSource.Hook);
+            if (down)
+            {
+                _hookKeyboardKeys.Add(id);
+                if (capture) ForwardKeyboardEdge(scan, vk, down: true, KeyboardSource.Hook);
+            }
+            else
+            {
+                _hookKeyboardKeys.Remove(id);
+                if (!owned) ForwardKeyboardEdge(scan, vk, down: true, KeyboardSource.Hook);
+                ForwardKeyboardEdge(scan, vk, down: false, KeyboardSource.Hook);
+            }
             return new IntPtr(1);
         }
         return CallNextHookEx(_llKeyHook, nCode, wParam, lParam);
@@ -204,6 +242,7 @@ public sealed partial class RemoteSessionWindow
             ReleaseSessionKeyboard();
             return;
         }
+        if (_captureKeyboardWithHook) return;
         if (!RouteUnhookedShortcut(id, vk, down) && (!down || !UsesSystemShortcut(vk)))
             ForwardKeyboardEdge(scan, vk, down, KeyboardSource.Raw);
     }
@@ -211,6 +250,7 @@ public sealed partial class RemoteSessionWindow
     private void RouteWindowKeyboardEvent(KeyRoutedEventArgs e, bool down)
     {
         if (!CanForwardKeyboard || IsTextInputFocused()) return;
+        if (_captureKeyboardWithHook) return;
         ushort code = (ushort)e.KeyStatus.ScanCode;
         bool extended = e.KeyStatus.IsExtendedKey;
         ushort vk = ResolveExactVk((ushort)e.Key, code, extended);

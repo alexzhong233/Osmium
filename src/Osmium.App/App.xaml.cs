@@ -93,6 +93,7 @@ public partial class App : Application
         Engine = new EngineService();
         try
         {
+            if (StartupWindowsUpdate.HasSignedUpdater) Engine.Signaling.RemoteUpdateRequested = QueueRemoteUpdate;
             Engine.Initialize();
         }
         catch (Exception ex)

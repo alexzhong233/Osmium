@@ -162,10 +162,7 @@
                         </Border>
                     </Grid>
 
-                    <Border Grid.Row="1"
-                            Background="{ThemeResource OsmiumCardBrush}"
-                            BorderBrush="{ThemeResource OsmiumDividerBrush}"
-                            BorderThickness="0,1,0,0">
+                    <Border Grid.Row="1" Background="{ThemeResource OsmiumCardBrush}">
                         <Grid>
                             <Grid.ColumnDefinitions>
                                 <ColumnDefinition Width="*" />

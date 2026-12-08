@@ -92,6 +92,9 @@ public unsafe struct OsmiumVirtualDisplayInfo
 }
 
 [StructLayout(LayoutKind.Sequential, Pack = 8)]
+public readonly record struct OsmiumVirtualDisplayPlacement(int Left, int Top, int Width, int Height);
+
+[StructLayout(LayoutKind.Sequential, Pack = 8)]
 public unsafe struct OsmiumAudioDeviceInfo
 {
     public int Index;
@@ -272,6 +275,13 @@ public struct OsmiumHostStats
 
     [MarshalAs(UnmanagedType.ByValTStr, SizeConst = 64)]
     public string PeerEndpoint;
+}
+
+internal enum OsmiumHostAudioMode
+{
+    Disabled = 0,
+    Mixed = 1,
+    Music = 2
 }
 
 [StructLayout(LayoutKind.Sequential, Pack = 8)]
@@ -480,6 +490,23 @@ public static partial class NativeMethods
 
     [LibraryImport(DllName)]
     [UnmanagedCallConv(CallConvs = [typeof(CallConvCdecl)])]
+    public static partial int Osmium_GetVirtualDisplayPlacement(uint slotId, out OsmiumVirtualDisplayPlacement placement);
+
+    [LibraryImport(DllName)]
+    [UnmanagedCallConv(CallConvs = [typeof(CallConvCdecl)])]
+    public static partial int Osmium_RestoreVirtualDisplayPlacement(uint slotId, in OsmiumVirtualDisplayPlacement placement);
+
+    [LibraryImport(DllName)]
+    [UnmanagedCallConv(CallConvs = [typeof(CallConvCdecl)])]
+    public static partial int Osmium_BeginHostDisplayBehavior(
+        int behavior, int width, int height, int refreshHz, out OsmiumVirtualDisplayInfo outInfo);
+
+    [LibraryImport(DllName)]
+    [UnmanagedCallConv(CallConvs = [typeof(CallConvCdecl)])]
+    public static partial int Osmium_EndHostDisplayBehavior(uint slotId);
+
+    [LibraryImport(DllName)]
+    [UnmanagedCallConv(CallConvs = [typeof(CallConvCdecl)])]
     public static partial int Osmium_RunSystemService();
 
     [LibraryImport(DllName)]
@@ -547,6 +574,14 @@ public static partial class NativeMethods
     [LibraryImport(DllName)]
     [UnmanagedCallConv(CallConvs = [typeof(CallConvCdecl)])]
     public static partial int Osmium_GetTransportRoute(IntPtr transport);
+
+    [LibraryImport(DllName)]
+    [UnmanagedCallConv(CallConvs = [typeof(CallConvCdecl)])]
+    public static partial void Osmium_EnableVideoRecovery(IntPtr transport);
+
+    [LibraryImport(DllName)]
+    [UnmanagedCallConv(CallConvs = [typeof(CallConvCdecl)])]
+    public static partial int Osmium_SetTransportRelayPreference(IntPtr transport, int enabled);
 
     [LibraryImport(DllName)]
     [UnmanagedCallConv(CallConvs = [typeof(CallConvCdecl)])]
@@ -652,12 +687,25 @@ public static partial class NativeMethods
         in OsmiumHostConfig config,
         in OsmiumClientConfig negotiatedClientProfile,
         in OsmiumHostCallbacks callbacks,
-        out IntPtr outHostHandle) =>
-        StartHostSessionBinding.Value(transport, in config, in negotiatedClientProfile, in callbacks, out outHostHandle);
+        out IntPtr outHostHandle,
+        bool fixedFrameRate = false)
+    {
+        int result = StartHostSessionBinding.Value(transport, in config, in negotiatedClientProfile, in callbacks, out outHostHandle);
+        if (result != 0 && outHostHandle != IntPtr.Zero && fixedFrameRate)
+        {
+            try { Osmium_HostSetFixedFrameRate(outHostHandle, 1); }
+            catch (EntryPointNotFoundException) { }
+        }
+        return result;
+    }
 
     [LibraryImport(DllName)]
     [UnmanagedCallConv(CallConvs = [typeof(CallConvCdecl)])]
     public static partial void Osmium_StopHostSession(IntPtr hostHandle);
+
+    [LibraryImport(DllName)]
+    [UnmanagedCallConv(CallConvs = [typeof(CallConvCdecl)])]
+    private static partial void Osmium_HostSetFixedFrameRate(IntPtr hostHandle, int enabled);
 
     [LibraryImport(DllName)]
     [UnmanagedCallConv(CallConvs = [typeof(CallConvCdecl)])]
@@ -713,6 +761,15 @@ public static partial class NativeMethods
     [LibraryImport(DllName)]
     [UnmanagedCallConv(CallConvs = [typeof(CallConvCdecl)])]
     public static partial void Osmium_ClientSwitchDisplay(IntPtr clientHandle, int displayIndex);
+
+    [LibraryImport(DllName)]
+    [UnmanagedCallConv(CallConvs = [typeof(CallConvCdecl)])]
+    public static partial void Osmium_ClientSetSessionVirtualDisplay(
+        IntPtr clientHandle, uint requestId, int width, int height, int refreshRate);
+
+    [LibraryImport(DllName)]
+    [UnmanagedCallConv(CallConvs = [typeof(CallConvCdecl)])]
+    public static partial void Osmium_HostSetSessionVirtualDisplayPermission(IntPtr hostHandle, int allowed);
 
     [LibraryImport(DllName)]
     [UnmanagedCallConv(CallConvs = [typeof(CallConvCdecl)])]

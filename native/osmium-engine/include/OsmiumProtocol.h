@@ -68,6 +68,8 @@ namespace osmium::proto
         InputKeyboardKey = 0x47,
         InputKeyboardState = 0x48,
         ControlKeyboard = 0x49,
+        InputMouseClick = 0x4A,
+        ControlSessionVirtualDisplay = 0x4B,
         KcpSegment = 0x50,
         P2pUpgradeControl = 0x51,
         P2pPathProbe = 0x52
@@ -94,6 +96,9 @@ namespace osmium::proto
 
 
     constexpr uint8_t kPingFlagHasTelemetry = 0x80;
+    constexpr uint32_t kPingMaxLossSteps = 0x3F;
+    constexpr uint32_t kPingLossStepPermille = 2;
+    constexpr uint32_t kPingMaxLossPermille = kPingMaxLossSteps * kPingLossStepPermille;
 
 
     constexpr uint8_t kPeerCapVideoFec = 0x80;
@@ -106,6 +111,7 @@ namespace osmium::proto
     constexpr uint8_t kPeerCapPersistentRoutes = 0x01;
     constexpr uint8_t kLocalPeerCaps = kPeerCapVideoFec | kPeerCapInputStateSync | kPeerCapP2pUpgrade |
         kPeerCapAdaptiveRoute | kPeerCapPersistentRoutes;
+    constexpr uint8_t kP2pUpgradeFlagIpv4Standby = 0x01;
 
     enum class P2pUpgradeOp : uint8_t
     {
@@ -120,6 +126,7 @@ namespace osmium::proto
     constexpr uint8_t kAudioFlagStreamStart = 0x01;
     constexpr uint8_t kAudioFlagSilenceEnd = 0x02;
     constexpr uint8_t kAudioFlagHasPrevRedundant = 0x04;
+    constexpr uint8_t kAudioFlagHasEarlierRedundant = 0x08;
 
     constexpr uint8_t kAudioCodecFlagOpusAudioMode = 0x01;
 
@@ -248,7 +255,7 @@ namespace osmium::proto
         uint16_t sampleCount;
         uint16_t payloadBytes;
         uint16_t redundantBytes;
-        uint16_t reserved2;
+        uint16_t earlierBytes;
     };
 
     struct AudioPingPongPayload
@@ -322,6 +329,16 @@ namespace osmium::proto
         uint16_t pressId;
     };
 
+    struct InputMouseClickPayload
+    {
+        AppPacketHeader hdr;
+        uint8_t button;
+        uint8_t hasPosition;
+        uint16_t reserved;
+        float x;
+        float y;
+    };
+
     struct InputMouseWheelPayload
     {
         AppPacketHeader hdr;
@@ -383,7 +400,8 @@ namespace osmium::proto
         Down = 1,
         Move = 2,
         Up = 3,
-        Cancel = 4
+        Cancel = 4,
+        Tap = 5
     };
 
     constexpr uint8_t kMaxTouchContacts = 10;
@@ -421,6 +439,15 @@ namespace osmium::proto
         int32_t displayIndex;
         int32_t setting;
         int32_t value;
+    };
+
+    struct ControlSessionVirtualDisplayPayload
+    {
+        AppPacketHeader hdr;
+        uint32_t requestId;
+        int32_t width;
+        int32_t height;
+        int32_t refreshRate;
     };
 
     struct ControlVideoParamsPayload
@@ -497,6 +524,17 @@ namespace osmium::proto
 
 #pragma pack(pop)
 
+    constexpr int kMaxAudioOpusBytes = 1080;
+    static_assert(kMaxAudioOpusBytes + sizeof(AudioFrameHeader) + sizeof(EncryptedFrameHeader) + 48 <= 1200);
+
+    inline uint16_t EarlierAudioRepairBytes(const AudioFrameHeader& frame, size_t packetBytes)
+    {
+        if ((frame.hdr.flags & kAudioFlagHasEarlierRedundant) == 0 || frame.redundantBytes == 0)
+            return 0;
+        const auto end = sizeof(AudioFrameHeader) + frame.payloadBytes + frame.redundantBytes;
+        return end <= packetBytes && frame.earlierBytes <= packetBytes - end ? frame.earlierBytes : 0;
+    }
+
     constexpr size_t kMaxVideoChunkPayload = 1240;
     constexpr size_t kMaxLanVideoChunkPayload = 1380;
     constexpr size_t kMaxWanVideoChunkPayload = 1072;
@@ -525,14 +563,17 @@ namespace osmium::proto
         case AppPacketType::InputKeyboardState:
         case AppPacketType::ControlKeyboard:
         case AppPacketType::InputMouseButton:
+        case AppPacketType::InputMouseClick:
         case AppPacketType::InputMouseWheel:
         case AppPacketType::InputUnicodeText:
         case AppPacketType::ControlSwitchDisplay:
         case AppPacketType::ControlDisplaySettings:
+        case AppPacketType::ControlSessionVirtualDisplay:
         case AppPacketType::HostDisplaySettings:
         case AppPacketType::ControlVideoParams:
         case AppPacketType::ControlMouseMode:
         case AppPacketType::ControlTextFocus:
+        case AppPacketType::AudioControl:
         case AppPacketType::ControlVirtualAudio:
         case AppPacketType::ControlSystemAction:
         case AppPacketType::HostTextFocus:

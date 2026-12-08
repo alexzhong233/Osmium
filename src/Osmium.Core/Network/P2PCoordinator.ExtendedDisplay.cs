@@ -30,9 +30,11 @@ public sealed partial class P2PCoordinator : IDisposable
     private sealed class ExtendedDisplayRuntime
     {
         public required ExtendedDisplaySessionInfo Info;
+        public OsmiumVirtualDisplayPlacement? InitialPlacement;
         public IntPtr HostHandle;
         public IntPtr Transport;
         public CloudRelayTransport? Relay;
+        public DirectRelayRecovery? RelayRecovery;
         public OsmiumHostStatsDelegate? StatsCb;
         public OsmiumHostEndedDelegate? EndedCb;
         public OsmiumLogDelegate? LogCb;
@@ -195,6 +197,9 @@ public sealed partial class P2PCoordinator : IDisposable
 
             if (!reply.Accepted)
             {
+                if (IsVersionCompatibilityError(reply.Code, reply.Reason))
+                    return (false, "VERSION_INCOMPATIBLE", GetVersionCompatibilityMessage());
+
                 string reasonCode = !string.IsNullOrWhiteSpace(reply.Reason)
                     ? reply.Reason
                     : (!string.IsNullOrWhiteSpace(reply.Code) ? reply.Code : "DECLINED");
@@ -233,24 +238,56 @@ public sealed partial class P2PCoordinator : IDisposable
 
     public void DisconnectAllExtendedDisplays(bool notifyPeers = true)
     {
-        var keys = _extendedDisplays.Keys.ToList();
-        foreach (string key in keys)
+        var runtimes = new List<ExtendedDisplayRuntime>();
+        foreach (string key in _extendedDisplays.Keys)
         {
-            DisconnectExtendedDisplay(key, notifyPeers, "Host closed");
+            if (_extendedDisplays.TryRemove(key, out var runtime)) runtimes.Add(runtime);
         }
 
-        try
+        foreach (var runtime in runtimes) RememberExtendedDisplayPlacement(runtime);
+        foreach (var runtime in runtimes)
         {
-            NativeMethods.Osmium_UnplugAllVirtualDisplays();
-        }
-        catch
-        {
+            CleanupExtendedDisplayRuntime(runtime, notifyPeers, "Host closed", rememberPlacement: false);
         }
     }
 
-    private void CleanupExtendedDisplayRuntime(ExtendedDisplayRuntime rt, bool notifyPeer, string reason)
+    private void RememberExtendedDisplayPlacement(ExtendedDisplayRuntime runtime)
+    {
+        try
+        {
+            if (NativeMethods.Osmium_GetVirtualDisplayPlacement(runtime.Info.SlotId, out var position) == 0) return;
+            string deviceId = runtime.Info.ClientDeviceId;
+            if (runtime.InitialPlacement != position || _settings.GetExtendedDisplayPlacement(deviceId) == null)
+                _settings.SaveExtendedDisplayPlacement(deviceId, position);
+        }
+        catch (EntryPointNotFoundException)
+        {
+        }
+        catch (Exception ex)
+        {
+            _log.Warn($"Could not save extended display position for {runtime.Info.ClientDeviceId}: {ex.Message}");
+        }
+    }
+
+    private OsmiumVirtualDisplayPlacement? RestoreExtendedDisplayPlacement(string deviceId, uint slotId)
+    {
+        try
+        {
+            if (_settings.GetExtendedDisplayPlacement(deviceId) is { } saved)
+                NativeMethods.Osmium_RestoreVirtualDisplayPlacement(slotId, in saved);
+            return NativeMethods.Osmium_GetVirtualDisplayPlacement(slotId, out var current) != 0 ? current : null;
+        }
+        catch (EntryPointNotFoundException)
+        {
+            return null;
+        }
+    }
+
+    private void CleanupExtendedDisplayRuntime(
+        ExtendedDisplayRuntime rt, bool notifyPeer, string reason, bool rememberPlacement = true)
     {
         if (Interlocked.Exchange(ref rt.CleanedUp, 1) != 0) return;
+        if (rememberPlacement) RememberExtendedDisplayPlacement(rt);
 
         if (rt.HostHandle != IntPtr.Zero)
         {
@@ -268,6 +305,7 @@ public sealed partial class P2PCoordinator : IDisposable
 
         try
         {
+            rt.RelayRecovery?.Dispose();
             rt.Relay?.Dispose();
             rt.Relay = null;
         }
@@ -655,6 +693,7 @@ public sealed partial class P2PCoordinator : IDisposable
                 }
 
                 pluggedVdd = true;
+                var initialPlacement = RestoreExtendedDisplayPlacement(args.ClientDeviceId, vddInfo.SlotId);
                 int displayHz = vddInfo.RefreshRate > 0 ? vddInfo.RefreshRate : reqHz;
 
                 var s = _settings.Settings;
@@ -711,6 +750,7 @@ public sealed partial class P2PCoordinator : IDisposable
                 var runtime = new ExtendedDisplayRuntime
                 {
                     Info = info,
+                    InitialPlacement = initialPlacement,
                     Transport = transport,
                     Relay = hostRelay
                 };
@@ -735,7 +775,8 @@ public sealed partial class P2PCoordinator : IDisposable
                 };
 
                 int started = NativeMethods.Osmium_StartHostSession(
-                    transport, in hostCfg, in negotiatedProfile, in cbs, out IntPtr hostHandle);
+                    transport, in hostCfg, in negotiatedProfile, in cbs, out IntPtr hostHandle,
+                    fixedFrameRate: s.HostFixedFrameRate);
                 if (started == 0 || hostHandle == IntPtr.Zero)
                 {
                     await _signaling.SendConnectRejectAsync(
@@ -745,6 +786,14 @@ public sealed partial class P2PCoordinator : IDisposable
                 }
 
                 runtime.HostHandle = hostHandle;
+                if (!relayOnly && hostEncrypt &&
+                    _settings.Settings.ConnectionMode != RemoteConnectionMode.DirectOnly)
+                {
+                    runtime.RelayRecovery = new DirectRelayRecovery(_signaling, _log, args.SessionId,
+                        SignalingClient.NormalizeServerUrl(s.SignalingServerUrl), sessionToken,
+                        transport, 2, GetEffectiveRelayConnectTimeoutMs(),
+                        hasExistingRelay: () => runtime.Relay?.ConnectionInfo != null);
+                }
                 _extendedDisplays[args.SessionId] = runtime;
                 registeredRuntime = true;
 

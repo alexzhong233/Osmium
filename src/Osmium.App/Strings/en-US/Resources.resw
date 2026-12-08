@@ -110,6 +110,8 @@
   <data name="Host_RowMaxResDesc" xml:space="preserve"><value>Caps the stream encoding size (scales down proportionally; does not change display resolution)</value></data>
   <data name="Host_ResNative" xml:space="preserve"><value>Native Display Resolution</value></data>
   <data name="Host_LimitVideoRates" xml:space="preserve"><value>Limit Remote Frame Rate and Bitrate</value></data>
+  <data name="Host_FixedFrameRate" xml:space="preserve"><value>Fixed Frame Rate</value></data>
+  <data name="Host_FixedFrameRateDesc" xml:space="preserve"><value>Send frames at the target rate even when the screen is unchanged.</value></data>
   <data name="Host_RowMaxFps" xml:space="preserve"><value>Max Frame Rate Cap</value></data>
   <data name="Host_RowMaxBitrate" xml:space="preserve"><value>Max Bitrate Cap</value></data>
   <data name="Host_RowCodec" xml:space="preserve"><value>Preferred Video Codec</value></data>
@@ -183,6 +185,11 @@
   <data name="Set_FpsFollowHost" xml:space="preserve"><value>Follow host refresh rate</value></data>
   <data name="Set_FpsLocalDisplay" xml:space="preserve"><value>Cap at local display refresh rate</value></data>
   <data name="Session_TitlePacketLossFmt" xml:space="preserve"><value>{0:F2}% loss</value></data>
+  <data name="Session_WeakNetworkNotice" xml:space="preserve"><value>Poor network connection. Audio and video may stutter, and input may be delayed.</value></data>
+  <data name="Session_UseRelay" xml:space="preserve"><value>Use relay</value></data>
+  <data name="Session_RelaySwitching" xml:space="preserve"><value>Connecting to a relay</value></data>
+  <data name="Session_RelaySwitched" xml:space="preserve"><value>Using relay</value></data>
+  <data name="Session_RelaySwitchFailed" xml:space="preserve"><value>Could not switch to a relay. Continuing on the current connection.</value></data>
   <data name="Set_CustomBtn" xml:space="preserve"><value>Custom</value></data>
   <data name="Set_CustomResWidth" xml:space="preserve"><value>Width - 256 - 8192</value></data>
   <data name="Set_CustomResHeight" xml:space="preserve"><value>Height - 144 - 4320</value></data>
@@ -299,6 +306,12 @@
   <data name="Layouts_Back" xml:space="preserve"><value>Back to list</value></data>
   <data name="Layouts_Delete" xml:space="preserve"><value>Delete layout</value></data>
   <data name="Layouts_DeletePrompt" xml:space="preserve"><value>Delete this layout from your account?</value></data>
+  <data name="Layouts_Mine" xml:space="preserve"><value>Your listings</value></data>
+  <data name="Layouts_Published" xml:space="preserve"><value>Published</value></data>
+  <data name="Layouts_Rejected" xml:space="preserve"><value>Rejected in review</value></data>
+  <data name="Layouts_DeleteListing" xml:space="preserve"><value>Delete listing</value></data>
+  <data name="Layouts_DeleteListingPrompt" xml:space="preserve"><value>Delete this public submission?</value></data>
+  <data name="Layouts_ListingDeleted" xml:space="preserve"><value>Listing deleted.</value></data>
   <data name="Layouts_Accept" xml:space="preserve"><value>Accept layout</value></data>
   <data name="Layouts_AcceptPrompt" xml:space="preserve"><value>Accept this layout and add it to your account?</value></data>
   <data name="Layouts_Add" xml:space="preserve"><value>Add to my layouts</value></data>
@@ -319,7 +332,7 @@
   <data name="Conn_EncryptionMismatch" xml:space="preserve"><value>Encryption setting mismatch: both host and controller must enable or disable encrypted transport</value></data>
   <data name="Conn_VerifyingAuth" xml:space="preserve"><value>Verifying access code...</value></data>
   <data name="Conn_CheckingVersion" xml:space="preserve"><value>Checking version compatibility with server...</value></data>
-  <data name="Conn_VersionIncompatible" xml:space="preserve"><value>Incompatible versions: {0}</value></data>
+  <data name="Conn_VersionIncompatible" xml:space="preserve"><value>The two devices use incompatible Osmium versions. Update Osmium on both devices and try again.</value></data>
   <data name="Conn_VersionTimeout" xml:space="preserve"><value>Version compatibility check timed out</value></data>
   <data name="Conn_BridgeTimeout" xml:space="preserve"><value>Timed out establishing connection bridge</value></data>
   <data name="Conn_Punching" xml:space="preserve"><value>Establishing direct channel...</value></data>
@@ -464,6 +477,14 @@
   <data name="Session_OsdDetailHeader" xml:space="preserve"><value>HUD Detail Level</value></data>
   <data name="Session_OsdCompact" xml:space="preserve"><value>Compact</value></data>
   <data name="Session_OsdStandard" xml:space="preserve"><value>Standard</value></data>
+  <data name="Session_NetworkOsd" xml:space="preserve"><value>Network status OSD</value></data>
+  <data name="Session_NetworkOsdTitle" xml:space="preserve"><value>Network status</value></data>
+  <data name="Session_NetworkOsdSize" xml:space="preserve"><value>Network OSD size</value></data>
+  <data name="Session_NetworkOsdSmall" xml:space="preserve"><value>Small</value></data>
+  <data name="Session_NetworkOsdMedium" xml:space="preserve"><value>Medium</value></data>
+  <data name="Session_NetworkOsdLarge" xml:space="preserve"><value>Large</value></data>
+  <data name="Session_NetworkOsdBitrateFmt" xml:space="preserve"><value>Bitrate {0:F1} Mbps</value></data>
+  <data name="Session_NetworkOsdLossFmt" xml:space="preserve"><value>Loss {0:F1}%</value></data>
   <data name="Session_OsdDetailed" xml:space="preserve"><value>Detailed</value></data>
   <data name="Session_SysControlTitle" xml:space="preserve"><value>System Control</value></data>
   <data name="Session_ScreenLocked" xml:space="preserve"><value>Screen Locked</value></data>
@@ -764,6 +785,25 @@
   <data name="Conn_VerifyingRelay" xml:space="preserve"><value>Cloud relay active, verifying access code...</value></data>
   <data name="Session_ControlCenter" xml:space="preserve"><value>Control Center</value></data>
   <data name="Session_MenuDisplay" xml:space="preserve"><value>Display</value></data>
+  <data name="Session_VirtualDisplay" xml:space="preserve"><value>Virtual screen</value></data>
+  <data name="Session_CreateVirtualDisplay" xml:space="preserve"><value>Create virtual screen</value></data>
+  <data name="Session_ConfigureVirtualDisplay" xml:space="preserve"><value>Adjust virtual screen</value></data>
+  <data name="Session_RemoveVirtualDisplay" xml:space="preserve"><value>Close virtual screen</value></data>
+  <data name="Session_VirtualDisplayWidth" xml:space="preserve"><value>Width (px)</value></data>
+  <data name="Session_VirtualDisplayHeight" xml:space="preserve"><value>Height (px)</value></data>
+  <data name="Session_VirtualDisplayRefresh" xml:space="preserve"><value>Refresh rate (Hz)</value></data>
+  <data name="Session_VirtualDisplayLimits" xml:space="preserve"><value>Up to 3840 × 2160 at 240 Hz. The stream also follows the host and connection limits.</value></data>
+  <data name="Session_VirtualDisplayAdjustHint" xml:space="preserve"><value>Adjusting the mode reconnects the virtual screen. Windows may move open apps to another display.</value></data>
+  <data name="Session_VirtualDisplayInvalidMode" xml:space="preserve"><value>Use even dimensions of at least 320 px. The longer side can be up to 3840 px and the shorter side up to 2160 px. Enter a whole refresh rate from 30 to 240 Hz.</value></data>
+  <data name="Session_VirtualDisplayDriverRequired" xml:space="preserve"><value>Install the Virtual Extended Display Driver in the remote Windows device's settings, then try again.</value></data>
+  <data name="Session_VirtualDisplayApplying" xml:space="preserve"><value>Setting up the virtual screen…</value></data>
+  <data name="Session_VirtualDisplayRemoving" xml:space="preserve"><value>Closing the virtual screen…</value></data>
+  <data name="Session_VirtualDisplayReadyFmt" xml:space="preserve"><value>Virtual screen ready at {0} × {1}, {2} Hz</value></data>
+  <data name="Session_VirtualDisplayRemoved" xml:space="preserve"><value>Virtual screen closed</value></data>
+  <data name="Session_VirtualDisplayFailed" xml:space="preserve"><value>The remote device could not apply the virtual screen change.</value></data>
+  <data name="Session_VirtualDisplayStreamFailed" xml:space="preserve"><value>The virtual screen could not be streamed. The session returned to another display.</value></data>
+  <data name="Session_VirtualDisplayRestricted" xml:space="preserve"><value>Virtual screens require an unlocked remote Windows device and both devices signed in to the same account.</value></data>
+  <data name="Session_VirtualDisplayTimedOut" xml:space="preserve"><value>The remote device has not confirmed the virtual screen change. Check the display list before retrying.</value></data>
   <data name="Session_MenuAspect" xml:space="preserve"><value>Picture layout</value></data>
   <data name="Session_AspectFit" xml:space="preserve"><value>Fit (show the entire screen)</value></data>
   <data name="Session_AspectStretch" xml:space="preserve"><value>Stretch (use the entire window)</value></data>
@@ -1409,4 +1449,17 @@
   <data name="FastUpdate_Cancelling" xml:space="preserve"><value>Exiting safely</value></data>
   <data name="FastUpdate_Retry" xml:space="preserve"><value>Retry</value></data>
   <data name="FastUpdate_Failed" xml:space="preserve"><value>Update incomplete. Error code {0}</value></data>
+  <data name="Peer_RemoteUpdate" xml:space="preserve"><value>Update remotely</value></data>
+  <data name="Peer_RemoteUpdateConfirm" xml:space="preserve"><value>Check for and install the latest available version on {0}? The device will go offline during the update.</value></data>
+  <data name="Peer_RemoteUpdateStarted" xml:space="preserve"><value>The device has started updating.</value></data>
+  <data name="Peer_RemoteUpdateCurrent" xml:space="preserve"><value>The device is already running the latest available version.</value></data>
+  <data name="Peer_RemoteUpdateBusy" xml:space="preserve"><value>The device is busy. Try again when it is idle.</value></data>
+  <data name="Peer_RemoteUpdateUnavailable" xml:space="preserve"><value>The device is offline or does not support remote updates.</value></data>
+  <data name="Peer_RemoteUpdateUnconfirmed" xml:space="preserve"><value>The device did not confirm the request. Check its status again in a moment.</value></data>
+  <data name="Peer_RemoteUpdateFailed" xml:space="preserve"><value>The remote update could not be started. Try again later.</value></data>
+  <data name="Host_DisplayBehavior" xml:space="preserve"><value>Display behavior when streaming</value></data>
+  <data name="Host_DisplayBehaviorUnchanged" xml:space="preserve"><value>Do not change</value></data>
+  <data name="Host_DisplayBehaviorExtend" xml:space="preserve"><value>Activate this display</value></data>
+  <data name="Host_DisplayBehaviorPrimary" xml:space="preserve"><value>Make this the primary display</value></data>
+  <data name="Host_DisplayBehaviorOnly" xml:space="preserve"><value>Use only this display</value></data>
 </root>

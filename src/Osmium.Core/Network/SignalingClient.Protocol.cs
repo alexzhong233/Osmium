@@ -35,7 +35,7 @@ public sealed partial class SignalingClient : IDisposable
             if (ws != _ws) continue;
 
             string text = Encoding.UTF8.GetString(ms.ToArray());
-            ProcessMessage(text);
+            ProcessMessage(ws, text);
         }
     }
 
@@ -77,7 +77,7 @@ public sealed partial class SignalingClient : IDisposable
         };
     }
 
-    private void ProcessMessage(string json)
+    private void ProcessMessage(ClientWebSocket socket, string json)
     {
         try
         {
@@ -420,6 +420,9 @@ public sealed partial class SignalingClient : IDisposable
                     PowerWolRelayReceived?.Invoke(args);
                     break;
                 }
+                case "remote_update_req":
+                    ReceiveRemoteUpdate(socket, root);
+                    break;
                 case "quick_launch_apps_sync":
                 {
                     QuickLaunchAppsSyncReceived?.Invoke();
@@ -770,6 +773,10 @@ public sealed partial class SignalingClient : IDisposable
                                          arp.ValueKind == JsonValueKind.String
                             ? arp.GetString() ?? "/relay-audio"
                             : "/relay-audio",
+                        SeparateAudioNegotiated = root.TryGetProperty("transportCaps", out var caps) &&
+                            caps.ValueKind == JsonValueKind.Array &&
+                            caps.EnumerateArray().Any(cap => cap.ValueKind == JsonValueKind.String &&
+                                cap.GetString() == "audio-sep-v2"),
                         KcpEnabled =
                             root.TryGetProperty("kcpEnabled", out var ke) && ke.ValueKind == JsonValueKind.True,
                         SamePublicNetwork = root.TryGetProperty("samePublicNetwork", out var spn) &&
@@ -1504,6 +1511,7 @@ public sealed partial class SignalingClient : IDisposable
                     deviceName = _deviceName,
                     allowRemote = _allowRemote,
                     allowQuickLaunch = _allowQuickLaunch,
+                    capabilities = new { remoteUpdate = CanReceiveRemoteUpdate },
                     clientVersion = AppVersionInfo.Current,
                     osVersion = Environment.OSVersion.VersionString,
                     ltoken = reqLtoken,

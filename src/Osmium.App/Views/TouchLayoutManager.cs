@@ -13,7 +13,7 @@ namespace Osmium.App.Views;
 
 internal sealed class TouchLayoutManager : IDisposable
 {
-    private enum Mode { Owned, Inbox, Market }
+    private enum Mode { Owned, Inbox, Market, Mine }
 
     private readonly AccountService _account;
     private readonly string _userId;
@@ -47,6 +47,7 @@ internal sealed class TouchLayoutManager : IDisposable
         _modes.Items.Add(Tr("Layouts_My"));
         _modes.Items.Add(Tr("Layouts_Inbox"));
         _modes.Items.Add(Tr("Layouts_Market"));
+        _modes.Items.Add(Tr("Layouts_Mine"));
         _modes.SelectedIndex = 0;
         _modes.SelectionChanged += async (_, _) =>
         {
@@ -96,7 +97,12 @@ internal sealed class TouchLayoutManager : IDisposable
 
     private static string Tr(string key) => LocalizationService.GetString(key);
     private bool Current => !_closed && _account.CurrentUserId == _userId && _account.IsLoggedIn;
-    private string ExchangeView => _mode == Mode.Inbox ? "inbox" : "market";
+    private string ExchangeView => _mode switch
+    {
+        Mode.Inbox => "inbox",
+        Mode.Mine => "mine",
+        _ => "market"
+    };
 
     private static TextBlock Line(string? value) => new()
     {
@@ -175,7 +181,12 @@ internal sealed class TouchLayoutManager : IDisposable
             if (!response.Ok || response.Data is not { } data) { ShowError(response); return; }
             foreach (var item in data.Items)
             {
-                var summary = market ? LocalizationService.Format("Layouts_Engagement", item.Game ?? "", item.Uses, item.Shares) : null;
+                var summary = _mode switch
+                {
+                    Mode.Market => LocalizationService.Format("Layouts_Engagement", item.Game ?? "", item.Uses, item.Shares),
+                    Mode.Mine => Tr(item.Status == "published" ? "Layouts_Published" : "Layouts_Rejected"),
+                    _ => null
+                };
                 AddRow(panel, item.Name, summary, () => ShowSharedAsync(view, item.Id));
             }
             next = data.Next;
@@ -256,10 +267,13 @@ internal sealed class TouchLayoutManager : IDisposable
     {
         if (!Current || _busy) return Task.CompletedTask;
         var panel = Detail(layout, layout.Id);
+        if (layout.BuiltIn)
+        {
+            _body.Content = panel;
+            return Task.CompletedTask;
+        }
         var name = new TextBox { Text = layout.Name, MaxLength = 48, Header = Tr("Layouts_Name") };
-        var confirm = new StackPanel { Spacing = 6, Visibility = Visibility.Collapsed };
-        confirm.Children.Add(Line(Tr("Layouts_DeletePrompt")));
-        confirm.Children.Add(ActionButton("Layouts_Delete", () => EditAsync(null, layout.Id)));
+        var (delete, confirm) = DeleteControls("Layouts_Delete", "Layouts_DeletePrompt", () => EditAsync(null, layout.Id));
         panel.Children.Add(name);
         panel.Children.Add(new StackPanel
         {
@@ -269,16 +283,26 @@ internal sealed class TouchLayoutManager : IDisposable
             {
                 ActionButton("Acc_SaveBtn", () => name.Text.Trim() is { Length: > 0 } title
                     ? EditAsync(layout with { Name = title }, null) : Task.CompletedTask),
-                ActionButton("Layouts_Delete", () =>
-                {
-                    confirm.Visibility = confirm.Visibility == Visibility.Visible ? Visibility.Collapsed : Visibility.Visible;
-                    return Task.CompletedTask;
-                })
+                delete
             }
         });
         panel.Children.Add(confirm);
         _body.Content = panel;
         return Task.CompletedTask;
+    }
+
+    private static (Button Button, StackPanel Confirmation) DeleteControls(
+        string label, string prompt, Func<Task> delete)
+    {
+        var confirmation = new StackPanel { Spacing = 6, Visibility = Visibility.Collapsed };
+        confirmation.Children.Add(Line(Tr(prompt)));
+        confirmation.Children.Add(ActionButton(label, delete));
+        var button = ActionButton(label, () =>
+        {
+            confirmation.Visibility = confirmation.Visibility == Visibility.Visible ? Visibility.Collapsed : Visibility.Visible;
+            return Task.CompletedTask;
+        });
+        return (button, confirmation);
     }
 
     private async Task EditAsync(CloudTouchLayout? layout, string? removed)
@@ -302,11 +326,35 @@ internal sealed class TouchLayoutManager : IDisposable
         var panel = Detail(layout, item.Id);
         if (!string.IsNullOrEmpty(item.Game)) panel.Children.Insert(2, Line(item.Game));
         if (!string.IsNullOrEmpty(item.Description)) panel.Children.Add(Line(item.Description));
-        var inbox = view == "inbox";
-        if (inbox) panel.Children.Add(Line(Tr("Layouts_AcceptPrompt")));
-        panel.Children.Add(ActionButton(inbox ? "Layouts_Accept" : "Layouts_Add", () => ImportAsync(view, id)));
+        if (view == "mine")
+        {
+            var (delete, confirmation) = DeleteControls("Layouts_DeleteListing", "Layouts_DeleteListingPrompt", () => DeletePublishedAsync(id));
+            panel.Children.Add(delete);
+            panel.Children.Add(confirmation);
+        }
+        else
+        {
+            var inbox = view == "inbox";
+            if (inbox) panel.Children.Add(Line(Tr("Layouts_AcceptPrompt")));
+            panel.Children.Add(ActionButton(inbox ? "Layouts_Accept" : "Layouts_Add", () => ImportAsync(view, id)));
+        }
         _body.Content = panel;
     });
+
+    private async Task DeletePublishedAsync(string id)
+    {
+        var deleted = false;
+        await RunAsync(async () =>
+        {
+            var response = await _account.DeletePublishedTouchLayoutAsync(id);
+            if (!Current) return;
+            deleted = response.Ok;
+            if (!deleted) ShowError(response);
+        });
+        if (!deleted) return;
+        await LoadAsync();
+        if (Current) _status.Text = Tr("Layouts_ListingDeleted");
+    }
 
     private async Task ImportAsync(string view, string id)
     {

@@ -48,33 +48,51 @@
             </Border>
 
 
-            <Border x:Name="TopToastBanner"
-                    HorizontalAlignment="Center"
-                    VerticalAlignment="Top"
-                    Margin="0,14,0,0"
-                    Padding="14,7"
-                    CornerRadius="18"
-                    Background="#E0141821"
-                    BorderBrush="#33FFFFFF"
-                    BorderThickness="1"
-                    Opacity="0"
-                    Visibility="Collapsed"
-                    IsHitTestVisible="False">
-                <Border.RenderTransform>
-                    <TranslateTransform x:Name="TopToastTranslate" Y="-72" />
-                </Border.RenderTransform>
-                <StackPanel Orientation="Horizontal" Spacing="8">
-                    <FontIcon FontFamily="{StaticResource FluentIconsFont}"
-                              Glyph="&#xE48D;"
-                              FontSize="15"
-                              Foreground="#60CDFF" />
-                    <TextBlock x:Name="TopToastText"
-                               Foreground="#F3F7FC"
+            <StackPanel HorizontalAlignment="Center"
+                        VerticalAlignment="Top"
+                        Margin="12,14,12,0"
+                        Spacing="4"
+                        IsHitTestVisible="False">
+                <Border x:Name="TopToastBanner"
+                        HorizontalAlignment="Center"
+                        Padding="14,7"
+                        CornerRadius="18"
+                        Background="#E0141821"
+                        BorderBrush="#33FFFFFF"
+                        BorderThickness="1"
+                        Opacity="0"
+                        Visibility="Collapsed">
+                    <Border.RenderTransform>
+                        <TranslateTransform x:Name="TopToastTranslate" Y="-72" />
+                    </Border.RenderTransform>
+                    <StackPanel Orientation="Horizontal" Spacing="8">
+                        <FontIcon FontFamily="{StaticResource FluentIconsFont}"
+                                  Glyph="&#xE48D;"
+                                  FontSize="15"
+                                  Foreground="#60CDFF" />
+                        <TextBlock x:Name="TopToastText"
+                                   Foreground="#F3F7FC"
+                                   FontSize="12"
+                                   FontWeight="SemiBold"
+                                   VerticalAlignment="Center" />
+                    </StackPanel>
+                </Border>
+
+                <Border x:Name="WeakNetworkBanner"
+                        HorizontalAlignment="Center"
+                        Padding="12,6"
+                        CornerRadius="6"
+                        Background="#E0241C12"
+                        Visibility="Collapsed"
+                        AutomationProperties.LiveSetting="Polite">
+                    <TextBlock x:Name="WeakNetworkText"
+                               Foreground="#FFFFD890"
                                FontSize="12"
                                FontWeight="SemiBold"
-                               VerticalAlignment="Center" />
-                </StackPanel>
-            </Border>
+                               TextAlignment="Center"
+                               TextWrapping="Wrap" />
+                </Border>
+            </StackPanel>
 
 
             <Border x:Name="OsdOverlayBorder"
@@ -153,6 +171,52 @@
                 </Grid>
             </Border>
 
+
+            <Border x:Name="NetworkOsdBorder"
+                    HorizontalAlignment="Right" VerticalAlignment="Bottom"
+                    Margin="0,0,14,12" Padding="9,7" CornerRadius="9"
+                    Background="#DE111924" BorderBrush="#407AB4FF" BorderThickness="1"
+                    IsHitTestVisible="False" Visibility="Collapsed">
+                <Grid RowSpacing="4">
+                    <Grid.RowDefinitions>
+                        <RowDefinition Height="Auto" />
+                        <RowDefinition Height="*" />
+                        <RowDefinition Height="Auto" />
+                    </Grid.RowDefinitions>
+                    <Grid ColumnSpacing="5">
+                        <Grid.ColumnDefinitions>
+                            <ColumnDefinition Width="*" />
+                            <ColumnDefinition Width="Auto" />
+                        </Grid.ColumnDefinitions>
+                        <TextBlock x:Name="NetworkOsdTitle" Foreground="#FFF1F5F9"
+                                   FontSize="11" FontWeight="SemiBold" TextTrimming="CharacterEllipsis" />
+                        <TextBlock x:Name="NetworkOsdLatency" Grid.Column="1" Foreground="#FF9DCAFF"
+                                   FontSize="11" FontWeight="SemiBold" />
+                    </Grid>
+                    <Grid x:Name="NetworkOsdPlot" Grid.Row="1">
+                        <Path x:Name="NetworkOsdGridLines" Stretch="None" Stroke="#29BCD5F5" StrokeThickness="1" />
+                        <Path x:Name="NetworkOsdArea" Stretch="None">
+                            <Path.Fill>
+                                <LinearGradientBrush StartPoint="0,0" EndPoint="0,1">
+                                    <GradientStop Offset="0" Color="#887AB4FF" />
+                                    <GradientStop Offset="1" Color="#0A7AB4FF" />
+                                </LinearGradientBrush>
+                            </Path.Fill>
+                        </Path>
+                        <Path x:Name="NetworkOsdLine" Stretch="None" Stroke="#FF85C1FF" StrokeThickness="1.5"
+                              StrokeStartLineCap="Round" StrokeEndLineCap="Round" StrokeLineJoin="Round" />
+                    </Grid>
+                    <Grid Grid.Row="2" ColumnSpacing="5">
+                        <Grid.ColumnDefinitions>
+                            <ColumnDefinition Width="*" />
+                            <ColumnDefinition Width="Auto" />
+                        </Grid.ColumnDefinitions>
+                        <TextBlock x:Name="NetworkOsdBitrate" FontSize="10" Foreground="#C9DFE9F7"
+                                   TextTrimming="CharacterEllipsis" />
+                        <TextBlock x:Name="NetworkOsdLoss" Grid.Column="1" FontSize="10" Foreground="#C9DFE9F7" />
+                    </Grid>
+                </Grid>
+            </Border>
 
             <Button x:Name="FullscreenBarRevealButton"
                     Width="34" Height="26" Padding="0"
@@ -338,6 +402,10 @@
                                     <FontIcon FontFamily="{StaticResource FluentIconsFont}" Glyph="&#xF35A;" />
                                 </MenuFlyoutSubItem.Icon>
                                 <MenuFlyoutSeparator x:Name="HostDisplaySettingsSeparator" Visibility="Collapsed" />
+                                <MenuFlyoutSubItem x:Name="MenuSubSessionVirtualDisplay" Visibility="Collapsed">
+                                    <MenuFlyoutItem x:Name="ConfigureSessionVirtualDisplayItem" Click="ConfigureSessionVirtualDisplay_Click" />
+                                    <MenuFlyoutItem x:Name="RemoveSessionVirtualDisplayItem" Click="RemoveSessionVirtualDisplay_Click" />
+                                </MenuFlyoutSubItem>
                                 <MenuFlyoutSubItem x:Name="MenuSubHostDisplay" Visibility="Collapsed">
                                     <MenuFlyoutSubItem x:Name="HostScaleMenu" />
                                     <MenuFlyoutSubItem x:Name="HostRefreshRateMenu" />
@@ -480,6 +548,7 @@
                                 <MenuFlyoutSubItem.Icon>
                                     <FontIcon FontFamily="{StaticResource FluentIconsFont}" Glyph="&#xEE5E;" />
                                 </MenuFlyoutSubItem.Icon>
+                                <ToggleMenuFlyoutItem x:Name="UseRelayMenuItem" Click="UseRelayMenuItem_Click" />
                                 <ToggleMenuFlyoutItem x:Name="OsdToggleMenuItem"
                                                       KeyboardAcceleratorTextOverride="Ctrl+Alt+Shift+O"
                                                       Click="OsdToggleMenuItem_Click" />
@@ -496,6 +565,15 @@
                                                          GroupName="OsdDetailGroup"
                                                          Tag="2"
                                                          Click="OsdDetailMenuItem_Click" />
+                                </MenuFlyoutSubItem>
+                                <ToggleMenuFlyoutItem x:Name="NetworkOsdToggleItem" Click="NetworkOsdToggleItem_Click" />
+                                <MenuFlyoutSubItem x:Name="NetworkOsdSizeMenu">
+                                    <RadioMenuFlyoutItem x:Name="NetworkOsdSmallItem" GroupName="NetworkOsdSize"
+                                                         Tag="0" Click="NetworkOsdSizeItem_Click" />
+                                    <RadioMenuFlyoutItem x:Name="NetworkOsdMediumItem" GroupName="NetworkOsdSize"
+                                                         Tag="1" Click="NetworkOsdSizeItem_Click" />
+                                    <RadioMenuFlyoutItem x:Name="NetworkOsdLargeItem" GroupName="NetworkOsdSize"
+                                                         Tag="2" Click="NetworkOsdSizeItem_Click" />
                                 </MenuFlyoutSubItem>
                                 <MenuFlyoutSeparator />
                                 <MenuFlyoutItem x:Name="ViewDebugInfoMenuItem" Click="ViewDebugInfo_Click" />

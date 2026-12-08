@@ -14,25 +14,29 @@ internal enum StartupUpdateResult { Legacy, Checked, HandedOff }
 
 internal static class StartupWindowsUpdate
 {
+    private static readonly string Root = Path.TrimEndingDirectorySeparator(AppContext.BaseDirectory);
+    private static readonly string Updater = Path.Combine(Root, "updater", "Osmium.Updater.exe");
+    private static string ArchitectureName => RuntimeInformation.ProcessArchitecture == Architecture.Arm64 ? "arm64" : "x64";
+
+    public static bool HasSignedUpdater => File.Exists(Updater) && ReleaseIndex.IsConfigured &&
+        (WindowsUpdateLocation.IsProtectedInstall(Root) || !WindowsUpdateLocation.OwnsSystemService(Root));
+
     public static StartupUpdateResult Check(bool launchAtStartup)
     {
-        string root = Path.TrimEndingDirectorySeparator(AppContext.BaseDirectory);
-        string updater = Path.Combine(root, "updater", "Osmium.Updater.exe");
-        if (!File.Exists(updater)) return StartupUpdateResult.Legacy;
-        ReleaseIndex.RequirePlainPath(updater);
-        if (WindowsUpdateLocation.IsInstalling(root)) return StartupUpdateResult.HandedOff;
+        if (!File.Exists(Updater)) return StartupUpdateResult.Legacy;
+        ReleaseIndex.RequirePlainPath(Updater);
+        if (WindowsUpdateLocation.IsInstalling(Root)) return StartupUpdateResult.HandedOff;
 
-        if (File.Exists(Path.Combine(root, ".osmium-update", "journal.json")))
+        if (File.Exists(Path.Combine(Root, ".osmium-update", "journal.json")))
         {
-            StartUpdater(updater, "--launch", launchAtStartup);
+            StartUpdater("--launch", launchAtStartup);
             return StartupUpdateResult.HandedOff;
         }
 
-        if (!ReleaseIndex.IsConfigured || (!WindowsUpdateLocation.IsProtectedInstall(root) &&
-            WindowsUpdateLocation.OwnsSystemService(root))) return StartupUpdateResult.Legacy;
-        Uri origin = AccountService.ResolveServiceBaseUri(ReadSignalingServer(root));
+        if (!HasSignedUpdater) return StartupUpdateResult.Legacy;
+        Uri origin = AccountService.ResolveServiceBaseUri(ReadSignalingServer(Root));
         if (origin.Scheme != Uri.UriSchemeHttps) return StartupUpdateResult.Legacy;
-        string state = ReleaseIndex.StateDirectory(root);
+        string state = ReleaseIndex.StateDirectory(Root);
         string gate = UpdateHandoff.LockPath(state);
         ReleaseIndex.RequirePlainPath(gate);
         if (File.Exists(gate))
@@ -41,16 +45,10 @@ internal static class StartupWindowsUpdate
             catch (IOException) { return StartupUpdateResult.HandedOff; }
         }
 
-        string arch = RuntimeInformation.ProcessArchitecture == Architecture.Arm64 ? "arm64" : "x64";
-        using var client = new HttpClient(new HttpClientHandler
-        {
-            AllowAutoRedirect = false,
-            Proxy = LocalProxyPolicy.Instance
-        });
-        var updates = new UpdateDownloadClient(client);
+        string arch = ArchitectureName;
         using var deadline = new CancellationTokenSource(TimeSpan.FromSeconds(5));
         UpdateEnvelope? envelope;
-        try { envelope = updates.CheckAsync(origin, arch, AppVersionInfo.Current, deadline.Token).GetAwaiter().GetResult(); }
+        try { envelope = CheckSignedReleaseAsync(origin, arch, deadline.Token).GetAwaiter().GetResult(); }
         catch (NotSupportedException) { return StartupUpdateResult.Legacy; }
         catch (Exception error) when (error is HttpRequestException or IOException or OperationCanceledException or CryptographicException or JsonException or FormatException or InvalidDataException)
         {
@@ -63,13 +61,75 @@ internal static class StartupWindowsUpdate
             return StartupUpdateResult.Checked;
         }
 
-        var release = ReleaseIndex.Verify(envelope, arch);
-        if (AppVersionInfo.ParseFourPart(AppVersionInfo.Current) is not { } installed ||
-            Version.Parse(release.Version) <= installed) return StartupUpdateResult.Checked;
+        if (!IsNewerRelease(envelope, arch)) return StartupUpdateResult.Checked;
         UpdateHandoff.SaveAsync(state, new PendingUpdate(origin.GetLeftPart(UriPartial.Authority), envelope),
             CancellationToken.None).GetAwaiter().GetResult();
-        StartUpdater(updater, "--update", launchAtStartup);
+        StartUpdater("--update", launchAtStartup);
         return StartupUpdateResult.HandedOff;
+    }
+
+    public static async Task<RemoteUpdateStatus> TryStartRemoteUpdateAsync(Uri origin,
+        Func<RemoteUpdateStatus?> getBlockedStatus, bool launchAtStartup, CancellationToken token)
+    {
+        if (!HasSignedUpdater || origin.Scheme != Uri.UriSchemeHttps) return RemoteUpdateStatus.Unavailable;
+        ReleaseIndex.RequirePlainPath(Updater);
+        if (WindowsUpdateLocation.IsInstalling(Root)) return RemoteUpdateStatus.Busy;
+
+        string arch = ArchitectureName;
+        var envelope = await CheckSignedReleaseAsync(origin, arch, token);
+        if (getBlockedStatus() is { } blocked) return blocked;
+        if (envelope == null || !IsNewerRelease(envelope, arch)) return RemoteUpdateStatus.Current;
+
+        string state = ReleaseIndex.StateDirectory(Root);
+        string gate = UpdateHandoff.LockPath(state);
+        ReleaseIndex.RequirePlainPath(gate);
+        Directory.CreateDirectory(state);
+        FileStream lease;
+        try { lease = File.Open(gate, FileMode.OpenOrCreate, FileAccess.ReadWrite, FileShare.None); }
+        catch (IOException) { return RemoteUpdateStatus.Busy; }
+        using (lease)
+        {
+            string authority = origin.GetLeftPart(UriPartial.Authority);
+            var previous = ReadPending(state, arch, origin);
+            if (getBlockedStatus() is { } beforeSave) return beforeSave;
+            await UpdateHandoff.SaveAsync(state, new PendingUpdate(authority, envelope), token);
+            bool started = false;
+            try
+            {
+                token.ThrowIfCancellationRequested();
+                if (getBlockedStatus() is { } beforeStart) return beforeStart;
+                if (WindowsUpdateLocation.IsInstalling(Root)) return RemoteUpdateStatus.Busy;
+                StartUpdater("--update", launchAtStartup);
+                started = true;
+                return RemoteUpdateStatus.Started;
+            }
+            finally
+            {
+                if (!started)
+                {
+                    if (previous == null) File.Delete(UpdateHandoff.PendingPath(state));
+                    else await UpdateHandoff.SaveAsync(state, new PendingUpdate(authority, previous), CancellationToken.None);
+                }
+            }
+        }
+    }
+
+    private static async Task<UpdateEnvelope?> CheckSignedReleaseAsync(Uri origin, string arch, CancellationToken token)
+    {
+        using var client = new HttpClient(new HttpClientHandler
+        {
+            AllowAutoRedirect = false,
+            Proxy = LocalProxyPolicy.Instance
+        });
+        return await new UpdateDownloadClient(client).CheckAsync(origin, arch, AppVersionInfo.Current, token)
+            .ConfigureAwait(false);
+    }
+
+    private static bool IsNewerRelease(UpdateEnvelope envelope, string arch)
+    {
+        var release = ReleaseIndex.Verify(envelope, arch);
+        return AppVersionInfo.ParseFourPart(AppVersionInfo.Current) is { } installed &&
+            Version.Parse(release.Version) > installed;
     }
 
     private static UpdateEnvelope? ReadPending(string state, string arch, Uri origin)
@@ -105,9 +165,9 @@ internal static class StartupWindowsUpdate
         return OsmiumSettings.FixedSignalingServerUrl;
     }
 
-    private static void StartUpdater(string updater, string action, bool atStartup)
+    private static void StartUpdater(string action, bool atStartup)
     {
-        var info = new ProcessStartInfo(updater) { UseShellExecute = false, WorkingDirectory = Path.GetDirectoryName(updater)! };
+        var info = new ProcessStartInfo(Updater) { UseShellExecute = false, WorkingDirectory = Path.GetDirectoryName(Updater)! };
         using var current = Process.GetCurrentProcess();
         info.ArgumentList.Add(action);
         info.ArgumentList.Add(current.Id.ToString(CultureInfo.InvariantCulture));

@@ -22,7 +22,11 @@ public sealed record SharedTouchLayout(
     [property: JsonPropertyName("description")] string? Description,
     [property: JsonPropertyName("uses")] int Uses,
     [property: JsonPropertyName("shares")] int Shares,
-    [property: JsonPropertyName("layout")] CloudTouchLayout? Layout);
+    [property: JsonPropertyName("layout")] CloudTouchLayout? Layout)
+{
+    [JsonPropertyName("status")]
+    public string? Status { get; init; }
+}
 
 public sealed record TouchLayoutGame(
     [property: JsonPropertyName("id")] string Id,
@@ -68,4 +72,7 @@ public sealed partial class AccountService
 
     public Task<AccountApiResult<object>> ImportTouchLayoutAsync(string view, string id) =>
         SendAuthenticatedJsonAsync<object>(HttpMethod.Post, LayoutExchangePath + "/import", new { view, id });
+
+    public Task<AccountApiResult<object>> DeletePublishedTouchLayoutAsync(string id) =>
+        SendAuthenticatedJsonAsync<object>(HttpMethod.Post, LayoutExchangePath + "/delete", new { id });
 }

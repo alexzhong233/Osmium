@@ -447,6 +447,7 @@ float4 main(float4 pos : SV_POSITION) : SV_TARGET {
 
         if (!RefreshMonitorBoundsForGdi())
         {
+            if (!targetDeviceName.empty()) return false;
             m_DesktopRect.left = 0;
             m_DesktopRect.top = 0;
             m_Width = GetSystemMetrics(SM_CXSCREEN);
@@ -2019,7 +2020,7 @@ float4 main(float4 pos : SV_POSITION) : SV_TARGET {
     }
 
     bool HostCapture::CaptureNextFrame(CapturedFrame& outFrame, int initialWaitMs, bool preferPqHdr,
-                                       const std::atomic<bool>* privacyScreenActive)
+                                       const std::atomic<bool>* privacyScreenActive, int cachedFrameWaitMs)
     {
         // [PATCH] 诊断：每 2 秒汇总一次 duplication 的真实行为
         {
@@ -2137,12 +2138,13 @@ float4 main(float4 pos : SV_POSITION) : SV_TARGET {
         //（updated=false），于是 fresh fps 只有目标帧率的 1/3~1/6，画面卡成 PPT。
         // 用调用方算好的 initialWaitMs（≈一个帧间隔）等待，有 Present 时立即返回，不拖慢
         // 有帧的循环；只在桌面真的静止时才等满，而此时本来也没有新帧可发。
-        int waitMs = std::max(initialWaitMs, minWaitMs);
+        const bool boundedCacheWait = hasUsableCache && cachedFrameWaitMs >= 0;
+        int waitMs = boundedCacheWait ? cachedFrameWaitMs : std::max(initialWaitMs, minWaitMs);
         // [PATCH] 自适应放大等待窗口。initialWaitMs 是"一个目标帧间隔"，当目标帧率高于
         // 桌面实际的 Present 频率时（例如 240fps 目标 → 4~5ms），这个窗口短于 DWM 的
         // Present 间隔，AcquireNextFrame 会持续空转超时。连续超时就把窗口翻倍，
         // 拿到帧后立刻回落，静止时才会停在放大值（而此时本来也没有新帧可发）。
-        if (m_TimeoutsSinceFrame > 0)
+        if (!boundedCacheWait && m_TimeoutsSinceFrame > 0)
         {
             const int steps = std::min<int>(static_cast<int>(m_TimeoutsSinceFrame), 3);
             waitMs = std::max(waitMs, std::min(33, std::max(waitMs, 4) << steps));

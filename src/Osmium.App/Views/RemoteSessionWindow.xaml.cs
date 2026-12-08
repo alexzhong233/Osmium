@@ -280,6 +280,8 @@ public sealed partial class RemoteSessionWindow : Window
         _launchArgs = launchArgs;
         _videoParamsRoute = launchArgs.TransportRoute;
         InitializeComponent();
+        InitializeNetworkOsd();
+        WeakNetworkText.Text = LocalizationService.GetString("Session_WeakNetworkNotice");
 
         var s = App.Engine.SettingsService.Settings;
         _displayMode = InitialDisplayMode();
@@ -570,6 +572,7 @@ public sealed partial class RemoteSessionWindow : Window
             MenuSubDisplay.Text = LocalizationService.GetString("Session_MenuDisplay");
             ApplyDisplayModeLocalization();
             ApplyHostDisplaySettingsLocalization();
+            SyncSessionVirtualDisplayMenu();
             FullscreenBarCornerMenu.Text = LocalizationService.GetString("Session_FullscreenBarCorner");
             FullscreenBarLeftItem.Text = LocalizationService.GetString("Session_FullscreenBarLeft");
             FullscreenBarRightItem.Text = LocalizationService.GetString("Session_FullscreenBarRight");
@@ -619,6 +622,7 @@ public sealed partial class RemoteSessionWindow : Window
             UpdateHostDriverStatusUi();
 
             MenuSubMore.Text = LocalizationService.GetString("Session_MenuMore");
+            UseRelayMenuItem.Text = LocalizationService.GetString("Session_UseRelay");
             OsdToggleMenuItem.Text = LocalizationService.GetString("Session_OsdToggleHeader");
             MenuSubOsdDetail.Text = LocalizationService.GetString("Session_OsdDetailHeader");
             OsdDetailCompactMenuItem.Text = LocalizationService.GetString("Session_OsdCompact");
@@ -714,6 +718,7 @@ public sealed partial class RemoteSessionWindow : Window
             if (_isClosed || _remoteSessionEnded) return;
             OsmiumClientStats copy = stats;
             long sampleTime = Stopwatch.GetTimestamp();
+            long sampleTick = Environment.TickCount64;
             DispatcherQueue.TryEnqueue(() =>
             {
                 if (_isClosed || _remoteSessionEnded) return;
@@ -728,10 +733,12 @@ public sealed partial class RemoteSessionWindow : Window
                 bool renderedNewFrame = copy.RenderedFrames != _latestStats.RenderedFrames;
                 int previousRoute = _latestStats.TransportRoute;
                 _latestStats = copy;
+                UseRelayMenuItem.IsChecked = IsUsingVideoRelay;
                 if (copy.TransportRoute > 0) Volatile.Write(ref _uploadRoute, copy.TransportRoute);
                 int route = copy.TransportRoute > 0 ? copy.TransportRoute : _launchArgs.TransportRoute;
                 UpdateLinkInterruptionNotice(copy.LinkSilentMs, route, renderedNewFrame);
                 if (_remoteSessionEnded) return;
+                ObserveNetworkQuality(in copy, sampleTick, previousRoute > 0 && previousRoute != route);
                 RefreshVideoParamsForRoute(renderedNewFrame && previousRoute == route);
                 if (copy.VideoWidth > 0 && copy.VideoHeight > 0)
                 {
@@ -751,6 +758,7 @@ public sealed partial class RemoteSessionWindow : Window
                     WaitingVideoOverlay.Visibility = Visibility.Collapsed;
                 }
 
+                SampleNetworkOsd(in copy, sampleTick);
                 UpdateOsdDisplay();
             });
         };
@@ -856,6 +864,7 @@ public sealed partial class RemoteSessionWindow : Window
                                      ((dto.LastActionSeq > 0 && dto.LastActionSeq != _hostStatus.LastActionSeq) ||
                                       dto.LastAction != _hostStatus.LastAction);
 
+            ObserveSessionVirtualDisplayStatus(dto);
             if (_pendingDisplaySwitchIndex >= 0)
             {
                 if (dto.ActiveDisplayIndex == _pendingDisplaySwitchIndex ||
@@ -869,7 +878,13 @@ public sealed partial class RemoteSessionWindow : Window
                 }
             }
 
+            var previousVirtual = GetViewedSessionVirtualDisplay(_hostStatus);
+            var currentVirtual = GetViewedSessionVirtualDisplay(dto);
+            bool virtualModeChanged = previousVirtual?.Width != currentVirtual?.Width ||
+                                      previousVirtual?.Height != currentVirtual?.Height ||
+                                      previousVirtual?.RefreshRate != currentVirtual?.RefreshRate;
             _hostStatus = dto;
+            SyncSessionVirtualDisplayMenu();
             UpdateKeyboardStatus();
             UpdateSmartMouseStatus(dto);
             SyncHostDisplaySettingsMenu();
@@ -900,6 +915,10 @@ public sealed partial class RemoteSessionWindow : Window
                     TryAdaptWindowSizeToHostAspect(dto.StreamWidth, dto.StreamHeight,
                         recenter: !_hasAdaptedToStreamAspect, markAdapted: true);
                 }
+            }
+            else if (virtualModeChanged)
+            {
+                SendUpdatedVideoParams();
             }
 
             HostLockedPillBorder.Visibility = dto.RequiresSecureDesktopInput
@@ -974,7 +993,7 @@ public sealed partial class RemoteSessionWindow : Window
             SendUpdatedVideoParams();
         }
 
-        if (_displayIndex >= 0 && _displayIndex != _hostStatus.ActiveDisplayIndex &&
+        if (_displayIndex >= 0 && _displayIndex != _hostStatus.ActiveDisplayIndex && !IsViewingSessionVirtualDisplay &&
             _hostStatus.Displays.Any(d => d.Index == _displayIndex))
         {
             SwitchToHostDisplay(_displayIndex);

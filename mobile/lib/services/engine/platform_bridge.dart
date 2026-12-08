@@ -92,6 +92,30 @@ class PlatformBridge {
     }
   }
 
+  /// 串流会话期间按设置的目标帧率向系统投票（仅 Android 生效）。
+  Future<void> setSessionFrameRate(int fps) async {
+    if (!_hasMobileBridge) return;
+    try {
+      await _methodChannel.invokeMethod<bool>('setSessionFrameRate', {'fps': fps});
+    } on PlatformException {
+      return;
+    } on MissingPluginException {
+      return;
+    }
+  }
+
+  /// 离开串流会话时撤掉帧率投票。
+  Future<void> clearSessionFrameRate() async {
+    if (!_hasMobileBridge) return;
+    try {
+      await _methodChannel.invokeMethod<bool>('clearSessionFrameRate');
+    } on PlatformException {
+      return;
+    } on MissingPluginException {
+      return;
+    }
+  }
+
   Stream<NativeInputEvent>? _events;
   Stream<String>? _deepLinks;
 
@@ -131,9 +155,45 @@ class PlatformBridge {
     }
   }
 
+  Future<bool> shareSessionDebugLog(String name) async {
+    if (!_hasMobileBridge) return false;
+    try {
+      return await _methodChannel.invokeMethod<bool>('shareSessionDebugLog', {
+            'name': name,
+          }) ??
+          false;
+    } on PlatformException {
+      return false;
+    } on MissingPluginException {
+      return false;
+    }
+  }
+
   Future<int?> getAppVersionCode() async {
     if (!_hasMobileBridge) return null;
     return _methodChannel.invokeMethod<int>('getAppVersionCode');
+  }
+
+  Future<int?> getAndroidSdkInt() async {
+    if (!Platform.isAndroid) return null;
+    try {
+      return await _methodChannel.invokeMethod<int>('getAndroidSdkInt');
+    } catch (_) {
+      return null;
+    }
+  }
+
+  Future<({int width, int height})?> getDisplayPixelSize() async {
+    if (!Platform.isAndroid) return null;
+    try {
+      final size = await _methodChannel.invokeMapMethod<String, int>(
+        'getDisplayPixelSize',
+      );
+      final width = size?['width'] ?? 0;
+      final height = size?['height'] ?? 0;
+      if (width > 0 && height > 0) return (width: width, height: height);
+    } catch (_) {}
+    return null;
   }
 
   Future<String?> getDeviceBrandModel() async {
@@ -250,10 +310,26 @@ class PlatformBridge {
     }
   }
 
-  Future<void> destroySurface() async {
+  Future<void> setVideoFrameRate({
+    required int textureId,
+    required int fps,
+  }) async {
+    if (!Platform.isAndroid) return;
+    try {
+      await _methodChannel.invokeMethod<void>('setVideoFrameRate', {
+        'textureId': textureId,
+        'fps': fps,
+      });
+    } catch (_) {}
+  }
+
+  Future<void> destroySurface(int textureId) async {
     if (!_hasMobileBridge) return;
     try {
-      await _methodChannel.invokeMethod('destroySurface');
+      await _methodChannel.invokeMethod(
+        'destroySurface',
+        Platform.isAndroid ? {'textureId': textureId} : null,
+      );
     } catch (_) {}
   }
 

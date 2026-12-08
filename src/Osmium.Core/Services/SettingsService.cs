@@ -7,7 +7,7 @@ using Osmium.Core.Models;
 
 namespace Osmium.Core.Services;
 
-public sealed class SettingsService
+public sealed partial class SettingsService
 {
     public const string IdentityFileName = "osmium_identity.dat";
     private const string LegacyIdentityFileName = "identity.json";

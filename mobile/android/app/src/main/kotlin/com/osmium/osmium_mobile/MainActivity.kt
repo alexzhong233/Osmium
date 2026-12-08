@@ -1,5 +1,6 @@
 package com.osmium.osmium_mobile
 
+import android.content.ClipData
 import android.content.Context
 import android.content.Intent
 import android.content.pm.ActivityInfo
@@ -14,25 +15,33 @@ import android.os.Bundle
 import android.util.Base64
 import android.view.KeyEvent
 import android.view.MotionEvent
+import android.view.Surface
+import android.view.SurfaceView
 import android.view.View
 import android.view.ViewGroup
 import android.view.WindowManager
+import androidx.core.content.FileProvider
 import androidx.core.content.pm.PackageInfoCompat
 import androidx.core.view.WindowCompat
 import androidx.core.view.WindowInsetsCompat
 import androidx.core.view.WindowInsetsControllerCompat
 import io.flutter.embedding.android.FlutterActivity
+import io.flutter.embedding.android.FlutterSurfaceView
 import io.flutter.embedding.android.FlutterView
 import io.flutter.embedding.engine.FlutterEngine
 import io.flutter.plugin.common.EventChannel
 import io.flutter.plugin.common.MethodChannel
 import java.io.ByteArrayInputStream
 import java.io.ByteArrayOutputStream
+import java.io.File
 import java.util.concurrent.Executors
 import kotlin.math.min
 
+class SessionDebugLogProvider : FileProvider()
+
 class MainActivity : FlutterActivity() {
     private var surfaceBridge: VideoSurfaceBridge? = null
+    private val sessionRefreshRate by lazy { SessionRefreshRate(window) }
     private val inputBridge = InputCaptureBridge()
     private val avatarExecutor = Executors.newSingleThreadExecutor()
     private var pointerCaptureActive = false
@@ -41,6 +50,16 @@ class MainActivity : FlutterActivity() {
     private var initialDeepLink: String? = null
     private var deepLinkSink: EventChannel.EventSink? = null
     private var lowLatencyWifiLock: WifiManager.WifiLock? = null
+    private var sessionFps = 0
+    private val votedSurfaces = ArrayList<java.lang.ref.WeakReference<Surface>>()
+    private val voteHandler = android.os.Handler(android.os.Looper.getMainLooper())
+    private val voteRunnable = object : Runnable {
+        override fun run() {
+            if (sessionFps <= 0) return
+            voteSurfaces(sessionFps)
+            voteHandler.postDelayed(this, 1000L)
+        }
+    }
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
@@ -50,6 +69,75 @@ class MainActivity : FlutterActivity() {
             window.attributes.layoutInDisplayCutoutMode =
                 WindowManager.LayoutParams.LAYOUT_IN_DISPLAY_CUTOUT_MODE_SHORT_EDGES
         }
+        // 刷新率由串流会话页通过 setSessionFrameRate 驱动，首页与普通前台恢复都不投票。
+    }
+
+    override fun onResume() {
+        super.onResume()
+        if (sessionFps > 0) applySessionFrameRate(sessionFps)
+    }
+
+    /** 进入串流会话时调用：按设置的目标帧率投票；页面上没有 Surface 时会每秒重试。 */
+    private fun applySessionFrameRate(fps: Int) {
+        val rate = fps.coerceIn(1, 360)
+        sessionFps = rate
+        try {
+            window.attributes = window.attributes.apply { preferredRefreshRate = rate.toFloat() }
+        } catch (_: Exception) {
+        }
+        voteHandler.removeCallbacks(voteRunnable)
+        window.decorView.post { voteRunnable.run() }
+    }
+
+    private fun voteSurfaces(fps: Int) {
+        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.R) return
+        if (sessionFps <= 0) return
+        val root = window.decorView as? ViewGroup ?: return
+        var hits = 0
+        fun walk(view: View) {
+            if (view is SurfaceView) {
+                val surface = view.holder?.surface
+                if (surface != null && surface.isValid) {
+                    try {
+                        surface.setFrameRate(
+                            fps.toFloat(),
+                            Surface.FRAME_RATE_COMPATIBILITY_FIXED_SOURCE
+                        )
+                        hits++
+                        votedSurfaces.removeAll { ref -> ref.get() == null || ref.get() === surface }
+                        votedSurfaces.add(java.lang.ref.WeakReference(surface))
+                    } catch (_: Exception) {
+                    }
+                }
+            }
+            if (view is ViewGroup) {
+                for (i in 0 until view.childCount) walk(view.getChildAt(i))
+            }
+        }
+        walk(root)
+        if (hits == 0) {
+            // Surface 还没建出来（会话页刚打开/连接中），下一轮再试。
+        }
+    }
+
+    /** 退出串流会话时调用：撤掉窗口与 Surface 的帧率投票，恢复系统默认。 */
+    private fun clearSessionFrameRate() {
+        sessionFps = 0
+        voteHandler.removeCallbacks(voteRunnable)
+        try {
+            window.attributes = window.attributes.apply { preferredRefreshRate = 0f }
+        } catch (_: Exception) {
+        }
+        votedSurfaces.forEach { ref ->
+            val surface = ref.get()
+            if (surface != null && surface.isValid) {
+                try {
+                    surface.setFrameRate(0f, Surface.FRAME_RATE_COMPATIBILITY_DEFAULT)
+                } catch (_: Exception) {
+                }
+            }
+        }
+        votedSurfaces.clear()
     }
 
     override fun onNewIntent(intent: Intent) {
@@ -133,7 +221,10 @@ class MainActivity : FlutterActivity() {
     override fun configureFlutterEngine(flutterEngine: FlutterEngine) {
         super.configureFlutterEngine(flutterEngine)
 
-        surfaceBridge = VideoSurfaceBridge(flutterEngine.renderer) { handleId ->
+        surfaceBridge = VideoSurfaceBridge(
+            flutterEngine.renderer,
+            onFrameRateChanged = sessionRefreshRate::setFrameRate
+        ) { handleId ->
             runOnUiThread {
                 inputBridge.emitSurfaceChanged(handleId)
             }
@@ -162,10 +253,22 @@ class MainActivity : FlutterActivity() {
             "com.osmium.mobile/native"
         ).setMethodCallHandler { call, result ->
             when (call.method) {
+                "shareSessionDebugLog" -> {
+                    result.success(shareSessionDebugLog(call.argument<String>("name")))
+                }
                 "getAppVersionCode" -> {
                     @Suppress("DEPRECATION")
                     val info = packageManager.getPackageInfo(packageName, 0)
                     result.success(PackageInfoCompat.getLongVersionCode(info))
+                }
+                "getAndroidSdkInt" -> {
+                    result.success(Build.VERSION.SDK_INT)
+                }
+                "getDisplayPixelSize" -> {
+                    val mode = window.decorView.display?.mode
+                    result.success(mode?.let {
+                        mapOf("width" to it.physicalWidth, "height" to it.physicalHeight)
+                    })
                 }
                 "getDeviceBrandModel" -> {
                     result.success(resolveDeviceBrandModel())
@@ -214,8 +317,26 @@ class MainActivity : FlutterActivity() {
                     val handleId = surfaceBridge?.rebindCurrentSurface() ?: 0L
                     result.success(handleId)
                 }
+                "setVideoFrameRate" -> {
+                    val textureId = call.argument<Number>("textureId")?.toLong()
+                    val fps = call.argument<Int>("fps")
+                    if (textureId != null && fps != null) {
+                        surfaceBridge?.setFrameRate(textureId, fps)
+                    }
+                    result.success(null)
+                }
                 "destroySurface" -> {
-                    surfaceBridge?.destroySurface()
+                    val textureId = call.argument<Number>("textureId")?.toLong()
+                    surfaceBridge?.destroySurface(textureId)
+                    result.success(true)
+                }
+                "setSessionFrameRate" -> {
+                    val fps = call.argument<Int>("fps") ?: 0
+                    if (fps > 0) applySessionFrameRate(fps) else clearSessionFrameRate()
+                    result.success(true)
+                }
+                "clearSessionFrameRate" -> {
+                    clearSessionFrameRate()
                     result.success(true)
                 }
                 "setPointerCapture" -> {
@@ -260,6 +381,32 @@ class MainActivity : FlutterActivity() {
                 else -> result.notImplemented()
             }
         }
+    }
+
+    private fun shareSessionDebugLog(name: String?): Boolean {
+        if (name == null || !Regex("""osmium-session-[0-9]{1,18}\.log""").matches(name)) return false
+        return try {
+            val directory = File(filesDir, "session-logs").canonicalFile
+            val file = File(directory, name).canonicalFile
+            if (file.parentFile != directory || !file.isFile) return false
+
+            val uri = FileProvider.getUriForFile(this, "$packageName.session-logs", file)
+            val send = Intent(Intent.ACTION_SEND).apply {
+                type = "text/plain"
+                putExtra(Intent.EXTRA_STREAM, uri)
+                clipData = ClipData.newRawUri(name, uri)
+                addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
+            }
+            startActivity(Intent.createChooser(send, null))
+            true
+        } catch (_: Exception) {
+            false
+        }
+    }
+
+    override fun onFlutterSurfaceViewCreated(flutterSurfaceView: FlutterSurfaceView) {
+        super.onFlutterSurfaceViewCreated(flutterSurfaceView)
+        sessionRefreshRate.attachSurface(flutterSurfaceView.holder)
     }
 
     private fun findPointerCaptureTarget(): View {
@@ -504,6 +651,8 @@ class MainActivity : FlutterActivity() {
         lowLatencyWifiLock = null
         avatarExecutor.shutdownNow()
         surfaceBridge?.destroySurface()
+        sessionRefreshRate.attachSurface(null)
         super.onDestroy()
     }
+
 }

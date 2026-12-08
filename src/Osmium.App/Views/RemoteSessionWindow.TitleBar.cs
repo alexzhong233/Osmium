@@ -850,8 +850,10 @@ public sealed partial class RemoteSessionWindow : Window
         int sendW = useNative ? 0 : effW;
         int sendH = useNative ? 0 : effH;
 
+        var virtualDisplay = GetViewedSessionVirtualDisplay(_hostStatus);
         int bitrate = _autoAdjustBitrate
-            ? OsmiumSettings.GetDefaultBitrateKbps(effW, effH, _currentFps, _enableYuv444)
+            ? OsmiumSettings.GetDefaultBitrateKbps(virtualDisplay?.Width ?? effW, virtualDisplay?.Height ?? effH,
+                virtualDisplay?.RefreshRate ?? _currentFps, _enableYuv444)
             : _preferredBitrateKbps;
         _requestedBitrateKbps = Math.Clamp(bitrate, 500, GetSessionBitrateLimitKbps());
         int route = _latestStats.TransportRoute > 0 ? _latestStats.TransportRoute : _launchArgs.TransportRoute;

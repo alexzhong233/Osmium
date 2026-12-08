@@ -76,7 +76,7 @@ public sealed partial class RemoteSessionWindow : Window
 
         var pt = e.GetCurrentPoint(VideoInputSurface);
         // Ctrl + drag scrolls the 1:1 picture instead of clicking the host (#9).
-        if ((GetAsyncKeyState(0x11) & 0x8000) != 0 && TryBeginViewPan(pt.Position))
+        if (IsControlDown() && TryBeginViewPan(pt.Position))
         {
             VideoInputSurface.CapturePointer(e.Pointer);
             e.Handled = true;
@@ -240,18 +240,16 @@ public sealed partial class RemoteSessionWindow : Window
         return focused is TextBox or PasswordBox or RichEditBox;
     }
 
+    private bool IsControlDown() => _llLCtrlDown || _llRCtrlDown || GetAsyncKeyState(0x11) < 0;
+
     private bool AreTripleShortcutModifiersDown()
     {
-        bool ctrl = _llLCtrlDown || _llRCtrlDown ||
-                    (GetAsyncKeyState(0x11) & 0x8000) != 0 ||
-                    (GetAsyncKeyState(0xA2) & 0x8000) != 0 ||
-                    (GetAsyncKeyState(0xA3) & 0x8000) != 0;
         bool alt = _llLAltDown || (GetAsyncKeyState(0xA4) & 0x8000) != 0;
         bool shift = _llLShiftDown || _llRShiftDown ||
                      (GetAsyncKeyState(0x10) & 0x8000) != 0 ||
                      (GetAsyncKeyState(0xA0) & 0x8000) != 0 ||
                      (GetAsyncKeyState(0xA1) & 0x8000) != 0;
-        return ctrl && alt && shift;
+        return IsControlDown() && alt && shift;
     }
 
     private bool ExecuteSessionShortcut(VirtualKey key)

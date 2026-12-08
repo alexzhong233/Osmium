@@ -16,7 +16,15 @@ namespace osmium
         InjectPacket = 3,
         ReleaseAllInputs = 4,
         CaptureSecureDesktop = 5,
-        WakeDisplay = 6
+        WakeDisplay = 6,
+        RestoreForeground = 7
+    };
+
+    enum class AgentInputProtocol : uint8_t
+    {
+        Unavailable,
+        Legacy,
+        AtomicClicks
     };
 
 #pragma pack(push, 1)
@@ -41,6 +49,12 @@ namespace osmium
         int32_t width;
         int32_t height;
         uint32_t bytes;
+    };
+
+    struct AgentRestoreForegroundRequest
+    {
+        uint64_t targetHwnd;
+        uint64_t expectedForegroundHwnd;
     };
 #pragma pack(pop)
 
@@ -77,6 +91,7 @@ namespace osmium
         static bool SyncThreadDesktopToInput(HDESK* inOutLastDesk = nullptr, ACCESS_MASK additionalAccess = 0);
         static bool IsSessionLocked();
         static bool IsInputDesktopSecure();
+        void UpdateDesktopForeground(bool locked, bool secureDesktop);
 
         bool SendCtrlAltDel();
         bool OpenTaskManager();
@@ -92,6 +107,8 @@ namespace osmium
         static bool IsSystemServiceRunning();
 
         static std::wstring GetInputAgentPipeName(DWORD sessionId);
+        static AgentInputProtocol ProbeInputAgent(HANDLE pipe);
+        static bool WriteInputAgentPipe(HANDLE pipe, const void* data, DWORD size);
         static bool RequestServiceEnsureInputAgent(DWORD timeoutMs = 2000);
         static bool WakeDisplay(bool forcePulse = false);
 
@@ -100,6 +117,16 @@ namespace osmium
         void RestoreSoftwareSasPolicy();
         bool InvokeSasViaLocalSystemHelper();
 
+        struct DesktopForeground
+        {
+            HWND current = nullptr;
+            HWND previous = nullptr;
+            std::vector<HWND> backgroundCandidates;
+            bool wasSecure = false;
+            uint64_t returnDeadlineMs = 0;
+        };
+
+        DesktopForeground m_DesktopForeground;
         bool m_ModifiedSasReg = false;
         bool m_HadOrigSasVal = false;
         DWORD m_OrigSasVal = 0;

@@ -17,11 +17,14 @@ internal sealed class DirectRelayRecovery : IDisposable
         });
     private readonly Task _task;
     private CloudRelayTransport? _relay;
+    private sealed record ManualRequest(TaskCompletionSource<bool> Completion, CancellationToken Deadline);
+    private ManualRequest? _manualRequest;
 
     public RelayConnectionInfo? ConnectionInfo => Volatile.Read(ref _relay)?.ConnectionInfo;
 
     public DirectRelayRecovery(SignalingClient signaling, LoggingService log, string sessionId,
-        string signalingOrigin, byte[] sessionToken, IntPtr transport, int role, int timeout)
+        string signalingOrigin, byte[] sessionToken, IntPtr transport, int role, int timeout, bool automatic = true,
+        Func<bool>? hasExistingRelay = null)
     {
         _signaling = signaling;
         _sessionId = sessionId;
@@ -35,9 +38,28 @@ internal sealed class DirectRelayRecovery : IDisposable
                 using var timer = new PeriodicTimer(TimeSpan.FromMilliseconds(200));
                 while (await timer.WaitForNextTickAsync(token))
                 {
+                    if (NativeMethods.Osmium_GetTransportRoute(transport) == 4)
+                    {
+                        Volatile.Read(ref _manualRequest)?.Completion.TrySetResult(true);
+                        while (_offers.Reader.TryRead(out _)) { }
+                        continue;
+                    }
                     int state = NativeMethods.Osmium_GetDirectRecoveryState(transport);
-                    if (state == 0) return;
-                    if (_offers.Reader.TryRead(out var offer) && (role == 2 || state == 2) &&
+                    if (state == 0)
+                    {
+                        if (NativeMethods.Osmium_GetTransportRoute(transport) == 4) continue;
+                        return;
+                    }
+                    var manual = Volatile.Read(ref _manualRequest);
+                    bool requested = manual != null && !manual.Deadline.IsCancellationRequested &&
+                        !manual.Completion.Task.IsCompleted;
+                    bool recover = automatic && state == 2;
+                    if (ConnectionInfo != null || hasExistingRelay?.Invoke() == true)
+                    {
+                        while (_offers.Reader.TryRead(out _)) { }
+                        continue;
+                    }
+                    if (_offers.Reader.TryRead(out var offer) && (role == 2 || recover || requested) &&
                         !offer.Unavailable && offer.RelayToken.Length != 0 && offer.RouteId.Length != 0)
                     {
                         var uri = CloudRelayTransport.BuildRelayUri(signalingOrigin, offer.RelayPath,
@@ -46,13 +68,18 @@ internal sealed class DirectRelayRecovery : IDisposable
                         bool connected = false;
                         try
                         {
-                            connected = await relay.ConnectAndBindAsync(uri, sessionToken, role, timeout, token,
+                            using var manualLifetime = role == 1 && !recover && manual != null
+                                ? CancellationTokenSource.CreateLinkedTokenSource(token, manual.Deadline)
+                                : null;
+                            connected = await relay.ConnectAndBindAsync(uri, sessionToken, role, timeout,
+                                manualLifetime?.Token ?? token,
                                 signaling, offer);
                             if (connected)
                             {
-                                Volatile.Write(ref _relay, relay);
+                                Interlocked.Exchange(ref _relay, relay)?.Dispose();
+                                manual?.Completion.TrySetResult(true);
                                 log.Info("Session video recovered over cloud relay");
-                                return;
+                                continue;
                             }
                         }
                         finally
@@ -60,8 +87,12 @@ internal sealed class DirectRelayRecovery : IDisposable
                             if (!connected) relay.Dispose();
                         }
                     }
+                    else if (offer?.Unavailable == true && manual != null && !recover)
+                    {
+                        manual.Completion.TrySetResult(false);
+                    }
                     long now = Environment.TickCount64;
-                    if (role == 1 && state == 2 && now >= nextRequest)
+                    if (role == 1 && (recover || requested && !manual!.Completion.Task.IsCompleted) && now >= nextRequest)
                     {
                         nextRequest = now + 6000;
                         await signaling.SendRelayFallbackAsync(sessionId, ct: token);
@@ -73,7 +104,34 @@ internal sealed class DirectRelayRecovery : IDisposable
             {
                 log.Warn($"Session relay recovery failed ({ex.GetType().Name})");
             }
+            finally
+            {
+                Volatile.Read(ref _manualRequest)?.Completion.TrySetResult(ConnectionInfo != null);
+            }
         });
+    }
+
+    public async Task<bool> RequestRelayAsync()
+    {
+        if (_task.IsCompleted) return ConnectionInfo != null;
+        using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(45));
+        var request = new ManualRequest(new(TaskCreationOptions.RunContinuationsAsynchronously), timeout.Token);
+        if (Interlocked.CompareExchange(ref _manualRequest, request, null) is { } current)
+            return await current.Completion.Task;
+        try
+        {
+            if (_task.IsCompleted) request.Completion.TrySetResult(ConnectionInfo != null);
+            return await request.Completion.Task.WaitAsync(timeout.Token);
+        }
+        catch (OperationCanceledException) when (timeout.IsCancellationRequested)
+        {
+            request.Completion.TrySetResult(false);
+            return false;
+        }
+        finally
+        {
+            Interlocked.CompareExchange(ref _manualRequest, null, request);
+        }
     }
 
     private void OnOffer(RelayFallbackEventArgs offer)

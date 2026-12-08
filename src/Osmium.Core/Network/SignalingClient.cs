@@ -416,6 +416,8 @@ public sealed class BridgeReadyEventArgs : EventArgs
         init;
     } = "/relay-audio";
 
+    public bool SeparateAudioNegotiated { get; init; }
+
     public bool KcpEnabled
     {
         get;
@@ -1056,6 +1058,7 @@ public sealed partial class SignalingClient : IDisposable
             deviceName = _deviceName,
             allowRemote = _allowRemote,
             allowQuickLaunch = _allowQuickLaunch,
+            capabilities = new { remoteUpdate = CanReceiveRemoteUpdate },
             clientVersion = AppVersionInfo.Current,
             osVersion = Environment.OSVersion.VersionString,
             ltoken = reqLtoken,
@@ -1285,7 +1288,6 @@ public sealed partial class SignalingClient : IDisposable
         string targetDeviceId,
         string authTagBase64,
         string? candidatesJson = null,
-        string? audioCandidatesJson = null,
         CancellationToken ct = default)
     {
         if (candidatesJson == null)
@@ -1300,8 +1302,6 @@ public sealed partial class SignalingClient : IDisposable
         }
 
         using var candDoc = JsonDocument.Parse(string.IsNullOrWhiteSpace(candidatesJson) ? "[]" : candidatesJson);
-        using var audioCandDoc =
-            JsonDocument.Parse(string.IsNullOrWhiteSpace(audioCandidatesJson) ? "[]" : audioCandidatesJson);
         return await SendJsonAsync(new
         {
             type = "connect_auth",
@@ -1309,8 +1309,7 @@ public sealed partial class SignalingClient : IDisposable
             targetDeviceId,
             authTag = authTagBase64,
             candidates = candDoc.RootElement,
-            audioCandidates = audioCandDoc.RootElement,
-            transportCaps = LocalTransportCaps
+            transportCaps = LocalTransportCaps.Where(cap => cap != "audio-sep-v2")
         }, ct);
     }
 
@@ -1360,7 +1359,9 @@ public sealed partial class SignalingClient : IDisposable
             sessionId,
             candidates = candDoc.RootElement,
             audioCandidates = audioCandDoc.RootElement,
-            transportCaps = LocalTransportCaps
+            transportCaps = audioCandidatesJson == null
+                ? LocalTransportCaps.Where(cap => cap != "audio-sep-v2")
+                : LocalTransportCaps
         }, ct);
     }
 

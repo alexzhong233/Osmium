@@ -12,6 +12,7 @@ namespace Osmium.Core.Network;
 public sealed partial class P2PCoordinator : IDisposable
 {
     private const string ApprovalTimeoutCode = "APPROVAL_TIMEOUT";
+    private uint? _activeHostDisplaySlot;
 
     private void OnIncomingConnect(IncomingConnectEventArgs args)
     {
@@ -186,6 +187,9 @@ public sealed partial class P2PCoordinator : IDisposable
             bool audioTransportAttached = false;
             WebRtcPeerTransport? hostWebRtc = null;
             bool startedHost = false;
+            IntPtr startingHostHandle = IntPtr.Zero;
+            uint? startingDisplaySlot = null;
+            int nativeHostEnded = 0;
 
             var authTcs =
                 new TaskCompletionSource<ConnectAuthEventArgs>(TaskCreationOptions.RunContinuationsAsynchronously);
@@ -540,7 +544,7 @@ public sealed partial class P2PCoordinator : IDisposable
                         bridge.CandidatesJson.Contains("\"nat-sh\"", StringComparison.Ordinal);
 
 
-                    if (audioTransport != IntPtr.Zero)
+                    if (audioTransport != IntPtr.Zero && bridge.SeparateAudioNegotiated)
                     {
                         byte[] audioAesKey = DeriveAudioAesKey(aesKey);
                         try
@@ -953,6 +957,9 @@ public sealed partial class P2PCoordinator : IDisposable
 
                 _ = Task.Run(() => WindowsClipboardHelper.CleanupOldStagingDirs(TimeSpan.FromHours(6)));
 
+                bool isWebClient = args.WebRtcRequested ||
+                                   string.Equals(args.ClientName, "Osmium Web", StringComparison.Ordinal);
+                var audioMode = isWebClient ? OsmiumHostAudioMode.Mixed : OsmiumHostAudioMode.Music;
                 var hostCfg = new OsmiumHostConfig
                 {
                     DisplayIndex = s.HostDisplayIndex,
@@ -963,7 +970,7 @@ public sealed partial class P2PCoordinator : IDisposable
                     RelayMaxBitrateKbps = GetEffectiveRelayMaxBitrateKbps(),
                     CodecPreference = (int)s.HostCodec,
                     EncoderPreference = (int)s.HostEncoderMode,
-                    CaptureAudio = s.HostCaptureAudio ? 1 : 0,
+                    CaptureAudio = (int)(s.HostCaptureAudio ? audioMode : OsmiumHostAudioMode.Disabled),
                     AllowInputControl = (!viewOnly && s.HostAllowInputControl) ? 1 : 0,
                     CaptureCursor = s.HostCaptureCursor ? 1 : 0,
                     AllowRemoteDriverMgmt = (!viewOnly && s.HostAllowRemoteDriverMgmt) ? 1 : 0,
@@ -1098,6 +1105,7 @@ public sealed partial class P2PCoordinator : IDisposable
                 };
                 _hostEndedDelegate = (code, msg) =>
                 {
+                    Volatile.Write(ref nativeHostEnded, 1);
                     _log.Info($"Host session ended ({code}): {msg}");
                     _ = Task.Run(() => StopHostSession(notifyPeer: true, notifyEndedReason: msg,
                         expectedSessionId: args.SessionId));
@@ -1158,12 +1166,44 @@ public sealed partial class P2PCoordinator : IDisposable
                     return;
                 }
                 Volatile.Write(ref _hostAuxChannel, auxChannel);
+                var displayBehavior = s.HostDisplayBehavior;
+                if (displayBehavior is HostDisplayBehavior.Extend or HostDisplayBehavior.Primary or HostDisplayBehavior.Only)
+                {
+                    if (!await EnsureVirtualDisplayDriverInstalledAsync())
+                    {
+                        await _signaling.SendConnectRejectAsync(args.SessionId, args.ClientDeviceId,
+                            "VIRTUAL_DISPLAY_DRIVER_UNAVAILABLE", "Virtual display driver is unavailable on host");
+                        return;
+                    }
+
+                    lifetime.ThrowIfCancellationRequested();
+                    if (!TryBeginHostDisplayBehavior(displayBehavior, negotiatedProfile, out var display))
+                    {
+                        await _signaling.SendConnectRejectAsync(args.SessionId, args.ClientDeviceId,
+                            "VIRTUAL_DISPLAY_PLUG_FAILED", "Could not apply the host display behavior");
+                        return;
+                    }
+
+                    startingDisplaySlot = display.SlotId;
+                    hostCfg.DisplayIndex = display.DisplayIndex;
+                    hostCfg.TargetDisplayDeviceName = display.DeviceName;
+                    lifetime.ThrowIfCancellationRequested();
+                }
+
+                if (transportRoute is >= 1 and <= 3 && !relayOnly && hostMode != RemoteConnectionMode.DirectOnly)
+                {
+                    var (recoveryStunHost, recoveryStunPort) = GetStunEndpoint();
+                    NativeMethods.Osmium_ConfigureTransportP2pUpgrade(transport, 1, recoveryStunHost,
+                        recoveryStunPort, GetEffectiveRelayUpgradeInitialDelayMs(), GetEffectiveRelayUpgradeIntervalMs());
+                }
                 if (NativeMethods.Osmium_StartHostSession(transport, in hostCfg, in negotiatedProfile, in callbacks,
-                        out IntPtr hostHandle) == 0)
+                        out startingHostHandle, fixedFrameRate: s.HostFixedFrameRate) == 0 ||
+                    startingHostHandle == IntPtr.Zero)
                 {
                     Interlocked.Exchange(ref _hostAuxChannel, null)?.Dispose();
                     return;
                 }
+                IntPtr hostHandle = startingHostHandle;
 
                 if (s.HostAllowVirtualKeyboard && hostCfg.AllowInputControl != 0)
                     NativeMethods.Osmium_HostSetVirtualKeyboardPermission(hostHandle, 1);
@@ -1221,26 +1261,21 @@ public sealed partial class P2PCoordinator : IDisposable
                     TransportRoute = transportRoute,
                 };
 
-                startedHost = true;
+                var hostRecovery = !relayOnly && hostRelayAllowed
+                    ? new DirectRelayRecovery(_signaling, _log, args.SessionId,
+                        SignalingClient.NormalizeServerUrl(_settings.Settings.SignalingServerUrl), sessionToken,
+                        transport, 2, GetEffectiveRelayConnectTimeoutMs(),
+                        hasExistingRelay: () => hostRelay?.ConnectionInfo != null)
+                    : null;
                 var confirmWatchdogCts = new CancellationTokenSource();
                 lock (_hostLock)
                 {
                     _activeHostHandle = hostHandle;
+                    _activeHostDisplaySlot = startingDisplaySlot;
                     _activeHostTransport = transport;
                     _activeHostAudioTransport = audioTransport;
                     _activeHostRelay = hostRelay;
-                    if (transportRoute is >= 1 and <= 3 && !relayOnly && hostMode != RemoteConnectionMode.DirectOnly)
-                    {
-                        var (recoveryStunHost, recoveryStunPort) = GetStunEndpoint();
-                        NativeMethods.Osmium_ConfigureTransportP2pUpgrade(transport, 1, recoveryStunHost,
-                            recoveryStunPort, GetEffectiveRelayUpgradeInitialDelayMs(), GetEffectiveRelayUpgradeIntervalMs());
-                    }
-                    if (transportRoute is >= 1 and <= 3 && !relayOnly && hostRelayAllowed)
-                    {
-                        _activeHostRecovery = new DirectRelayRecovery(_signaling, _log, args.SessionId,
-                            SignalingClient.NormalizeServerUrl(_settings.Settings.SignalingServerUrl), sessionToken,
-                            transport, 2, GetEffectiveRelayConnectTimeoutMs());
-                    }
+                    _activeHostRecovery = hostRecovery;
                     if (hostAudioRelay != null && _activeHostAudioRelay == null)
                     {
                         _activeHostAudioRelay = hostAudioRelay;
@@ -1250,6 +1285,11 @@ public sealed partial class P2PCoordinator : IDisposable
                     _activeHostAudioTask = hostAudioTask;
                     _activeHostWebRtc = hostWebRtc;
                     _activeHostSessionId = args.SessionId;
+                    startedHost = true;
+                    startingHostHandle = IntPtr.Zero;
+                    startingDisplaySlot = null;
+                    EnableSessionVirtualDisplayLocked(hostHandle, args.ControllerUserId, hostEncrypt,
+                        displayBehavior != HostDisplayBehavior.Only && !isWebClient && hostCfg.AllowInputControl != 0);
                     Volatile.Write(ref _activeHostPeerId, peerId);
                     _hostSessionEstablished = false;
                     _pendingHostSessionInfo = activeInfo;
@@ -1264,9 +1304,10 @@ public sealed partial class P2PCoordinator : IDisposable
                 }
 
 
-                if (lifetime.IsCancellationRequested)
+                if (lifetime.IsCancellationRequested || Volatile.Read(ref nativeHostEnded) != 0)
                 {
-                    StopHostSession(notifyPeer: false, notifyEndedReason: string.Empty, expectedSessionId: args.SessionId);
+                    StopHostSession(notifyPeer: !lifetime.IsCancellationRequested,
+                        notifyEndedReason: "Host capture stopped during startup", expectedSessionId: args.SessionId);
                     return;
                 }
 
@@ -1345,6 +1386,13 @@ public sealed partial class P2PCoordinator : IDisposable
                     }
                 });
             }
+            catch
+            {
+                if (startedHost)
+                    StopHostSession(notifyPeer: true, notifyEndedReason: "Host session startup failed",
+                        expectedSessionId: args.SessionId);
+                throw;
+            }
             finally
             {
                 _signaling.ConnectAuthReceived -= OnAuth;
@@ -1357,6 +1405,8 @@ public sealed partial class P2PCoordinator : IDisposable
                 CryptographicOperations.ZeroMemory(fixedTag);
                 if (!startedHost)
                 {
+                    StopNativeHostSession(startingHostHandle);
+                    RestoreHostDisplayBehavior(startingDisplaySlot);
                     if (bridgeReadyReached)
                     {
                         _ = _signaling.SendSessionEndAsync(args.SessionId, args.ClientDeviceId,
@@ -1703,6 +1753,49 @@ public sealed partial class P2PCoordinator : IDisposable
         }
     }
 
+    private bool TryBeginHostDisplayBehavior(
+        HostDisplayBehavior behavior, OsmiumClientConfig profile, out OsmiumVirtualDisplayInfo display)
+    {
+        try
+        {
+            return NativeMethods.Osmium_BeginHostDisplayBehavior(
+                (int)behavior, profile.TargetWidth, profile.TargetHeight, profile.Fps, out display) != 0;
+        }
+        catch (EntryPointNotFoundException)
+        {
+            _log.Warn("Host display behavior is unavailable in the installed native engine");
+            display = default;
+            return false;
+        }
+    }
+
+    private void RestoreHostDisplayBehavior(uint? slot)
+    {
+        if (slot is not { } slotId) return;
+        try
+        {
+            if (NativeMethods.Osmium_EndHostDisplayBehavior(slotId) == 0)
+                _log.Warn($"Could not fully restore the host display topology for slot {slotId}");
+        }
+        catch (Exception ex)
+        {
+            _log.Error($"Could not end host display behavior for slot {slotId}: {ex.Message}");
+        }
+    }
+
+    private void StopNativeHostSession(IntPtr handle)
+    {
+        if (handle == IntPtr.Zero) return;
+        try
+        {
+            NativeMethods.Osmium_StopHostSession(handle);
+        }
+        catch (Exception ex)
+        {
+            _log.Error($"Osmium_StopHostSession failed: {ex}");
+        }
+    }
+
     private void StopHostSession(bool notifyPeer, string notifyEndedReason, string? expectedSessionId = null)
     {
         IntPtr handle;
@@ -1715,6 +1808,7 @@ public sealed partial class P2PCoordinator : IDisposable
         Task? hostAudioTask;
         WebRtcPeerTransport? hostWebRtc;
         CancellationTokenSource? confirmCts;
+        uint? displaySlot;
         string? sid;
         string? peerId;
         bool hadSession;
@@ -1737,9 +1831,13 @@ public sealed partial class P2PCoordinator : IDisposable
             peerId = _activeHostPeerId;
             wasEstablished = _hostSessionEstablished;
             hadSession = handle != IntPtr.Zero || transport != IntPtr.Zero || audioTransport != IntPtr.Zero ||
-                         hostRelay != null || hostAudioRelay != null || hostWebRtc != null;
+                         hostRelay != null || hostAudioRelay != null || hostWebRtc != null ||
+                         _activeHostDisplaySlot.HasValue;
             if (hadSession) _stoppingHost = true;
+            displaySlot = _activeHostDisplaySlot;
+            _activeHostDisplaySlot = null;
             _activeHostHandle = IntPtr.Zero;
+            _sessionVirtualDisplayAccountId = null;
             _activeHostTransport = IntPtr.Zero;
             _activeHostAudioTransport = IntPtr.Zero;
             _activeHostRelay = null;
@@ -1803,14 +1901,7 @@ public sealed partial class P2PCoordinator : IDisposable
                 _hostNativeHandleLock.EnterWriteLock();
                 _hostNativeHandleLock.ExitWriteLock();
 
-                try
-                {
-                    NativeMethods.Osmium_StopHostSession(handle);
-                }
-                catch (Exception ex)
-                {
-                    _log.Error($"Osmium_StopHostSession failed: {ex}");
-                }
+                StopNativeHostSession(handle);
             }
 
             hostRecovery?.Dispose();
@@ -1848,6 +1939,7 @@ public sealed partial class P2PCoordinator : IDisposable
         }
         finally
         {
+            RestoreHostDisplayBehavior(displaySlot);
             _stoppingHost = false;
             if (wasEstablished)
             {
@@ -1862,6 +1954,7 @@ public sealed partial class P2PCoordinator : IDisposable
 
     public void Dispose()
     {
+        _account.SessionChanged -= RevokeSessionVirtualDisplayOnAccountChange;
         _signaling.IncomingConnect -= OnIncomingConnect;
         _signaling.SessionEnded -= OnSignalingSessionEnded;
         _signaling.SessionEstablishedReceived -= OnSignalingSessionEstablished;

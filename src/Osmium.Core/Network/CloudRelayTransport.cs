@@ -222,7 +222,9 @@ public sealed class CloudRelayTransport : IDisposable
                         route.RouteId);
                     bool? preparedFlow = prepared?.FlowControl;
                     prepared = null;
-                    var opening = ConnectPathAsync(uri, sessionToken, localRole, timeoutMs, lifetime.Token,
+                    using var initial = wasConnected ? null :
+                        CancellationTokenSource.CreateLinkedTokenSource(lifetime.Token, startup);
+                    var opening = ConnectPathAsync(uri, sessionToken, localRole, timeoutMs, initial?.Token ?? lifetime.Token,
                         lifetime.Token, signaling, route, ticket, preparedFlow);
                     if (await Task.WhenAny(opening, next) == opening && await opening)
                     {
@@ -399,6 +401,7 @@ public sealed class CloudRelayTransport : IDisposable
             bool BindNative()
             {
                 if (_sendDelegate != null) return true;
+                if (linked.IsCancellationRequested) return false;
                 _sendDelegate = OnNativeSendRelay;
                 if (NativeMethods.Osmium_EnableTransportRelay(
                         _nativeTransport,

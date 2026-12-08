@@ -179,6 +179,7 @@ public sealed partial class RemoteHomePage : Page
             geometry.Size = new Vector2((float)HeroCardClipGrid.ActualWidth, (float)HeroCardClipGrid.ActualHeight);
 
             visual.Clip = compositor.CreateGeometricClip(geometry);
+            ElementCompositionPreview.GetElementVisual(HeroWallpaperArea).Clip = compositor.CreateInsetClip(0, 0, 0, 0);
             _heroShadow.Update(
                 HeroCardShadowHost,
                 HeroCardClipGrid.ActualWidth,

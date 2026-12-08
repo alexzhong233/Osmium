@@ -40,6 +40,8 @@ Compared to upstream [`OsmiumRemote/Osmium`](https://github.com/OsmiumRemote/Osm
    - Improves `AMediaCodec` compatibility fallback (drops forced 4K `MAX_WIDTH`/`MAX_HEIGHT` caps on fallback profile), keeps extended display resolution/FPS isolated from in-session bitrate/HDR changes, and disables `'audio-sep-v2'` advertising in extended display mode.
    - Reports real Android physical dimensions (`physicalWidthMm` / `physicalHeightMm`) and refresh rate for proper host DPI scaling, enables conditional Retina `hiDPI` mode on macOS hosts (`AppleHost.mm`), and fixes macOS peer eligibility in Windows `PeerDevicePage`.
    - Adds pre-connect and in-session clarity/scale presets (`Native` / `Scaled` / `1080P` / `2K`), refresh rate caps (`Native` / `60` / `90` / `120`), orientation switching (`Landscape` / `Portrait` / `Auto`), plus a dedicated fullscreen extended display UI (rail folded by default, view-only touch lock, and pruned panel controls).
+6. **macOS Host WAN Packet-Loss Resilience**:
+   - `AppleHost.mm` now negotiates the `kPeerCapVideoFec` capability, adds Reed-Solomon FEC parity (`VideoFecChunk`, 120-shard blocks) sized from peer loss reports, and repairs lost keyframe chunks via serialized `VideoKeyChunkNack` retransmission with WAN pacing, falling back to throttled keyframe requests only on cache miss.
 
 ---
 

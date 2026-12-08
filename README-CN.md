@@ -40,6 +40,8 @@
    - 修复 `AMediaCodec` 回退档位强塞 4K `MAX_WIDTH`/`MAX_HEIGHT` 导致的兼容性黑屏，隔离副屏分辨率/帧率与会中码率/HDR 调整状态，并在副屏握手时关闭 `'audio-sep-v2'` 独立音频声明。
    - 上报 Android 真实物理屏幕尺寸（`physicalWidthMm` / `physicalHeightMm`）与刷新率以改善宿主机 DPI 缩放，为 macOS 宿主机（`AppleHost.mm`）补齐高 PPI 虚拟屏 Retina `hiDPI` 模式，并修复 Windows `PeerDevicePage` 对 macOS 副屏的判断一致。
    - 新增连前及会中清晰度/缩放预设（原生 / 舒适缩放 / 1080P / 2K）、帧率上限（原生 / 60 / 90 / 120）、方向切换（横屏 / 竖屏 / 跟随设备）及副屏专属全屏界面（默认折叠侧栏、纯显示防误触开关与精简控制面板）。
+6. **macOS 被控端 WAN 丢包韧性增强**：
+   - `AppleHost.mm` 现已协商 `kPeerCapVideoFec` 能力，按对端丢包反馈生成 Reed-Solomon FEC 校验包（`VideoFecChunk`，120 分片块），并通过串行化 `VideoKeyChunkNack` 重传修复丢失的关键帧分片（WAN 限速发送），仅在缓存未命中时回退到限频关键帧请求。
 
 ---
 

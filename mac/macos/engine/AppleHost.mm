@@ -1730,7 +1730,8 @@ void Host::Encode(CVPixelBufferRef image, CMTime pts) {
     const int limitUpdate = updatedBitrateLimit.exchange(0);
     if (limitUpdate > 0) bitrate.store(limitUpdate);
     const int ceiling = bitrate.load();
-    int target = bitrateProbe.CheckTimeout(now, pathBitrate);
+    bitrateProbe.CheckTimeout(now);
+    int target = pathBitrate;
     if (target > ceiling) {
         target = ceiling;
         bitrateProbe.Reset(now);
@@ -1754,7 +1755,11 @@ void Host::Encode(CVPixelBufferRef image, CMTime pts) {
         const auto lastFailure = lastVideoSendFailureMs.load();
         const bool pressured = lastFailure && now >= lastFailure && now - lastFailure < 600;
         const bool delay = pathBaselineRttMs && rtt >= pathBaselineRttMs + std::max(90U, pathBaselineRttMs / 2);
-        target = bitrateProbe.Observe(now, rtt, loss, trafficKbps, target, pathBitrate, ceiling, false, pressured || delay);
+        const auto probePath = relay ? video::BitrateProbePath::Relay :
+            (route == static_cast<int>(TransportRoute::LanIPv4)
+                ? video::BitrateProbePath::Lan
+                : video::BitrateProbePath::Wan);
+        target = bitrateProbe.Observe(now, rtt, loss, trafficKbps, target, pathBitrate, ceiling, false, pressured || delay, probePath);
         if ((loss >= 50U || (delay && loss >= 10U) || (pressured && loss >= 20U)) &&
             now - lastBitrateChange >= 800) {
             target = std::min(target, std::max(500, pathBitrate * 3 / 4));

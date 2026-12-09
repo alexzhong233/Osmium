@@ -353,7 +353,7 @@ abstract class AppLocalizations {
   /// No description provided for @sessionDebugLogsHint.
   ///
   /// In en, this message translates to:
-  /// **'View, share or delete saved session logs'**
+  /// **'View and share saved session logs'**
   String get sessionDebugLogsHint;
 
   /// No description provided for @sessionDebugLogsEmpty.
@@ -380,6 +380,12 @@ abstract class AppLocalizations {
   /// **'Couldn\'t open the system share sheet'**
   String get sessionDebugLogShareFailed;
 
+  /// No description provided for @exportDialogTitle.
+  ///
+  /// In en, this message translates to:
+  /// **'Save key layout'**
+  String get exportDialogTitle;
+
   /// No description provided for @sessionDebugLogDelete.
   ///
   /// In en, this message translates to:
@@ -391,12 +397,6 @@ abstract class AppLocalizations {
   /// In en, this message translates to:
   /// **'Couldn\'t delete this log'**
   String get sessionDebugLogDeleteFailed;
-
-  /// No description provided for @exportDialogTitle.
-  ///
-  /// In en, this message translates to:
-  /// **'Save key layout'**
-  String get exportDialogTitle;
 
   /// No description provided for @importDialogTitle.
   ///
@@ -1307,6 +1307,10 @@ abstract class AppLocalizations {
   /// In en, this message translates to:
   /// **'Auto-show keyboard'**
   String get autoShowKeyboard;
+  String get physicalKeyboardShortcuts;
+  String get physicalKeyboardShortcutsHint;
+  String get physicalKeyboardShortcutsEnabled;
+  String get physicalKeyboardAccessibilityUnavailable;
 
   /// No description provided for @captureExternalMouse.
   ///
@@ -1410,16 +1414,7 @@ abstract class AppLocalizations {
   /// **'Auto bitrate'**
   String get autoBitrate;
 
-  /// No description provided for @androidHdrToneMapping.
-  ///
-  /// In en, this message translates to:
-  /// **'The host tone-maps HDR to SDR for Android.'**
   String get androidHdrToneMapping;
-
-  /// No description provided for @yuv420DecodeFallback.
-  ///
-  /// In en, this message translates to:
-  /// **'YUV 4:4:4 decoding failed. Switching this session to 4:2:0.'**
   String get yuv420DecodeFallback;
 
   /// No description provided for @unlock500MbpsCap.
@@ -2796,22 +2791,10 @@ abstract class AppLocalizations {
   /// **'Switch the current session to a relay.'**
   String get sessionUseRelayHint;
 
-  /// No description provided for @sessionAutomaticRelayFallback.
-  ///
-  /// In en, this message translates to:
-  /// **'Switch to relay during a session'**
   String get sessionAutomaticRelayFallback;
 
-  /// No description provided for @sessionAutomaticRelayFallbackHint.
-  ///
-  /// In en, this message translates to:
-  /// **'Switch automatically if the internet connection remains unusable. Relay can still be used if a new connection fails.'**
   String get sessionAutomaticRelayFallbackHint;
 
-  /// No description provided for @sessionLanDirectOnlyHint.
-  ///
-  /// In en, this message translates to:
-  /// **'Unavailable on LAN'**
   String get sessionLanDirectOnlyHint;
 
   /// No description provided for @sessionRelaySwitching.
@@ -2975,6 +2958,22 @@ abstract class AppLocalizations {
   /// In en, this message translates to:
   /// **'About'**
   String get about;
+
+  String get aboutGithubRepository;
+
+  String get aboutGithubContributors;
+
+  String get aboutViewContributors;
+
+  String get aboutVersion;
+
+  String get aboutBuildHash;
+
+  String get aboutBuildInfoUnavailable;
+
+  String get aboutOpenSourceLicenses;
+
+  String get aboutLinkFailed;
 
   /// No description provided for @checkForUpdates.
   ///
@@ -4804,6 +4803,30 @@ abstract class AppLocalizations {
   /// **'Key layouts'**
   String get layoutExchangeTitle;
 
+  String get layoutExchangeDetails;
+
+  String get layoutExchangePublisher;
+
+  String get layoutExchangeComponents;
+
+  String get layoutExchangeLike;
+
+  String get layoutExchangeUnlike;
+
+  String get layoutExchangeFavorite;
+
+  String get layoutExchangeUnfavorite;
+
+  String get layoutExchangeFavoritesOnly;
+
+  String get layoutExchangeUpdate;
+
+  String get layoutExchangeUpdated;
+
+  String get layoutExchangeUpdateRejected;
+
+  String get layoutExchangeTemplateEmpty;
+
   /// No description provided for @layoutExchangeInbox.
   ///
   /// In en, this message translates to:
@@ -5109,29 +5132,9 @@ abstract class AppLocalizations {
   /// In en, this message translates to:
   /// **'Cloud status unconfirmed'**
   String get layoutWorkshopCloudStatusUnknown;
-
-  /// No description provided for @layoutWorkshopUploadToCloud.
-  ///
-  /// In en, this message translates to:
-  /// **'Upload to cloud'**
   String get layoutWorkshopUploadToCloud;
-
-  /// No description provided for @layoutWorkshopRemoveFromCloud.
-  ///
-  /// In en, this message translates to:
-  /// **'Remove from cloud'**
   String get layoutWorkshopRemoveFromCloud;
-
-  /// No description provided for @layoutWorkshopRemoveFromCloudHint.
-  ///
-  /// In en, this message translates to:
-  /// **'This device will keep a copy you can use locally.'**
   String get layoutWorkshopRemoveFromCloudHint;
-
-  /// No description provided for @layoutWorkshopRemovedFromCloud.
-  ///
-  /// In en, this message translates to:
-  /// **'Removed from cloud. A local copy is saved.'**
   String get layoutWorkshopRemovedFromCloud;
 }
 

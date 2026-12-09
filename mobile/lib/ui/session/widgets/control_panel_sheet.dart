@@ -1395,7 +1395,7 @@ class _SplitCardTab extends StatelessWidget {
                 fontSize: 14.5,
                 fontWeight: selected ? FontWeight.w600 : FontWeight.w500,
                 color: selected
-                    ? Colors.white
+                    ? OsmiumColors.onBrand
                     : Colors.white.withValues(alpha: 0.72),
               ),
             ),
@@ -1405,7 +1405,7 @@ class _SplitCardTab extends StatelessWidget {
                 width: 14,
                 height: 2.5,
                 decoration: BoxDecoration(
-                  color: Colors.white,
+                  color: OsmiumColors.onBrand,
                   borderRadius: BorderRadius.circular(2),
                 ),
               ),

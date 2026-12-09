@@ -138,6 +138,7 @@ public partial class App : Application
         Engine.Coordinator.SolveRemoteCaptchaAsync = SolveRemoteCaptchaOnUiAsync;
         Engine.AccountService.SolveReadCaptchaAsync = SolveRemoteCaptchaOnUiAsync;
         Engine.Coordinator.RemoteSessionStateChanged += OnRemoteSessionStateChanged;
+        bool signedInAtLaunch = Engine.AccountService.IsLoggedIn;
         _ = Engine.AccountService.InitializeOnStartupAsync();
         MainWindowInstance.Activated += (_, _) =>
         {
@@ -161,7 +162,7 @@ public partial class App : Application
         }
         else
         {
-            if (s.ShowLaunchAnimation)
+            if (s.ShowLaunchAnimation && !signedInAtLaunch)
             {
                 MainWindowInstance.ShowLaunchSplash();
             }

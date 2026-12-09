@@ -129,7 +129,7 @@ class SessionView extends StatefulWidget {
 }
 
 class _SessionViewState extends State<SessionView>
-    with SingleTickerProviderStateMixin {
+    with SingleTickerProviderStateMixin, WidgetsBindingObserver {
   static bool _savedRailFolded = false;
 
   late final AnimationController _videoReveal;
@@ -144,10 +144,24 @@ class _SessionViewState extends State<SessionView>
   // Focus hopping between two fields passes through nothing for a poll or
   // two; the IME waits that out instead of flickering.
   Timer? _lowerTimer;
-  final Map<PhysicalKeyboardKey, WinKeySpec> _heldPhysicalKeys = {};
+  bool _currentRoute = false;
+  bool _appFocused = false;
+  bool _localTextFocused = false;
 
   bool get _androidKeyboard => defaultTargetPlatform == TargetPlatform.android;
   KeyboardOverlayMode get _automaticKeyboardMode => KeyboardOverlayMode.systemIme;
+  bool get _physicalKeyboardActive =>
+      _currentRoute &&
+      _appFocused &&
+      !_localTextFocused &&
+      !widget.controller.viewOnly &&
+      !widget.panelOpen &&
+      !widget.portMappingOpen &&
+      !widget.touchEditing &&
+      !widget.touchEditorOpen &&
+      !widget.touchSchemePickerOpen &&
+      widget.keyboardMode != KeyboardOverlayMode.systemIme &&
+      widget.signals.phase.value == SessionPhase.streaming;
 
   @override
   void initState() {
@@ -160,49 +174,60 @@ class _SessionViewState extends State<SessionView>
     widget.signals.phase.addListener(_onPhaseChanged);
     widget.signals.firstFrame.addListener(_onFirstFrame);
     widget.signals.textFocus.addListener(_onTextFocus);
+    widget.signals.revision.addListener(_syncPhysicalKeyboard);
+    _appFocused =
+        WidgetsBinding.instance.lifecycleState == AppLifecycleState.resumed;
+    WidgetsBinding.instance.addObserver(this);
+    FocusManager.instance.addListener(_onKeyboardFocusChanged);
     HardwareKeyboard.instance.addHandler(_onHardwareKey);
     _onFirstFrame();
   }
 
   bool _onHardwareKey(KeyEvent event) {
-    if (!mounted ||
-        widget.panelOpen ||
-        widget.portMappingOpen ||
-        widget.keyboardMode == KeyboardOverlayMode.systemIme ||
-        widget.signals.phase.value != SessionPhase.streaming) {
-      return false;
-    }
+    if (!mounted || !_physicalKeyboardActive) return false;
     final spec = WinKeys.fromPhysicalKey(event.physicalKey);
     if (spec == null) return false;
     if (event is KeyDownEvent || event is KeyRepeatEvent) {
-      _heldPhysicalKeys[event.physicalKey] = spec;
-      widget.controller.sendKey(spec, true);
+      widget.controller.sendPhysicalKey(event.physicalKey, spec, true);
       return true;
     }
     if (event is KeyUpEvent) {
-      _heldPhysicalKeys.remove(event.physicalKey);
-      widget.controller.sendKey(spec, false);
+      widget.controller.sendPhysicalKey(event.physicalKey, spec, false);
       return true;
     }
     return false;
   }
 
-  void _releaseHeldPhysicalKeys() {
-    if (_heldPhysicalKeys.isEmpty) return;
-    for (final spec in _heldPhysicalKeys.values) {
-      widget.controller.sendKey(spec, false);
-    }
-    _heldPhysicalKeys.clear();
+  void _syncPhysicalKeyboard() {
+    widget.controller.setPhysicalKeyboardActive(_physicalKeyboardActive);
+  }
+
+  void _onKeyboardFocusChanged() {
+    final focusContext = FocusManager.instance.primaryFocus?.context;
+    _localTextFocused = focusContext != null &&
+        focusContext.mounted &&
+        (focusContext.widget is EditableText ||
+            focusContext.findAncestorWidgetOfExactType<EditableText>() != null);
+    _syncPhysicalKeyboard();
+  }
+
+  @override
+  void didChangeDependencies() {
+    super.didChangeDependencies();
+    _currentRoute = ModalRoute.isCurrentOf(context) ?? true;
+    _onKeyboardFocusChanged();
+  }
+
+  @override
+  void didChangeAppLifecycleState(AppLifecycleState state) {
+    _appFocused = state == AppLifecycleState.resumed;
+    _syncPhysicalKeyboard();
   }
 
   @override
   void didUpdateWidget(covariant SessionView oldWidget) {
     super.didUpdateWidget(oldWidget);
-    if ((widget.panelOpen && !oldWidget.panelOpen) ||
-        (widget.keyboardMode == KeyboardOverlayMode.systemIme &&
-            oldWidget.keyboardMode != KeyboardOverlayMode.systemIme)) {
-      _releaseHeldPhysicalKeys();
-    }
+    _syncPhysicalKeyboard();
     if (oldWidget.settings.autoShowIme && !widget.settings.autoShowIme) {
       _lowerTimer?.cancel();
       final wasAutoRaised = _imeRaisedByFocus;
@@ -229,11 +254,14 @@ class _SessionViewState extends State<SessionView>
 
   @override
   void dispose() {
+    WidgetsBinding.instance.removeObserver(this);
+    FocusManager.instance.removeListener(_onKeyboardFocusChanged);
     HardwareKeyboard.instance.removeHandler(_onHardwareKey);
-    _releaseHeldPhysicalKeys();
+    widget.controller.setPhysicalKeyboardActive(false);
     widget.signals.phase.removeListener(_onPhaseChanged);
     widget.signals.firstFrame.removeListener(_onFirstFrame);
     widget.signals.textFocus.removeListener(_onTextFocus);
+    widget.signals.revision.removeListener(_syncPhysicalKeyboard);
     _lowerTimer?.cancel();
     _videoReveal.dispose();
     _keyboardBar.dispose();
@@ -241,8 +269,8 @@ class _SessionViewState extends State<SessionView>
   }
 
   void _onPhaseChanged() {
+    _syncPhysicalKeyboard();
     if (widget.signals.phase.value != SessionPhase.streaming) {
-      _releaseHeldPhysicalKeys();
       // The rail is the only way back into the port page.
       if (widget.portMappingOpen) widget.onClosePortMapping?.call();
     }
@@ -331,6 +359,13 @@ class _SessionViewState extends State<SessionView>
     final phoneIme =
         _androidKeyboard &&
         widget.keyboardMode == KeyboardOverlayMode.systemIme;
+    final sessionInputEnabled =
+        phase == SessionPhase.streaming &&
+        _currentRoute &&
+        !widget.controller.viewOnly &&
+        !widget.panelOpen &&
+        !widget.portMappingOpen &&
+        !widget.touchSchemePickerOpen;
     final railVisible =
         phase == SessionPhase.streaming &&
         widget.keyboardMode == KeyboardOverlayMode.none;
@@ -375,7 +410,11 @@ class _SessionViewState extends State<SessionView>
                   sensitivity: settings.cursorSensitivity,
                   cursorScale: settings.cursorScale,
                   magnifierEnabled: settings.precisionMagnifierEnabled,
-                  showPrecisionDock: settings.precisionDockEnabled && !phoneIme,
+                  showPrecisionDock:
+                      settings.precisionDockEnabled &&
+                      sessionInputEnabled &&
+                      !widget.touchEditorOpen &&
+                      !phoneIme,
                   onClosePrecisionDock: () => widget.onSettingsChanged(
                     settings.copyWith(precisionDockEnabled: false),
                   ),
@@ -384,25 +423,26 @@ class _SessionViewState extends State<SessionView>
                   enableHaptics: settings.enableHaptics,
                   onUserInteraction: () {},
                   keyboardBar: _keyboardBar,
-                  gesturesEnabled: !widget.touchEditing,
-                  inputOverlay: phoneIme
+                  gesturesEnabled:
+                      phase == SessionPhase.streaming &&
+                      _currentRoute &&
+                      !widget.touchEditing,
+                  inputOverlayBuilder: phoneIme
                       ? null
-                      : TouchKeyOverlay(
+                      : (input, placeCursor) => TouchKeyOverlay(
+                          key: ValueKey(settings.controlMode),
                           controller: widget.controller,
+                          input: input,
+                          placeCursor: placeCursor,
                           buttons: widget.touchButtons,
                           enabled: widget.touchEnabled,
                           inputEnabled:
-                              phase == SessionPhase.streaming &&
-                              !widget.panelOpen &&
-                              !widget.portMappingOpen &&
+                              sessionInputEnabled &&
                               widget.keyboardMode == KeyboardOverlayMode.none,
                           gameMode: widget.touchGameMode,
                           lookSpeed: settings.gameLookSpeed,
                           lookSensitivity: settings.gameLookSensitivity,
-                          displayMode: settings.displayMode,
-                          devicePixelRatio: MediaQuery.devicePixelRatioOf(
-                            context,
-                          ),
+                          enableHaptics: settings.enableHaptics,
                           editing: !isExtendedDisplay && widget.touchEditing,
                           onButtonsChanged: widget.onTouchButtonsChanged,
                           onEditButton: (button) =>
@@ -576,7 +616,9 @@ class _SessionViewState extends State<SessionView>
                               : KeyboardOverlayMode.pcFull,
                         ),
                         onLongPress: _androidKeyboard
-                            ? () => _setKeyboardMode(KeyboardOverlayMode.pcFull)
+                            ? () => _setKeyboardMode(
+                                KeyboardOverlayMode.pcFull,
+                              )
                             : null,
                       ),
                       if (widget.onOpenTouchSchemePicker != null)

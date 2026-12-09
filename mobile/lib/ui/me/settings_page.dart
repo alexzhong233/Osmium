@@ -1,3 +1,4 @@
+import 'dart:async';
 import 'dart:io';
 
 import 'package:flutter/gestures.dart';
@@ -10,9 +11,11 @@ import 'package:osmium_mobile/core/models/osmium_settings.dart';
 import 'package:osmium_mobile/core/models/stream_display_options.dart';
 import 'package:osmium_mobile/core/theme/osmium_motion.dart';
 import 'package:osmium_mobile/core/theme/osmium_theme.dart';
+import 'package:osmium_mobile/services/engine/platform_bridge.dart';
 import 'package:osmium_mobile/services/signaling/signaling_client.dart';
 import 'package:osmium_mobile/state/app_controller.dart';
 import 'package:osmium_mobile/ui/auth/login_page.dart';
+import 'package:osmium_mobile/ui/me/about_page.dart';
 import 'package:osmium_mobile/ui/me/session_debug_logs_page.dart';
 import 'package:osmium_mobile/ui/shared/home_widgets.dart';
 import 'package:osmium_mobile/ui/shared/miuix_dialogs.dart';
@@ -80,7 +83,14 @@ class _SettingsPageState extends ConsumerState<SettingsPage> {
     }
   }
 
-  void _showAboutDialog() {
+  void _openAbout() {
+    if (Platform.isAndroid) {
+      final bridge = ref.read(platformBridgeProvider);
+      Navigator.of(context).push<void>(
+        MaterialPageRoute(builder: (_) => AboutPage(platformBridge: bridge)),
+      );
+      return;
+    }
     showAboutDialog(
       context: context,
       applicationName: context.l10n.appTitle,
@@ -241,7 +251,7 @@ class _SettingsPageState extends ConsumerState<SettingsPage> {
                                 const MobileDivider(),
                                 MobileListTile(
                                   title: context.l10n.about,
-                                  onTap: _showAboutDialog,
+                                  onTap: _openAbout,
                                 ),
                               ],
                             ),
@@ -387,6 +397,12 @@ class ControlSettingsPage extends ConsumerWidget {
                             value: s.autoShowIme,
                             onChanged: (v) => update(s.copyWith(autoShowIme: v)),
                           ),
+                          if (Platform.isAndroid) ...[
+                            const MobileDivider(),
+                            _PhysicalKeyboardShortcutsTile(
+                              bridge: ref.read(platformBridgeProvider),
+                            ),
+                          ],
                           const MobileDivider(),
                           _SwitchRow(
                             title: context.l10n.haptics,
@@ -805,6 +821,66 @@ class AppearanceSettingsPage extends ConsumerWidget {
           ),
         ],
       ),
+    );
+  }
+}
+
+class _PhysicalKeyboardShortcutsTile extends StatefulWidget {
+  const _PhysicalKeyboardShortcutsTile({required this.bridge});
+
+  final PlatformBridge bridge;
+
+  @override
+  State<_PhysicalKeyboardShortcutsTile> createState() =>
+      _PhysicalKeyboardShortcutsTileState();
+}
+
+class _PhysicalKeyboardShortcutsTileState
+    extends State<_PhysicalKeyboardShortcutsTile> {
+  late final AppLifecycleListener _lifecycle;
+  bool? _enabled;
+
+  @override
+  void initState() {
+    super.initState();
+    _lifecycle = AppLifecycleListener(onResume: () => unawaited(_refresh()));
+    unawaited(_refresh());
+  }
+
+  Future<void> _refresh() async {
+    final enabled = await widget.bridge.isPhysicalKeyboardAccessibilityEnabled();
+    if (mounted && _enabled != enabled) setState(() => _enabled = enabled);
+  }
+
+  Future<void> _openSettings() async {
+    final opened = await widget.bridge
+        .openPhysicalKeyboardAccessibilitySettings();
+    if (!opened && mounted) {
+      showMiuixToast(
+        context,
+        context.l10n.physicalKeyboardAccessibilityUnavailable,
+      );
+    }
+  }
+
+  @override
+  void dispose() {
+    _lifecycle.dispose();
+    super.dispose();
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final l10n = context.l10n;
+    return MobileListTile(
+      title: l10n.physicalKeyboardShortcuts,
+      subtitle: l10n.physicalKeyboardShortcutsHint,
+      trailingText: switch (_enabled) {
+        true => l10n.physicalKeyboardShortcutsEnabled,
+        false => l10n.off2,
+        null => null,
+      },
+      onTap: _openSettings,
     );
   }
 }

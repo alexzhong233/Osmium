@@ -1,10 +1,12 @@
 using System.Runtime.InteropServices;
 using Microsoft.UI;
+using Microsoft.UI.Text;
 using Microsoft.UI.Windowing;
 using Microsoft.UI.Xaml;
 using Microsoft.UI.Xaml.Controls;
 using Microsoft.UI.Xaml.Media;
 using Microsoft.UI.Xaml.Media.Animation;
+using Osmium.App.Controls;
 using Osmium.App.Helpers;
 using Osmium.App.Services;
 using Osmium.App.Views;
@@ -127,12 +129,50 @@ public sealed partial class MainWindow : Window
         };
         var body = new StackPanel
         {
-            RequestedTheme = RootShellGrid.RequestedTheme,
             Padding = new Thickness(24),
             Spacing = 20,
             Children = { new TextBlock { Text = message, TextWrapping = TextWrapping.Wrap }, actions }
         };
-        var prompt = new Window { Title = title, Content = body };
+        var titleBar = new Grid
+        {
+            Height = 38,
+            Padding = new Thickness(14, 0, 140, 0),
+            Background = new SolidColorBrush(Colors.Transparent),
+            ColumnSpacing = 8,
+            ColumnDefinitions =
+            {
+                new ColumnDefinition { Width = GridLength.Auto },
+                new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) }
+            }
+        };
+        var heading = new TextBlock
+        {
+            Text = title,
+            FontSize = 12,
+            FontWeight = FontWeights.SemiBold,
+            VerticalAlignment = VerticalAlignment.Center,
+            TextTrimming = TextTrimming.CharacterEllipsis
+        };
+        Grid.SetColumn(heading, 1);
+        titleBar.Children.Add(new OsmiumLogoControl
+        {
+            Width = 16,
+            Height = 16,
+            VerticalAlignment = VerticalAlignment.Center
+        });
+        titleBar.Children.Add(heading);
+        var root = new Grid
+        {
+            RequestedTheme = RootShellGrid.RequestedTheme,
+            RowDefinitions =
+            {
+                new RowDefinition { Height = GridLength.Auto },
+                new RowDefinition { Height = new GridLength(1, GridUnitType.Star) }
+            },
+            Children = { titleBar, body }
+        };
+        Grid.SetRow(body, 1);
+        var prompt = new Window { Title = title, Content = root };
         bool closed = false;
         prompt.Closed += (_, _) =>
         {
@@ -150,6 +190,22 @@ public sealed partial class MainWindow : Window
                 presenter.IsMinimizable = false;
             }
 
+            try
+            {
+                prompt.SystemBackdrop = new MicaBackdrop();
+            }
+            catch
+            {
+                root.Background = (Brush)Application.Current.Resources["ApplicationPageBackgroundThemeBrush"];
+            }
+            ImmersiveWindowHelper.SetCustomTitleBar(prompt, titleBar);
+            if (!prompt.ExtendsContentIntoTitleBar)
+            {
+                titleBar.Visibility = Visibility.Collapsed;
+            }
+            ImmersiveWindowHelper.ApplyImmersiveFrame(prompt, root.ActualTheme == ElementTheme.Dark);
+            root.ActualThemeChanged += (_, _) =>
+                ImmersiveWindowHelper.ApplyImmersiveFrame(prompt, root.ActualTheme == ElementTheme.Dark);
             WindowManagerHelper.ResizeWithDpi(prompt.AppWindow, prompt, 460, affirmative == null ? 250 : 330);
             WindowManagerHelper.CenterWindowOnScreen(prompt.AppWindow);
             if (!cancellation.IsCancellationRequested) prompt.Activate();
@@ -161,13 +217,14 @@ public sealed partial class MainWindow : Window
         }
     }
 
-    private Task<bool> ConfirmShellOnUiAsync(string peer, CancellationToken cancellation) =>
-        ConfirmPortMappingOnUiAsync(peer, "127.0.0.1", 22, cancellation, shell: true);
+    private Task<bool> ConfirmShellOnUiAsync(string peer, bool direct, CancellationToken cancellation) =>
+        ConfirmPortMappingOnUiAsync(peer, "127.0.0.1", 22, cancellation, shell: true, directShell: direct);
 
     private Task<bool> ConfirmPortMappingOnUiAsync(string peer, string address, int port, CancellationToken cancellation) =>
         ConfirmPortMappingOnUiAsync(peer, address, port, cancellation, shell: false);
 
-    private Task<bool> ConfirmPortMappingOnUiAsync(string peer, string address, int port, CancellationToken cancellation, bool shell)
+    private Task<bool> ConfirmPortMappingOnUiAsync(string peer, string address, int port, CancellationToken cancellation,
+        bool shell, bool directShell = false)
     {
         var answer = new TaskCompletionSource<bool>(TaskCreationOptions.RunContinuationsAsynchronously);
         if (!DispatcherQueue.TryEnqueue(async () =>
@@ -183,7 +240,7 @@ public sealed partial class MainWindow : Window
                     string target = address.Contains(':') ? $"[{address}]:{port}" : $"{address}:{port}";
                     string title = LocalizationService.GetString(shell ? "Shell_ApprovalTitle" : "PortMapping_ApprovalTitle");
                     string message = shell
-                        ? LocalizationService.Format("Shell_ApprovalMessageFmt", peer)
+                        ? LocalizationService.Format(directShell ? "Shell_DirectApprovalMessageFmt" : "Shell_ApprovalMessageFmt", peer)
                         : LocalizationService.Format("PortMapping_ApprovalMessageFmt", peer, target);
                     var dialog = new ContentDialog
                     {

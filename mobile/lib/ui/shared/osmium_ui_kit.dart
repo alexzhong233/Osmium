@@ -2,12 +2,78 @@ import 'dart:io';
 import 'dart:math' as math;
 
 import 'package:flutter/material.dart';
+import 'package:flutter_miuix/miuix.dart';
 
 import 'package:osmium_mobile/core/i18n/osmium_l10n.dart';
 import 'package:osmium_mobile/core/models/osmium_settings.dart';
+import 'package:osmium_mobile/core/models/stream_display_options.dart';
 import 'package:osmium_mobile/core/theme/osmium_motion.dart';
 import 'package:osmium_mobile/core/theme/osmium_theme.dart';
-import 'package:osmium_mobile/ui/shared/miuix_dialogs.dart';
+
+class MobilePullToRefresh extends StatefulWidget {
+  const MobilePullToRefresh({
+    super.key,
+    required this.onRefresh,
+    required this.child,
+    this.topInset = 0,
+  });
+
+  static const physics = AlwaysScrollableScrollPhysics(
+    parent: ClampingScrollPhysics(),
+  );
+
+  final Future<void> Function() onRefresh;
+  final Widget child;
+  final double topInset;
+
+  @override
+  State<MobilePullToRefresh> createState() => _MobilePullToRefreshState();
+}
+
+class _MobilePullToRefreshState extends State<MobilePullToRefresh> {
+  bool _refreshing = false;
+  bool _failed = false;
+
+  Future<void> _refresh() async {
+    if (_refreshing) return;
+    setState(() {
+      _refreshing = true;
+      _failed = false;
+    });
+    try {
+      await widget.onRefresh();
+    } catch (error, stack) {
+      _failed = true;
+      FlutterError.reportError(
+        FlutterErrorDetails(exception: error, stack: stack),
+      );
+    } finally {
+      if (mounted) setState(() => _refreshing = false);
+    }
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final l10n = context.l10n;
+    final isDark = Theme.of(context).brightness == Brightness.dark;
+    return MiuixPullToRefresh(
+      isRefreshing: _refreshing,
+      onRefresh: _refresh,
+      contentPadding: EdgeInsets.only(top: widget.topInset),
+      color: OsmiumColors.brand(isDark),
+      refreshTexts: [
+        l10n.pullToRefresh,
+        l10n.releaseToRefresh,
+        l10n.refreshing,
+        _failed ? '' : l10n.refreshed,
+      ],
+      child: ScrollConfiguration(
+        behavior: ScrollConfiguration.of(context).copyWith(overscroll: false),
+        child: widget.child,
+      ),
+    );
+  }
+}
 
 /// Clean rounded card (#FFFFFF in light mode, 14dp corner radius, subtle airy
 /// elevation, zero heavy borders).
@@ -335,7 +401,7 @@ class MobileSwitch extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final isDark = darkSurface || Theme.of(context).brightness == Brightness.dark;
-    final activeTrack = OsmiumColors.brand(isDark);
+    const activeTrack = OsmiumColors.brandLight;
     final inactiveTrack = darkSurface
         ? const Color(0xFF363A44)
         : (isDark ? const Color(0xFF343844) : const Color(0xFFE3E6EC));
@@ -368,10 +434,10 @@ class MobileSwitch extends StatelessWidget {
             child: Container(
               width: 23,
               height: 23,
-              decoration: const BoxDecoration(
-                color: Colors.white,
+              decoration: BoxDecoration(
+                color: value ? OsmiumColors.onBrand : Colors.white,
                 shape: BoxShape.circle,
-                boxShadow: [
+                boxShadow: const [
                   BoxShadow(
                     color: Color(0x22000000),
                     blurRadius: 4,
@@ -707,8 +773,9 @@ class MobileOsBadge extends StatelessWidget {
     final isDark = Theme.of(context).brightness == Brightness.dark;
     final lower = osVersion.toLowerCase();
     final bg = online
-        ? OsmiumColors.brand(isDark)
+        ? OsmiumColors.brandLight
         : (isDark ? const Color(0xFF474D5B) : const Color(0xFFB5BAC5));
+    final fg = online ? OsmiumColors.onBrand : Colors.white;
 
     if (lower.contains('mac') ||
         lower.contains('darwin') ||
@@ -724,7 +791,7 @@ class MobileOsBadge extends StatelessWidget {
         child: Icon(
           Icons.laptop_mac_rounded,
           size: size * 0.68,
-          color: Colors.white,
+          color: fg,
         ),
       );
     }
@@ -740,7 +807,7 @@ class MobileOsBadge extends StatelessWidget {
         child: Icon(
           Icons.terminal_rounded,
           size: size * 0.68,
-          color: Colors.white,
+          color: fg,
         ),
       );
     }
@@ -756,22 +823,23 @@ class MobileOsBadge extends StatelessWidget {
         child: Icon(
           Icons.smartphone_rounded,
           size: size * 0.68,
-          color: Colors.white,
+          color: fg,
         ),
       );
     }
 
     return CustomPaint(
       size: Size.square(size),
-      painter: _WindowsBadgePainter(color: bg),
+      painter: _WindowsBadgePainter(color: bg, glyph: fg),
     );
   }
 }
 
 class _WindowsBadgePainter extends CustomPainter {
-  const _WindowsBadgePainter({required this.color});
+  const _WindowsBadgePainter({required this.color, required this.glyph});
 
   final Color color;
+  final Color glyph;
 
   @override
   void paint(Canvas canvas, Size size) {
@@ -786,7 +854,7 @@ class _WindowsBadgePainter extends CustomPainter {
     final gap = size.width * 0.08;
     final cell = (size.width - inset * 2 - gap) / 2;
     final cellRadius = Radius.circular(size.width * 0.05);
-    final white = Paint()..color = Colors.white;
+    final glyphPaint = Paint()..color = glyph;
 
     for (var row = 0; row < 2; row++) {
       for (var col = 0; col < 2; col++) {
@@ -797,7 +865,7 @@ class _WindowsBadgePainter extends CustomPainter {
             Rect.fromLTWH(left, top, cell, cell),
             cellRadius,
           ),
-          white,
+          glyphPaint,
         );
       }
     }
@@ -805,7 +873,7 @@ class _WindowsBadgePainter extends CustomPainter {
 
   @override
   bool shouldRepaint(covariant _WindowsBadgePainter oldDelegate) =>
-      oldDelegate.color != color;
+      oldDelegate.color != color || oldDelegate.glyph != glyph;
 }
 
 class MobileWallpaperBackdrop extends StatelessWidget {
@@ -1108,102 +1176,156 @@ class _AssistIconPainter extends CustomPainter {
       oldDelegate.selected != selected || oldDelegate.color != color;
 }
 
-String streamDisplaySourceLabel(
+String streamDisplayOptionLabel<T extends Object>(
   BuildContext context,
-  StreamDisplaySource source,
-  String fixedLabel,
-) => switch (source) {
+  StreamDisplayOption<T> option,
+  String Function(T) fixedLabel,
+) => switch (option.source) {
   StreamDisplaySource.host => context.l10n.followHostDisplay,
   StreamDisplaySource.controller => context.l10n.followControllerDisplay,
-  StreamDisplaySource.fixed => fixedLabel,
+  StreamDisplaySource.fixed => fixedLabel(option.fixedValue!),
 };
 
-Future<StreamDisplaySource?> showStreamDisplaySourcePicker({
-  required BuildContext context,
-  required String title,
-  required StreamDisplaySource source,
-  required String fixedLabel,
-}) async {
-  final sources = [
-    StreamDisplaySource.host,
-    StreamDisplaySource.controller,
-    if (source == StreamDisplaySource.fixed) StreamDisplaySource.fixed,
-  ];
-  final selected = await showMobileOptionPicker(
-    context: context,
-    title: title,
-    options: [
-      for (final option in sources)
-        streamDisplaySourceLabel(context, option, fixedLabel),
-    ],
-    selectedIndex: sources.indexOf(source),
-  );
-  return selected == null ? null : sources[selected];
-}
+String streamResolutionLabel(StreamResolution value) =>
+    '${value.width}×${value.height}';
 
-/// Clean Miuix bottom sheet option picker for settings sub-pages.
-Future<int?> showMobileOptionPicker({
-  required BuildContext context,
-  required String title,
-  required List<String> options,
-  required int selectedIndex,
-}) {
-  final isDark = Theme.of(context).brightness == Brightness.dark;
-  return showMiuixModalSheet<int>(
-    context: context,
-    title: title,
-    builder: (ctx) {
-      return ConstrainedBox(
-        constraints: BoxConstraints(
-          maxHeight: MediaQuery.sizeOf(ctx).height * 0.56,
-        ),
-        child: ListView.separated(
-          shrinkWrap: true,
-          padding: const EdgeInsets.only(bottom: 12),
-          itemCount: options.length,
-          separatorBuilder: (_, _) => const MobileDivider(),
-          itemBuilder: (_, index) {
-            final selected = index == selectedIndex;
-            return InkWell(
-              onTap: () {
-                OsmiumHaptics.selection();
-                Navigator.of(ctx).pop(index);
-              },
-              child: Padding(
-                padding: const EdgeInsets.symmetric(
-                  horizontal: 22,
-                  vertical: 15,
-                ),
-                child: Row(
-                  children: [
-                    Expanded(
-                      child: Text(
-                        options[index],
-                        style: TextStyle(
-                          fontFamily: OsmiumTheme.fontFamily,
-                          fontSize: 15.5,
-                          fontWeight: selected
-                              ? FontWeight.w600
-                              : FontWeight.w400,
-                          color: selected
-                              ? OsmiumColors.brand(isDark)
-                              : OsmiumColors.textPrimary(isDark),
+String streamFrameRateLabel(int value) => '$value FPS';
+
+class MobileOptionDropdown<T extends Object> extends StatelessWidget {
+  const MobileOptionDropdown({
+    super.key,
+    required this.options,
+    required this.value,
+    required this.labelFor,
+    required this.onSelected,
+    required this.anchorBuilder,
+    this.darkPopup = false,
+  });
+
+  final List<T> options;
+  final T value;
+  final String Function(T) labelFor;
+  final ValueChanged<T> onSelected;
+  final Widget Function(VoidCallback?) anchorBuilder;
+  final bool darkPopup;
+
+  Future<void> _open(BuildContext context) async {
+    if (ModalRoute.of(context)?.isCurrent == false) return;
+    final box = context.findRenderObject();
+    if (box is! RenderBox || !box.hasSize) return;
+    final anchor = Rect.fromPoints(
+      box.localToGlobal(Offset.zero),
+      box.localToGlobal(box.size.bottomRight(Offset.zero)),
+    );
+    final theme = MiuixTheme.of(context);
+    final popupTheme = darkPopup
+        ? theme.copyWith(
+            colors: OsmiumTheme.darkColors(),
+            brightness: Brightness.dark,
+          )
+        : theme;
+    final entries = [
+      MiuixDropdownEntry(
+        items: [
+          for (final option in options)
+            MiuixDropdownItem(text: labelFor(option), selected: option == value),
+        ],
+      ),
+    ];
+
+    final selected = await showGeneralDialog<T>(
+      context: context,
+      barrierDismissible: true,
+      barrierLabel: MaterialLocalizations.of(context).modalBarrierDismissLabel,
+      barrierColor: Colors.transparent,
+      transitionDuration: OsmiumMotion.durationOr(context, OsmiumMotion.small),
+      pageBuilder: (popupContext, _, _) {
+        void close([T? result]) {
+          if (ModalRoute.of(popupContext)?.isCurrent == true) {
+            Navigator.of(popupContext).pop<T>(result);
+          }
+        }
+
+        return MiuixTheme(
+          data: popupTheme,
+          child: MiuixPopupScope(
+            child: MiuixPopupHost(
+              child: MiuixOverlayListPopup(
+                show: true,
+                anchorBounds: anchor,
+                alignment: MiuixPopupAlign.end,
+                renderInRootScaffold: false,
+                onDismissRequest: close,
+                content: Builder(
+                  builder: (context) => MiuixListPopupColumn(
+                    children: [
+                      MiuixDropdownEntriesPopupContent(
+                        entries: entries,
+                        dropdownColors: MiuixDropdownDefaults.dropdownColors(
+                          context,
                         ),
+                        onItemClick: (_, index) {
+                          OsmiumHaptics.selection();
+                          close(options[index]);
+                        },
                       ),
-                    ),
-                    if (selected)
-                      Icon(
-                        Icons.check_rounded,
-                        size: 20,
-                        color: OsmiumColors.brand(isDark),
-                      ),
-                  ],
+                    ],
+                  ),
                 ),
               ),
-            );
-          },
+            ),
+          ),
+        );
+      },
+    );
+    if (context.mounted && selected != null) {
+      onSelected(selected);
+    }
+  }
+
+  @override
+  Widget build(BuildContext context) =>
+      anchorBuilder(options.isEmpty ? null : () => _open(context));
+}
+
+class MobileOptionTile<T extends Object> extends StatelessWidget {
+  const MobileOptionTile({
+    super.key,
+    required this.title,
+    this.subtitle,
+    required this.options,
+    required this.value,
+    required this.labelFor,
+    required this.onSelected,
+  });
+
+  final String title;
+  final String? subtitle;
+  final List<T> options;
+  final T value;
+  final String Function(T) labelFor;
+  final ValueChanged<T> onSelected;
+
+  @override
+  Widget build(BuildContext context) => MobileOptionDropdown<T>(
+    options: options,
+    value: value,
+    labelFor: labelFor,
+    onSelected: onSelected,
+    anchorBuilder: (open) => MobileListTile(
+      title: title,
+      subtitle: subtitle,
+      trailingText: labelFor(value),
+      trailing: Icon(
+        Icons.expand_more_rounded,
+        size: 19,
+        color: OsmiumColors.chevron(
+          Theme.of(context).brightness == Brightness.dark,
         ),
-      );
-    },
+      ),
+      enabled: open != null,
+      showChevron: false,
+      onTap: open,
+    ),
   );
 }

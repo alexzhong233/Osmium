@@ -105,7 +105,7 @@ namespace osmium::mobile
         bool ManagesDirectRecovery() const { return m_Ipv4StandbyActive.load(std::memory_order_acquire); }
 #endif
         uint8_t GetPeerCaps() const { return m_PeerCaps.load(std::memory_order_acquire); }
-        int32_t SetRelayPreference(bool enabled);
+        int32_t SetRelayPreference(bool enabled, bool automaticFallback = false);
         void ConfigureP2pUpgrade(
             bool enabled,
             const char* stunHost,
@@ -201,7 +201,7 @@ namespace osmium::mobile
         bool WaitForAlternateDirect(MobileTransport& probe, int32_t fromRoute);
         bool ConfirmProbeOnRelay(uint16_t round, const uint8_t token[16]);
         void TickDirectPath();
-        void ReturnToRelay(uint16_t epoch);
+        void ReturnToRelay(uint16_t epoch, bool stayOnRelay);
         int DetachWinningDirectSocket(
             sockaddr_storage& outPeer,
             socklen_t& outPeerLen,
@@ -213,6 +213,7 @@ namespace osmium::mobile
         static std::string BuildCandidatesJson(const std::vector<CandidateEndpoint>& list);
         static std::vector<CandidateEndpoint> ParseCandidatesJson(const char* jsonStr);
         static std::string SockAddrToString(const sockaddr_storage& ss);
+        bool IsOnLinkIPv6Peer(const sockaddr_storage& addr) const;
 
         int m_Sock4 = -1;
         int m_Sock6 = -1;
@@ -227,6 +228,7 @@ namespace osmium::mobile
         bool m_HasPublicV6 = false;
         std::vector<uint32_t> m_LocalLanIps;
         std::vector<uint32_t> m_LocalPublicIps;
+        std::vector<natpunch::IPv6OnLinkNetwork> m_IPv6OnLinkNetworks;
         std::vector<int> m_ExtraSocks; // symmetric-NAT punch sockets, kept across attempts
         std::vector<BoundV6Socket> m_ExtraV6Socks; // per-IPv6 explicit source-bound punch sockets
         portmap::PortMapResult m_PortMap;          // active UPnP IGD / NAT-PMP UDP mapping
@@ -327,6 +329,7 @@ namespace osmium::mobile
         std::condition_variable m_UpgradeCv;
         bool m_UpgradeEnabled = false;
         bool m_RelayPreferred = false;
+        bool m_AutomaticRelayRequested = false;
         bool m_UpgradeStop = false;
         bool m_UpgradeDeclined = false;
         relaypath::RelayCycleBudget m_RelayCycles;

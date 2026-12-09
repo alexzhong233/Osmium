@@ -13,6 +13,16 @@ val keystoreProperties = Properties().apply {
     if (file.exists()) file.inputStream().use { load(it) }
 }
 
+val gitCommitPattern = Regex("^[0-9a-fA-F]{40}([0-9a-fA-F]{24})?$")
+val gitCommitHash = runCatching {
+    providers.exec {
+        workingDir(rootProject.projectDir)
+        commandLine("git", "rev-parse", "--verify", "HEAD")
+    }.standardOutput.asText.get().trim()
+}.getOrNull()?.takeIf(gitCommitPattern::matches)
+    ?: providers.environmentVariable("GITHUB_SHA").orNull
+        ?.takeIf(gitCommitPattern::matches).orEmpty()
+
 android {
     namespace = "com.osmium.osmium_mobile"
     compileSdk = 36
@@ -21,6 +31,10 @@ android {
     compileOptions {
         sourceCompatibility = JavaVersion.VERSION_17
         targetCompatibility = JavaVersion.VERSION_17
+    }
+
+    buildFeatures {
+        buildConfig = true
     }
 
     defaultConfig {
@@ -33,6 +47,7 @@ android {
         } else {
             flutter.versionName
         }
+        buildConfigField("String", "GIT_COMMIT_HASH", "\"$gitCommitHash\"")
 
         // Flutter assigns ABI filters to each split when --split-per-abi is set.
         if (providers.gradleProperty("split-per-abi").orNull != "true") {
@@ -46,6 +61,7 @@ android {
                 cppFlags += listOf("-std=c++20", "-O2", "-fexceptions", "-frtti")
                 arguments += listOf(
                     "-DANDROID_STL=c++_shared",
+                    "-DANDROID_WEAK_API_DEFS=ON",
                     "-DENABLE_TESTING=OFF",
                     "-DENABLE_PROGRAMS=OFF",
                     "-DOPUS_BUILD_TESTING=OFF",

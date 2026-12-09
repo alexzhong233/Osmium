@@ -14,7 +14,9 @@ import 'package:osmium_mobile/ui/shell/home_shell.dart';
 import 'package:osmium_mobile/ui/widgets/osmium_page_transitions.dart';
 
 class OsmiumApp extends ConsumerStatefulWidget {
-  const OsmiumApp({super.key});
+  const OsmiumApp({super.key, this.onHomeReady});
+
+  final VoidCallback? onHomeReady;
 
   @override
   ConsumerState<OsmiumApp> createState() => _OsmiumAppState();
@@ -115,8 +117,20 @@ class _OsmiumAppState extends ConsumerState<OsmiumApp> {
         scaffoldBackgroundColor: OsmiumColors.pageBgLight,
         colorScheme: ColorScheme.fromSeed(
           seedColor: OsmiumColors.brandLight,
+          primary: OsmiumColors.brandLight,
+          onPrimary: OsmiumColors.onBrand,
           brightness: Brightness.light,
           surface: OsmiumColors.pageBgLight,
+        ),
+        textButtonTheme: TextButtonThemeData(
+          style: TextButton.styleFrom(
+            foregroundColor: OsmiumColors.brandTextLight,
+          ),
+        ),
+        outlinedButtonTheme: OutlinedButtonThemeData(
+          style: OutlinedButton.styleFrom(
+            foregroundColor: OsmiumColors.brandTextLight,
+          ),
         ),
         pageTransitionsTheme: _pageTransitions,
       ),
@@ -127,6 +141,8 @@ class _OsmiumAppState extends ConsumerState<OsmiumApp> {
         scaffoldBackgroundColor: OsmiumColors.pageBgDark,
         colorScheme: ColorScheme.fromSeed(
           seedColor: OsmiumColors.brandDark,
+          primary: OsmiumColors.brandDark,
+          onPrimary: OsmiumColors.onBrand,
           brightness: Brightness.dark,
           surface: OsmiumColors.pageBgDark,
         ),
@@ -171,7 +187,7 @@ class _OsmiumAppState extends ConsumerState<OsmiumApp> {
           ),
         );
       },
-      home: const HomeShell(),
+      home: HomeShell(onReady: widget.onHomeReady),
     );
   }
 }

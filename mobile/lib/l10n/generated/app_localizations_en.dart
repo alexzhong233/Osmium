@@ -139,7 +139,7 @@ class AppLocalizationsEn extends AppLocalizations {
   String get sessionDebugLogs => 'Remote session logs';
 
   @override
-  String get sessionDebugLogsHint => 'View and share saved session logs';
+  String get sessionDebugLogsHint => 'View, share or delete saved session logs';
 
   @override
   String get sessionDebugLogsEmpty => 'No remote session logs yet';
@@ -157,6 +157,12 @@ class AppLocalizationsEn extends AppLocalizations {
 
   @override
   String get exportDialogTitle => 'Save key layout';
+
+  @override
+  String get sessionDebugLogDelete => 'Delete log';
+
+  @override
+  String get sessionDebugLogDeleteFailed => 'Couldn\'t delete this log';
 
   @override
   String get importDialogTitle => 'Choose a key layout file';
@@ -651,6 +657,20 @@ class AppLocalizationsEn extends AppLocalizations {
   String get autoShowKeyboard => 'Auto-show keyboard';
 
   @override
+  String get physicalKeyboardShortcuts => 'Physical keyboard shortcuts';
+
+  @override
+  String get physicalKeyboardShortcutsHint =>
+      'Enable in Accessibility settings to send shortcuts like Win+R while the remote session is in focus.';
+
+  @override
+  String get physicalKeyboardShortcutsEnabled => 'On';
+
+  @override
+  String get physicalKeyboardAccessibilityUnavailable =>
+      'Could not open Accessibility settings';
+
+  @override
   String get captureExternalMouse => 'Capture external mouse';
 
   @override
@@ -661,6 +681,9 @@ class AppLocalizationsEn extends AppLocalizations {
 
   @override
   String get phoneIme => 'Phone keyboard';
+
+  @override
+  String get floatingKeyboard => 'Floating keyboard';
 
   @override
   String get keyboardShortcuts => 'Shortcuts';
@@ -697,6 +720,13 @@ class AppLocalizationsEn extends AppLocalizations {
 
   @override
   String get autoBitrate => 'Auto bitrate';
+
+  @override
+  String get androidHdrToneMapping => 'The host tone-maps HDR to SDR for Android.';
+
+  @override
+  String get yuv420DecodeFallback =>
+      'YUV 4:4:4 decoding failed. Switching this session to 4:2:0.';
 
   @override
   String get unlock500MbpsCap => 'Unlock 500 Mbps cap';
@@ -1453,7 +1483,7 @@ class AppLocalizationsEn extends AppLocalizations {
   String get sessionAutomaticRelayFallbackHint => 'Switch automatically if the internet connection remains unusable. Relay can still be used if a new connection fails.';
 
   @override
-  String get sessionLanDirectOnlyHint => 'Local connections stay direct.';
+  String get sessionLanDirectOnlyHint => 'Unavailable on LAN';
 
   @override
   String get sessionRelaySwitching => 'Connecting to a relay';
@@ -1489,6 +1519,9 @@ class AppLocalizationsEn extends AppLocalizations {
 
   @override
   String get performanceOverlay => 'Performance overlay';
+
+  @override
+  String get lockOsdPosition => 'Lock OSD position';
 
   @override
   String get networkOsd => 'Network status OSD';
@@ -1538,6 +1571,30 @@ class AppLocalizationsEn extends AppLocalizations {
 
   @override
   String get about => 'About';
+
+  @override
+  String get aboutGithubRepository => 'GitHub source code';
+
+  @override
+  String get aboutGithubContributors => 'GitHub contributors';
+
+  @override
+  String get aboutViewContributors => 'View all contributors on GitHub';
+
+  @override
+  String get aboutVersion => 'App version';
+
+  @override
+  String get aboutBuildHash => 'Build Git hash';
+
+  @override
+  String get aboutBuildInfoUnavailable => 'Unavailable';
+
+  @override
+  String get aboutOpenSourceLicenses => 'Open-source licenses';
+
+  @override
+  String get aboutLinkFailed => 'Unable to open the link';
 
   @override
   String get checkForUpdates => 'Check for updates';
@@ -2667,6 +2724,42 @@ class AppLocalizationsEn extends AppLocalizations {
   String get layoutExchangeTitle => 'Key layouts';
 
   @override
+  String get layoutExchangeDetails => 'Template details';
+
+  @override
+  String get layoutExchangePublisher => 'Publisher';
+
+  @override
+  String get layoutExchangeComponents => 'Template components';
+
+  @override
+  String get layoutExchangeLike => 'Like';
+
+  @override
+  String get layoutExchangeUnlike => 'Unlike';
+
+  @override
+  String get layoutExchangeFavorite => 'Favorite';
+
+  @override
+  String get layoutExchangeUnfavorite => 'Remove favorite';
+
+  @override
+  String get layoutExchangeFavoritesOnly => 'Favorites only';
+
+  @override
+  String get layoutExchangeUpdate => 'Update template';
+
+  @override
+  String get layoutExchangeUpdated => 'Template updated.';
+
+  @override
+  String get layoutExchangeUpdateRejected => 'The update did not pass moderation. The previous version was kept.';
+
+  @override
+  String get layoutExchangeTemplateEmpty => 'Add at least one button to the template.';
+
+  @override
   String get layoutExchangeInbox => 'Inbox';
 
   @override
@@ -2834,4 +2927,18 @@ class AppLocalizationsEn extends AppLocalizations {
 
   @override
   String get layoutWorkshopCloudStatusUnknown => 'Cloud status unconfirmed';
+
+  @override
+  String get layoutWorkshopUploadToCloud => 'Upload to cloud';
+
+  @override
+  String get layoutWorkshopRemoveFromCloud => 'Remove from cloud';
+
+  @override
+  String get layoutWorkshopRemoveFromCloudHint =>
+      'This device will keep a copy you can use locally.';
+
+  @override
+  String get layoutWorkshopRemovedFromCloud =>
+      'Removed from cloud. A local copy is saved.';
 }

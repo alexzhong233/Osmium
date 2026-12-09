@@ -28,7 +28,7 @@ public enum PortMappingError
     ApprovalTimeout,
 }
 
-public sealed class PortMappingClient : IDisposable
+public sealed partial class PortMappingClient : IDisposable
 {
     private sealed class Mapping(PortMappingRule rule, uint id, CancellationToken lifetime, CancellationToken caller, bool shell)
     {
@@ -227,6 +227,7 @@ public sealed class PortMappingClient : IDisposable
         if (_stop.IsCancellationRequested || packet.Length < 5) return false;
         var command = (Command)packet[0];
         uint id = BinaryPrimitives.ReadUInt32LittleEndian(packet.AsSpan(1, 4));
+        if (ReceiveTerminal(command, id, packet) is bool terminalResult) return terminalResult;
         if (command == Command.Allowed && packet.Length == 6)
         {
             var mapping = _mappings.Values.FirstOrDefault(mapping => mapping.Id == id);
@@ -287,6 +288,7 @@ public sealed class PortMappingClient : IDisposable
     public void Dispose()
     {
         _stop.Cancel();
+        Interlocked.Exchange(ref _terminal, null)?.Close(notifyPeer: false);
         _channel.PortPacketReceived = null;
         foreach (var mapping in _mappings.Values)
             Stop(mapping, notifyPeer: false);
@@ -295,7 +297,11 @@ public sealed class PortMappingClient : IDisposable
 
 internal static class PortMappingWire
 {
-    internal enum Command : byte { Allow = 1, Allowed, Stop, Open, Opened, Data, End, Reset, AllowShell }
+    internal enum Command : byte
+    {
+        Allow = 1, Allowed, Stop, Open, Opened, Data, End, Reset, AllowShell,
+        OpenTerminal, TerminalOpened, TerminalInput, TerminalOutput, TerminalResize, TerminalClosed
+    }
 
     internal static Task<bool> SendAsync(AuxTransferChannel channel, Command command, uint id,
         ReadOnlyMemory<byte> payload, CancellationToken cancellation)

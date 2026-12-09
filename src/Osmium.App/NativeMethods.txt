@@ -40,6 +40,7 @@ GetDisplayConfigBufferSizes
 GetDpiForWindow
 GetForegroundWindow
 GetIconInfo
+GetKeyState
 GetMessageTime
 GetModuleHandleW
 GetObjectW

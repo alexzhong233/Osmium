@@ -30,9 +30,13 @@ namespace Osmium.App.Views;
 
 public sealed partial class RemoteSessionWindow : Window
 {
-    private (float normX, float normY) ComputeNormalizedVideoCoords(Point localDip)
+    private bool TryComputeNormalizedVideoCoords(Point localDip, out float nx, out float ny)
     {
-        return MapToVideo(localDip.X, localDip.Y, CurrentVideoViewportDip());
+        if (_desktopPairRequested)
+            return TryMapDesktopPairPoint(localDip.X, localDip.Y, VideoInputSurface.ActualWidth,
+                VideoInputSurface.ActualHeight, out nx, out ny);
+        (nx, ny) = MapToVideo(localDip.X, localDip.Y, CurrentVideoViewportDip());
+        return !DesktopPairTransitionBlocksPointer;
     }
 
     private void VideoInputSurface_PointerEntered(object sender, PointerRoutedEventArgs e)
@@ -41,8 +45,8 @@ public sealed partial class RemoteSessionWindow : Window
         if (_clientHandle == IntPtr.Zero || _isCursorCaptured || _isClosed || _remoteSessionEnded ||
             _openFlyoutCount > 0) return;
         var pt = e.GetCurrentPoint(VideoInputSurface);
-        var (nx, ny) = ComputeNormalizedVideoCoords(pt.Position);
-        SendAbsoluteMouseImmediate(nx, ny);
+        if (TryComputeNormalizedVideoCoords(pt.Position, out float nx, out float ny))
+            SendAbsoluteMouseImmediate(nx, ny);
         if (CurrentSmartMouseStatus is { Mode: SmartMouseMode.Relative }) SyncKeyboardHookAndCursorCapture();
     }
 
@@ -76,13 +80,17 @@ public sealed partial class RemoteSessionWindow : Window
 
         var pt = e.GetCurrentPoint(VideoInputSurface);
         // Ctrl + drag scrolls the 1:1 picture instead of clicking the host (#9).
-        if (IsControlDown() && TryBeginViewPan(pt.Position))
+        if (!_desktopPairRequested && IsControlDown() && TryBeginViewPan(pt.Position))
         {
             VideoInputSurface.CapturePointer(e.Pointer);
             e.Handled = true;
             return;
         }
-        var (nx, ny) = ComputeNormalizedVideoCoords(pt.Position);
+        if (!TryComputeNormalizedVideoCoords(pt.Position, out float nx, out float ny))
+        {
+            e.Handled = true;
+            return;
+        }
         SendAbsoluteMouseImmediate(nx, ny, force: true);
 
         byte btn = PressedButtonOf(pt.Properties.PointerUpdateKind);
@@ -121,8 +129,8 @@ public sealed partial class RemoteSessionWindow : Window
         }
 
         var pt = e.GetCurrentPoint(VideoInputSurface);
-        var (nx, ny) = ComputeNormalizedVideoCoords(pt.Position);
-        SendAbsoluteMouseImmediate(nx, ny, force: true);
+        if (TryComputeNormalizedVideoCoords(pt.Position, out float nx, out float ny))
+            SendAbsoluteMouseImmediate(nx, ny, force: true);
 
         byte btn = ReleasedButtonOf(pt.Properties.PointerUpdateKind);
         if (btn != 0)
@@ -179,8 +187,10 @@ public sealed partial class RemoteSessionWindow : Window
             {
                 NativeMethods.Osmium_ClientSendMouseButton(_clientHandle, released, 0);
             }
-            else if (pressed != 0 && _openFlyoutCount == 0)
+            else if (pressed != 0 && _openFlyoutCount == 0 &&
+                     TryComputeNormalizedVideoCoords(e.GetCurrentPoint(VideoInputSurface).Position, out float nx, out float ny))
             {
+                SendAbsoluteMouseImmediate(nx, ny, force: true);
                 NativeMethods.Osmium_ClientSendMouseButton(_clientHandle, pressed, 1);
             }
         }
@@ -196,14 +206,19 @@ public sealed partial class RemoteSessionWindow : Window
         }
 
         var pt = e.GetCurrentPoint(VideoInputSurface);
-        var (cx, cy) = ComputeNormalizedVideoCoords(pt.Position);
-        SendAbsoluteMouseImmediate(cx, cy);
+        if (TryComputeNormalizedVideoCoords(pt.Position, out float cx, out float cy))
+            SendAbsoluteMouseImmediate(cx, cy);
     }
 
     private void VideoInputSurface_PointerWheelChanged(object sender, PointerRoutedEventArgs e)
     {
         if (_clientHandle == IntPtr.Zero || _isCursorCaptured) return;
         var pt = e.GetCurrentPoint(VideoInputSurface);
+        if (_desktopPairRequested || DesktopPairTransitionBlocksPointer)
+        {
+            if (!TryComputeNormalizedVideoCoords(pt.Position, out float nx, out float ny)) return;
+            SendAbsoluteMouseImmediate(nx, ny, force: true);
+        }
         short delta = (short)pt.Properties.MouseWheelDelta;
         if (pt.Properties.IsHorizontalMouseWheel)
         {
@@ -240,17 +255,7 @@ public sealed partial class RemoteSessionWindow : Window
         return focused is TextBox or PasswordBox or RichEditBox;
     }
 
-    private bool IsControlDown() => _llLCtrlDown || _llRCtrlDown || GetAsyncKeyState(0x11) < 0;
-
-    private bool AreTripleShortcutModifiersDown()
-    {
-        bool alt = _llLAltDown || (GetAsyncKeyState(0xA4) & 0x8000) != 0;
-        bool shift = _llLShiftDown || _llRShiftDown ||
-                     (GetAsyncKeyState(0x10) & 0x8000) != 0 ||
-                     (GetAsyncKeyState(0xA0) & 0x8000) != 0 ||
-                     (GetAsyncKeyState(0xA1) & 0x8000) != 0;
-        return IsControlDown() && alt && shift;
-    }
+    private bool IsControlDown() => _keyboardHook?.IsControlDown == true || GetAsyncKeyState(0x11) < 0;
 
     private bool ExecuteSessionShortcut(VirtualKey key)
     {
@@ -273,6 +278,9 @@ public sealed partial class RemoteSessionWindow : Window
             case VirtualKey.F:
                 SetFullscreenState(!_isFullscreen);
                 return true;
+            case VirtualKey.I:
+                ToggleImmersiveFullscreen();
+                return true;
             case VirtualKey.O:
                 var s = App.Engine.SettingsService.Settings;
                 s.ShowPerformanceOverlay = !s.ShowPerformanceOverlay;
@@ -289,12 +297,14 @@ public sealed partial class RemoteSessionWindow : Window
 
     private void RootSessionGrid_PreviewKeyDown(object sender, KeyRoutedEventArgs e)
     {
-        RouteWindowKeyboardEvent(e, down: true);
+        if (RouteWindowKeyboardEvent((ushort)e.Key, (ushort)e.KeyStatus.ScanCode, e.KeyStatus.IsExtendedKey, down: true))
+            e.Handled = true;
     }
 
     private void RootSessionGrid_PreviewKeyUp(object sender, KeyRoutedEventArgs e)
     {
-        RouteWindowKeyboardEvent(e, down: false);
+        if (RouteWindowKeyboardEvent((ushort)e.Key, (ushort)e.KeyStatus.ScanCode, e.KeyStatus.IsExtendedKey, down: false))
+            e.Handled = true;
     }
 
     private static ushort ResolveExactVk(ushort vk, ushort scanCode, bool isExtended)
@@ -314,12 +324,13 @@ public sealed partial class RemoteSessionWindow : Window
         bool wasFocused = _isWindowFocused;
         _isWindowFocused = args.WindowActivationState != WindowActivationState.Deactivated &&
                            !IsWindowMinimizedOrHidden();
+        if (_desktopPairPresenter is { } presenter) presenter.IsAlwaysOnTop = _isWindowFocused;
         if (!_isWindowFocused)
         {
             if (wasFocused) RememberClipboardOnDeactivation();
             ReleaseCursorCapture(manualPause: false);
-            SetLowLevelKeyboardHook(false);
-            ReleaseHeldRemoteInput(includeKeys: true);
+            SyncSessionKeyboardCapture();
+            ReleaseHeldRemoteInput(includeKeys: false);
         }
         else
         {
@@ -511,11 +522,6 @@ public sealed partial class RemoteSessionWindow : Window
                 var mouse = new RawInputDevice { UsagePage = 1, Usage = 2, Flags = RidevInputSink, Target = _hwnd };
                 if (RegisterRawInputDevices([mouse], 1, (uint)Marshal.SizeOf<RawInputDevice>())) _rawMouseTarget = _hwnd;
             }
-            if (_rawKeyboardTarget != _hwnd)
-            {
-                var keyboard = new RawInputDevice { UsagePage = 1, Usage = 6, Target = _hwnd };
-                if (RegisterRawInputDevices([keyboard], 1, (uint)Marshal.SizeOf<RawInputDevice>())) _rawKeyboardTarget = _hwnd;
-            }
         }
     }
 
@@ -603,7 +609,9 @@ public sealed partial class RemoteSessionWindow : Window
     private void DetachInputWndProcAndHooks()
     {
         DetachClipboardListener();
-        SetLowLevelKeyboardHook(false);
+        StopSessionKeyboardCapture();
+        _keyboardHook?.Dispose();
+        _keyboardHook = null;
 
         lock (RawMouseRegistrationLock)
         {
@@ -612,12 +620,6 @@ public sealed partial class RemoteSessionWindow : Window
                 var rid = new RawInputDevice { UsagePage = 0x01, Usage = 0x02, Flags = RidevRemove, Target = IntPtr.Zero };
                 RegisterRawInputDevices([rid], 1, (uint)Marshal.SizeOf<RawInputDevice>());
                 _rawMouseTarget = IntPtr.Zero;
-            }
-            if (_hwnd != IntPtr.Zero && _rawKeyboardTarget == _hwnd)
-            {
-                var keyboard = new RawInputDevice { UsagePage = 1, Usage = 6, Flags = RidevRemove };
-                RegisterRawInputDevices([keyboard], 1, (uint)Marshal.SizeOf<RawInputDevice>());
-                _rawKeyboardTarget = IntPtr.Zero;
             }
         }
 
@@ -694,6 +696,8 @@ public sealed partial class RemoteSessionWindow : Window
 
                 if (hwnd == win._hwnd)
                 {
+                    if (msg == WmDisplayChange && win._desktopPairRequested)
+                        win.DispatcherQueue.TryEnqueue(() => win.UpdateDesktopPair(displaysChanged: true));
                     if (msg == WmSizing) win._hasRememberedWindowSize = true;
                     bool minimizingOrDeactivating =
                         (msg == WmSysCommand && (((uint)wParam.ToInt64()) & 0xFFF0U) == ScMinimize) ||
@@ -707,8 +711,9 @@ public sealed partial class RemoteSessionWindow : Window
                         if (win._isWindowFocused) win.RememberClipboardOnDeactivation();
                         win._isWindowFocused = false;
                         win.ReleaseCursorCaptureWin32();
-                        win.SetLowLevelKeyboardHook(false);
-                        win.ReleaseHeldRemoteInput(includeKeys: true);
+                        if (msg != WmActivate || !IsKeyboardWindowForeground(win._hwnd))
+                            win.StopSessionKeyboardCapture();
+                        win.ReleaseHeldRemoteInput(includeKeys: false);
                         win.DispatcherQueue.TryEnqueue(() =>
                         {
                             if (!win._isClosed)
@@ -742,13 +747,25 @@ public sealed partial class RemoteSessionWindow : Window
                     win.OnLocalClipboardUpdated();
                 }
 
-                if (msg == WmInput && hwnd == win._hwnd &&
-                    (Volatile.Read(ref _rawMouseTarget) == hwnd || Volatile.Read(ref _rawKeyboardTarget) == hwnd) &&
+                if (msg is WmKeyDown or WmKeyUp or WmSysKeyDown or WmSysKeyUp)
+                {
+                    uint keyData = unchecked((uint)lParam.ToInt64());
+                    ushort scan = (ushort)((keyData >> 16) & 0xff);
+                    bool extended = (keyData & 0x01000000) != 0;
+                    bool down = msg is WmKeyDown or WmSysKeyDown;
+                    if (win.RouteWindowKeyboardEvent((ushort)wParam.ToInt64(), scan, extended, down))
+                        return IntPtr.Zero;
+                }
+
+                if (msg == WmInput && hwnd == win._hwnd && Volatile.Read(ref _rawMouseTarget) == hwnd &&
                     win._isWindowFocused && !win._remoteSessionEnded && win._openFlyoutCount == 0 &&
                     !win.IsWindowMinimizedOrHidden())
                 {
                     win.ProcessSessionRawInput(lParam);
                 }
+
+                if (msg == WmSetCursor && (lParam.ToInt64() & 0xFFFF) == 1 && win.TrySetRemoteBitmapCursor())
+                    return new IntPtr(1);
 
                 if (win._isCursorCaptured && win._isWindowFocused && !win._remoteSessionEnded &&
                     !win.IsWindowMinimizedOrHidden())
@@ -839,11 +856,13 @@ public sealed partial class RemoteSessionWindow : Window
 
         double localX = clientX - sl;
         double localY = clientY - st;
+        if (_desktopPairRequested)
+            return TryMapDesktopPairPoint(localX, localY, sw, sh, out nx, out ny);
         int srcW = _cachedStreamWidth;
         int srcH = _cachedStreamHeight;
         Rect vp = ComputeVideoViewportRect(sw, sh, srcW, srcH, 1.0);
         (nx, ny) = MapToVideo(localX, localY, vp);
-        return true;
+        return !DesktopPairTransitionBlocksPointer;
     }
 
     private bool TrySampleCurrentCursorNorm(out float nx, out float ny)

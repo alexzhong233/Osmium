@@ -386,6 +386,18 @@ abstract class AppLocalizations {
   /// **'Save key layout'**
   String get exportDialogTitle;
 
+  /// No description provided for @sessionDebugLogDelete.
+  ///
+  /// In en, this message translates to:
+  /// **'Delete log'**
+  String get sessionDebugLogDelete;
+
+  /// No description provided for @sessionDebugLogDeleteFailed.
+  ///
+  /// In en, this message translates to:
+  /// **'Couldn\'t delete this log'**
+  String get sessionDebugLogDeleteFailed;
+
   /// No description provided for @importDialogTitle.
   ///
   /// In en, this message translates to:
@@ -1295,6 +1307,10 @@ abstract class AppLocalizations {
   /// In en, this message translates to:
   /// **'Auto-show keyboard'**
   String get autoShowKeyboard;
+  String get physicalKeyboardShortcuts;
+  String get physicalKeyboardShortcutsHint;
+  String get physicalKeyboardShortcutsEnabled;
+  String get physicalKeyboardAccessibilityUnavailable;
 
   /// No description provided for @captureExternalMouse.
   ///
@@ -1319,6 +1335,12 @@ abstract class AppLocalizations {
   /// In en, this message translates to:
   /// **'Phone keyboard'**
   String get phoneIme;
+
+  /// No description provided for @floatingKeyboard.
+  ///
+  /// In en, this message translates to:
+  /// **'Floating keyboard'**
+  String get floatingKeyboard;
 
   /// No description provided for @keyboardShortcuts.
   ///
@@ -1391,6 +1413,9 @@ abstract class AppLocalizations {
   /// In en, this message translates to:
   /// **'Auto bitrate'**
   String get autoBitrate;
+
+  String get androidHdrToneMapping;
+  String get yuv420DecodeFallback;
 
   /// No description provided for @unlock500MbpsCap.
   ///
@@ -2838,6 +2863,12 @@ abstract class AppLocalizations {
   /// **'Performance overlay'**
   String get performanceOverlay;
 
+  /// No description provided for @lockOsdPosition.
+  ///
+  /// In en, this message translates to:
+  /// **'Lock OSD position'**
+  String get lockOsdPosition;
+
   /// No description provided for @networkOsd.
   ///
   /// In en, this message translates to:
@@ -2927,6 +2958,22 @@ abstract class AppLocalizations {
   /// In en, this message translates to:
   /// **'About'**
   String get about;
+
+  String get aboutGithubRepository;
+
+  String get aboutGithubContributors;
+
+  String get aboutViewContributors;
+
+  String get aboutVersion;
+
+  String get aboutBuildHash;
+
+  String get aboutBuildInfoUnavailable;
+
+  String get aboutOpenSourceLicenses;
+
+  String get aboutLinkFailed;
 
   /// No description provided for @checkForUpdates.
   ///
@@ -4756,6 +4803,30 @@ abstract class AppLocalizations {
   /// **'Key layouts'**
   String get layoutExchangeTitle;
 
+  String get layoutExchangeDetails;
+
+  String get layoutExchangePublisher;
+
+  String get layoutExchangeComponents;
+
+  String get layoutExchangeLike;
+
+  String get layoutExchangeUnlike;
+
+  String get layoutExchangeFavorite;
+
+  String get layoutExchangeUnfavorite;
+
+  String get layoutExchangeFavoritesOnly;
+
+  String get layoutExchangeUpdate;
+
+  String get layoutExchangeUpdated;
+
+  String get layoutExchangeUpdateRejected;
+
+  String get layoutExchangeTemplateEmpty;
+
   /// No description provided for @layoutExchangeInbox.
   ///
   /// In en, this message translates to:
@@ -5061,6 +5132,10 @@ abstract class AppLocalizations {
   /// In en, this message translates to:
   /// **'Cloud status unconfirmed'**
   String get layoutWorkshopCloudStatusUnknown;
+  String get layoutWorkshopUploadToCloud;
+  String get layoutWorkshopRemoveFromCloud;
+  String get layoutWorkshopRemoveFromCloudHint;
+  String get layoutWorkshopRemovedFromCloud;
 }
 
 class _AppLocalizationsDelegate

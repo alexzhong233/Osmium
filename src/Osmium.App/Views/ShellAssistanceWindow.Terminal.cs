@@ -5,7 +5,7 @@ using Microsoft.UI.Xaml;
 using Microsoft.UI.Xaml.Controls;
 using Microsoft.Web.WebView2.Core;
 using Osmium.App.Services;
-using Renci.SshNet;
+using Osmium.Core.Network;
 using Windows.ApplicationModel.DataTransfer;
 
 namespace Osmium.App.Views;
@@ -17,14 +17,12 @@ internal sealed partial class ShellAssistanceWindow
     private readonly TaskCompletionSource _terminalReady = new(TaskCreationOptions.RunContinuationsAsynchronously);
     private readonly Channel<(byte[]? Data, uint Columns, uint Rows)> _input = Channel.CreateBounded<(byte[]?, uint, uint)>(64);
     private readonly WebView2 _web = new() { Visibility = Visibility.Collapsed };
-    private ShellStream? _shell;
     private TaskCompletionSource? _rendered;
     private long _sequence;
     private uint _columns = 80, _rows = 24;
 
     private async Task PrepareTerminalAsync()
     {
-        _login.Visibility = Visibility.Collapsed;
         _web.Visibility = Visibility.Visible;
         await _web.EnsureCoreWebView2Async();
         var view = _web.CoreWebView2;
@@ -105,16 +103,14 @@ internal sealed partial class ShellAssistanceWindow
 
     private void Send(object eventData) => _web.CoreWebView2?.PostWebMessageAsJson(JsonSerializer.Serialize(eventData));
 
-    private async Task ReadOutputAsync(ShellStream shell)
+    private async Task ReadOutputAsync(RemoteShellSession shell)
     {
         try
         {
-            var buffer = new byte[8192];
-            int count;
-            while ((count = await shell.ReadAsync(buffer, _stop.Token).ConfigureAwait(false)) > 0)
+            await foreach (var buffer in shell.Output.ReadAllAsync(_stop.Token).ConfigureAwait(false))
             {
                 var rendered = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
-                string encoded = Convert.ToBase64String(buffer, 0, count);
+                string encoded = Convert.ToBase64String(buffer);
                 if (!DispatcherQueue.TryEnqueue(() =>
                 {
                     if (_shell != shell) { rendered.TrySetCanceled(); return; }
@@ -128,18 +124,20 @@ internal sealed partial class ShellAssistanceWindow
         finally { DispatcherQueue.TryEnqueue(EndTerminal); }
     }
 
-    private async Task WriteInputAsync(ShellStream shell)
+    private async Task WriteInputAsync(RemoteShellSession shell)
     {
         try
         {
             await foreach (var input in _input.Reader.ReadAllAsync(_stop.Token).ConfigureAwait(false))
             {
-                if (input.Data is { } bytes)
+                bool written = input.Data is { } bytes
+                    ? await shell.WriteAsync(bytes, _stop.Token).ConfigureAwait(false)
+                    : await shell.ResizeAsync(input.Columns, input.Rows, _stop.Token).ConfigureAwait(false);
+                if (!written)
                 {
-                    await shell.WriteAsync(bytes, _stop.Token).ConfigureAwait(false);
-                    await shell.FlushAsync(_stop.Token).ConfigureAwait(false);
+                    DispatcherQueue.TryEnqueue(EndTerminal);
+                    return;
                 }
-                else shell.ChangeWindowSize(input.Columns, input.Rows, 0, 0);
             }
         }
         catch { DispatcherQueue.TryEnqueue(EndTerminal); }

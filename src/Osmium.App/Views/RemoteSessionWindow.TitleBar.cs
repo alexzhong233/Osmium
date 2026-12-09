@@ -942,6 +942,8 @@ public sealed partial class RemoteSessionWindow : Window
 
     private bool CanUseRemoteCursor
         => _isWindowFocused &&
+           !_desktopPairRequested &&
+           !DesktopPairTransitionBlocksPointer &&
            !_isClosed &&
            !_remoteSessionEnded &&
            !_userPausedVirtualCapture &&
@@ -991,22 +993,7 @@ public sealed partial class RemoteSessionWindow : Window
             if (align != null) RestoreSmartMousePosition(align);
         }
 
-        bool wantKeyHook = !_isClosed && ((_isWindowFocused && isForeground) || _isCursorCaptured);
-        _keyboardForwarding = _isWindowFocused &&
-                                  isForeground &&
-                                  fg == _hwnd &&
-                                  !_isClosed &&
-                                  !_remoteSessionEnded &&
-                                  !_linkInterrupted &&
-                                  _clientHandle != IntPtr.Zero &&
-                                  _openFlyoutCount == 0 &&
-                                  _hostStatus.Keyboard?.InputAllowed != false &&
-                                  !IsTextInputFocused();
-        SetLowLevelKeyboardHook(wantKeyHook);
-        if (!_keyboardForwarding)
-        {
-            ReleaseSessionKeyboard();
-        }
+        SyncSessionKeyboardCapture();
     }
 
     private void OnCoordinatorClientSessionEstablished(string sessionId, long startedAtUnixMs)

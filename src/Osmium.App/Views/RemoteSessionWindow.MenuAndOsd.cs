@@ -232,9 +232,10 @@ public sealed partial class RemoteSessionWindow : Window
         int shapeId = _remoteCursorShape;
         if (_mouseMode == 0 && CanUseRemoteCursor && _remoteImageShape is int imageShape)
         {
-            if (_remoteImageCursor != null || imageShape == 0)
+            if (_remoteImageHCursor != IntPtr.Zero || _remoteImageCursor != null || imageShape == 0)
             {
-                VideoInputSurface.CustomCursor = _remoteImageCursor ?? EnsureWinUiBlankCursor();
+                VideoInputSurface.CustomCursor = imageShape == 0 ? EnsureWinUiBlankCursor() : _remoteImageCursor;
+                TrySetRemoteBitmapCursor();
                 return;
             }
             shapeId = imageShape;
@@ -300,6 +301,7 @@ public sealed partial class RemoteSessionWindow : Window
     private OsmiumClientCursorImageDelegate? _cursorImageDel;
     private RemoteCursorImage? _queuedRemoteCursorImage;
     private InputCursor? _remoteImageCursor;
+    private IntPtr _remoteImageHCursor;
     private int? _remoteImageShape;
 
     private void QueueRemoteCursorImage(int shapeId, int width, int height, int hotX, int hotY,
@@ -328,18 +330,31 @@ public sealed partial class RemoteSessionWindow : Window
         if (frame == null || _isClosed || _remoteSessionEnded || _mouseMode != 0) return;
 
         var previous = _remoteImageCursor;
+        var previousHandle = _remoteImageHCursor;
+        _remoteImageHCursor = IntPtr.Zero;
         _remoteImageCursor = frame.Pixels.Length == 0 ? null :
             Win32CursorHelper.CreateBitmapCursor(frame.Pixels, frame.Width, frame.Height, frame.HotX, frame.HotY,
-                frame.HasColor);
+                frame.HasColor, out _remoteImageHCursor);
         _remoteImageShape = frame.ShapeId;
         ApplyRemoteCursorShapeToSurface();
         previous?.Dispose();
+        Win32CursorHelper.DestroyCursorHandle(previousHandle);
+    }
+
+    private bool TrySetRemoteBitmapCursor()
+    {
+        if (_mouseMode != 0 || !CanUseRemoteCursor || _isCursorCaptured || _remoteImageHCursor == IntPtr.Zero ||
+            !TrySampleCurrentCursorNorm(out _, out _)) return false;
+        SetCursor(_remoteImageHCursor);
+        return true;
     }
 
     private void ClearRemoteCursorImage()
     {
         Interlocked.Exchange(ref _queuedRemoteCursorImage, null);
         _remoteImageShape = null;
+        Win32CursorHelper.DestroyCursorHandle(_remoteImageHCursor);
+        _remoteImageHCursor = IntPtr.Zero;
         if (_remoteImageCursor == null) return;
         if (ReferenceEquals(VideoInputSurface.CustomCursor, _remoteImageCursor))
             VideoInputSurface.CustomCursor = null;
@@ -638,6 +653,7 @@ public sealed partial class RemoteSessionWindow : Window
     private void UiTimer_Tick(DispatcherQueueTimer sender, object args)
     {
         if (_isClosed) return;
+        UpdateDesktopPair();
         CheckSessionVirtualDisplayRequestTimeout();
         bool isOurFgNow = _hwnd != IntPtr.Zero && IsSessionWindowForeground(out _);
         if (_isWindowFocused != isOurFgNow)
@@ -649,6 +665,10 @@ public sealed partial class RemoteSessionWindow : Window
         else if (ShouldCaptureCursorNow != _isCursorCaptured)
         {
             SyncKeyboardHookAndCursorCapture();
+        }
+        else
+        {
+            SyncSessionKeyboardCapture();
         }
 
         if (_firstVideoFrameSeen && !_sessionMutuallyEstablished && !_remoteSessionEnded &&
@@ -1301,7 +1321,7 @@ public sealed partial class RemoteSessionWindow : Window
 
     private void SetFullscreenState(bool fullscreen)
     {
-        if (_appWindow == null || _isFullscreen == fullscreen) return;
+        if (_appWindow == null || _isFullscreen == fullscreen || (_isImmersiveFullscreen && !fullscreen)) return;
         FullscreenMenuItem.Text =
             LocalizationService.GetString(fullscreen ? "Session_FullscreenExit" : "Session_FullscreenEnter");
 
@@ -1316,8 +1336,8 @@ public sealed partial class RemoteSessionWindow : Window
             Grid.SetRow(AppTitleBar, 1);
             AppTitleBar.VerticalAlignment = VerticalAlignment.Top;
             AppTitleBar.Padding = new Thickness(12, 0, 12, 0);
-            FullscreenBarCollapseButton.Visibility = Visibility.Visible;
-            FullscreenBarCornerMenu.Visibility = Visibility.Visible;
+            FullscreenBarCollapseButton.Visibility = _isImmersiveFullscreen ? Visibility.Collapsed : Visibility.Visible;
+            FullscreenBarCornerMenu.Visibility = FullscreenBarCollapseButton.Visibility;
             UpdateFullscreenBarCorner();
             CollapseFullscreenBar();
         }
@@ -1353,7 +1373,7 @@ public sealed partial class RemoteSessionWindow : Window
 
     private void FullscreenBarRevealButton_Click(object sender, RoutedEventArgs e)
     {
-        if (!_isFullscreen) return;
+        if (!_isFullscreen || _isImmersiveFullscreen) return;
         _pointerInTopBar = true;
         _fullscreenBarHideTimer.Stop();
         AppTitleBar.Visibility = Visibility.Visible;
@@ -1387,7 +1407,7 @@ public sealed partial class RemoteSessionWindow : Window
         _fullscreenBarHideTimer.Stop();
         _pointerInTopBar = false;
         AppTitleBar.Visibility = Visibility.Collapsed;
-        FullscreenBarRevealButton.Visibility = Visibility.Visible;
+        FullscreenBarRevealButton.Visibility = _isImmersiveFullscreen ? Visibility.Collapsed : Visibility.Visible;
         VideoInputSurface.Focus(FocusState.Programmatic);
         UpdateTitleBarPassthroughRegions();
         SyncKeyboardHookAndCursorCapture();
@@ -1402,7 +1422,7 @@ public sealed partial class RemoteSessionWindow : Window
     private void AppTitleBar_PointerExited(object sender, PointerRoutedEventArgs e)
     {
         _pointerInTopBar = false;
-        if (_isFullscreen && _openFlyoutCount == 0)
+        if (_isFullscreen && !_isImmersiveFullscreen && _openFlyoutCount == 0)
         {
             _fullscreenBarHideTimer.Stop();
             _fullscreenBarHideTimer.Start();
@@ -1421,7 +1441,7 @@ public sealed partial class RemoteSessionWindow : Window
     {
         UpdateNetworkOsdMenu();
         UpdateRelayMenuItems();
-        ShellAssistanceMenuItem.IsEnabled = PortMapping != null;
+        ShellAssistanceMenuItem.IsEnabled = ShellMapping != null;
         CtrlAltDelMenuItem.Text = LocalizationService.GetString("Session_CtrlAltDel");
         ShellAssistanceMenuItem.Text = LocalizationService.GetString("Shell_MenuAction");
         SettingsFlyout_Opened(sender, e);
@@ -1445,7 +1465,7 @@ public sealed partial class RemoteSessionWindow : Window
                 _isWindowFocused = false;
             }
 
-            if (_isFullscreen && !_pointerInTopBar)
+            if (_isFullscreen && !_isImmersiveFullscreen && !_pointerInTopBar)
             {
                 _fullscreenBarHideTimer.Start();
             }

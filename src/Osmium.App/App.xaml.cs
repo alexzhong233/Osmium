@@ -133,10 +133,12 @@ public partial class App : Application
     {
         Helpers.StartupHelper.SyncExecutablePathIfEnabled();
         MainWindowInstance = new MainWindow();
+        InitializeBossKey(MainWindowInstance);
         Engine.Coordinator.LaunchRemoteSessionAsync = LaunchRemoteSessionWindowAsync;
         Engine.Coordinator.SolveRemoteCaptchaAsync = SolveRemoteCaptchaOnUiAsync;
         Engine.AccountService.SolveReadCaptchaAsync = SolveRemoteCaptchaOnUiAsync;
         Engine.Coordinator.RemoteSessionStateChanged += OnRemoteSessionStateChanged;
+        bool signedInAtLaunch = Engine.AccountService.IsLoggedIn;
         _ = Engine.AccountService.InitializeOnStartupAsync();
         MainWindowInstance.Activated += (_, _) =>
         {
@@ -160,7 +162,10 @@ public partial class App : Application
         }
         else
         {
-            MainWindowInstance.ShowLaunchSplash();
+            if (s.ShowLaunchAnimation && !signedInAtLaunch)
+            {
+                MainWindowInstance.ShowLaunchSplash();
+            }
             MainWindowInstance.Activate();
         }
 

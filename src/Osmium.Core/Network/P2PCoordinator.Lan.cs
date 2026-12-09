@@ -17,7 +17,7 @@ public sealed partial class P2PCoordinator
     private LanHostSession? _lanHostSession;
 
     private sealed record LanHostSession(string Fingerprint, CancellationTokenSource Lifetime,
-        OsmiumHostStatsDelegate Stats, OsmiumHostEndedDelegate Ended);
+        OsmiumHostStatsDelegate Stats, OsmiumHostEndedDelegate Ended, OsmiumAuxDataDelegate AuxData);
 
     internal async Task RunLanControllerAsync(LanChannel channel, string hostName, Func<bool> isAuthorized, Action openingWindow,
         CancellationTokenSource lifetime, ClientConnectUiSink? uiSink = null)
@@ -159,7 +159,7 @@ public sealed partial class P2PCoordinator
         {
             reserved = !HasActiveHostPipeline && !_pendingIncomingPeers.Values.Any(peer => !peer.ExtendedDisplay) &&
                        !IsControllingDeviceLocked(peerId);
-            if (reserved) _pendingIncomingPeers.Add(sessionId, (peerId, false, lifetime));
+            if (reserved) _pendingIncomingPeers.Add(sessionId, new(peerId, false, lifetime));
         }
         if (!reserved)
         {
@@ -234,7 +234,8 @@ public sealed partial class P2PCoordinator
             {
                 setup.Token.ThrowIfCancellationRequested();
                 if (HasActiveHostPipeline || !EffectiveAllowRemoteControl || !isAuthorized()) return;
-                created = StartLanCapture(channel.PeerFingerprint, peerId, transport, lifetime, config, profile, sessionInfo, displaySlot);
+                created = StartLanCapture(channel.PeerFingerprint, peerId, transport, lifetime, config, profile,
+                    sessionInfo, displaySlot, isAuthorized);
                 if (created == null) return;
                 transport = IntPtr.Zero;
                 displaySlot = null;
@@ -266,27 +267,70 @@ public sealed partial class P2PCoordinator
 
     private LanHostSession? StartLanCapture(string fingerprint, string peerId, IntPtr transport,
         CancellationTokenSource lifetime, OsmiumHostConfig config, OsmiumClientConfig profile,
-        HostSessionActiveInfo info, uint? displaySlot)
+        HostSessionActiveInfo info, uint? displaySlot, Func<bool> isAuthorized)
     {
         string sessionId = info.SessionId;
+        var aux = new AuxTransferChannel(isController: false, sendRaw: (data, length) =>
+        {
+            _hostNativeHandleLock.EnterReadLock();
+            try
+            {
+                IntPtr handle;
+                lock (_hostLock)
+                    handle = _activeHostSessionId == sessionId ? _activeHostHandle : IntPtr.Zero;
+                return handle != IntPtr.Zero && NativeMethods.Osmium_HostSendAuxData(handle, data, length) != 0;
+            }
+            finally { _hostNativeHandleLock.ExitReadLock(); }
+        }, log: _log)
+        {
+            ValidateIncomingTransfer = (_, _) => AuxTransferRejectReason.Disabled
+        };
+        if (ConfirmShellAsync is { } confirmShell)
+        {
+            aux.EnablePortMappingHost((_, _, _) => Task.FromResult(false), async (direct, cancellation) =>
+            {
+                if (!direct || !isAuthorized() || !IsCurrentEstablishedHost()) return false;
+                return await confirmShell(info.PeerName, true, cancellation).ConfigureAwait(false) &&
+                    isAuthorized() && IsCurrentEstablishedHost();
+            });
+        }
+        bool IsCurrentEstablishedHost()
+        {
+            lock (_hostLock)
+                return _activeHostSessionId == sessionId && _hostSessionEstablished &&
+                    _settings.Settings.HostAllowInputControl && EffectiveAllowRemoteControl;
+        }
+
         var host = new LanHostSession(fingerprint, lifetime,
             (in OsmiumHostStats stats) => RecordHostVideoStats(in stats),
             (code, message) =>
             {
                 CancelSessionLifetime(lifetime);
                 _ = Task.Run(() => StopHostSession(false, message, expectedSessionId: sessionId));
+            },
+            (data, length) =>
+            {
+                if (data == IntPtr.Zero || length <= 0 || !ReferenceEquals(Volatile.Read(ref _hostAuxChannel), aux)) return;
+                byte[] copy = new byte[length];
+                Marshal.Copy(data, copy, 0, length);
+                aux.HandleIncomingPacket(copy);
             });
         var callbacks = new OsmiumHostCallbacks
         {
             OnStatsUpdated = Marshal.GetFunctionPointerForDelegate(host.Stats),
-            OnEnded = Marshal.GetFunctionPointerForDelegate(host.Ended)
+            OnEnded = Marshal.GetFunctionPointerForDelegate(host.Ended),
+            OnAuxData = Marshal.GetFunctionPointerForDelegate(host.AuxData)
         };
 
         if (NativeMethods.Osmium_StartHostSession(transport, in config, in profile, in callbacks,
                 out var handle, fixedFrameRate: _settings.Settings.HostFixedFrameRate) == 0 || handle == IntPtr.Zero)
+        {
+            aux.Dispose();
             return null;
+        }
 
         _lanHostSession = host;
+        Volatile.Write(ref _hostAuxChannel, aux);
         _activeHostHandle = handle;
         _activeHostTransport = transport;
         _activeHostSessionId = sessionId;

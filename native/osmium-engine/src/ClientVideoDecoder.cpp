@@ -32,6 +32,10 @@ struct VSOut {
     float4 pos : SV_POSITION;
     float2 uv  : TEXCOORD0;
 };
+cbuffer CbView : register(b0) {
+    float2 sourceOffset;
+    float2 sourceScale;
+};
 VSOut main(uint vid : SV_VertexID) {
     VSOut o;
     float2 pos[4] = {
@@ -47,7 +51,7 @@ VSOut main(uint vid : SV_VertexID) {
         float2(1.0, 1.0)
     };
     o.pos = float4(pos[vid], 0.0, 1.0);
-    o.uv = uv[vid];
+    o.uv = sourceOffset + uv[vid] * sourceScale;
     return o;
 }
 )";
@@ -412,6 +416,8 @@ float4 main(float4 pos : SV_POSITION, float2 uv : TEXCOORD0) : SV_TARGET {
         m_Sampler.Reset();
         m_YuvCb.Reset();
         m_QuadCb.Reset();
+        m_FullViewCb.Reset();
+        m_DesktopViewCb.Reset();
         m_YuvPS.Reset();
         m_PS.Reset();
         m_VS.Reset();
@@ -925,6 +931,16 @@ float4 main(float4 pos : SV_POSITION, float2 uv : TEXCOORD0) : SV_TARGET {
         cbd.CPUAccessFlags = D3D11_CPU_ACCESS_WRITE;
         m_Device->CreateBuffer(&cbd, nullptr, &m_QuadCb);
 
+        D3D11_BUFFER_DESC viewDesc = cbd;
+        viewDesc.ByteWidth = sizeof(float) * 4;
+        if (FAILED(m_Device->CreateBuffer(&viewDesc, nullptr, &m_DesktopViewCb))) return false;
+        viewDesc.Usage = D3D11_USAGE_IMMUTABLE;
+        viewDesc.CPUAccessFlags = 0;
+        const float fullView[]{0.0f, 0.0f, 1.0f, 1.0f};
+        D3D11_SUBRESOURCE_DATA fullViewData{};
+        fullViewData.pSysMem = fullView;
+        if (FAILED(m_Device->CreateBuffer(&viewDesc, &fullViewData, &m_FullViewCb))) return false;
+
         const auto& yuvPsBytes = GetYuvPsBytecode();
         if (!yuvPsBytes.empty())
         {
@@ -1215,6 +1231,15 @@ float4 main(float4 pos : SV_POSITION, float2 uv : TEXCOORD0) : SV_TARGET {
             m_DpiScale = safeScale;
             m_NeedsResize = true;
         }
+    }
+
+    void ClientVideoDecoder::SetDesktopPairViews(const OsmiumDesktopPairView* first,
+                                                 const OsmiumDesktopPairView* second)
+    {
+        std::lock_guard<std::mutex> lock(m_RenderMutex);
+        m_DesktopPairViewsEnabled = first && second;
+        if (m_DesktopPairViewsEnabled) m_DesktopPairViews = {*first, *second};
+        m_NeedsRepaint.store(true, std::memory_order_relaxed);
     }
 
     void ClientVideoDecoder::RepaintIfResized()
@@ -1707,6 +1732,7 @@ float4 main(float4 pos : SV_POSITION, float2 uv : TEXCOORD0) : SV_TARGET {
             decodedAny = true;
             bool presented = false;
             m_LastSrcHdr = srcHdr;
+            m_RenderDesktopPair = (colorFlags & proto::kVideoFlagDesktopPair) != 0;
 
             outDecodeMs = static_cast<double>(NowMicros() - t0) / 1000.0;
             ResizeSwapChainIfNeeded(srcHdr);
@@ -1777,6 +1803,7 @@ float4 main(float4 pos : SV_POSITION, float2 uv : TEXCOORD0) : SV_TARGET {
                     }
                 }
             }
+            if (presented) m_DesktopPairDisplayed.store(m_RenderDesktopPair, std::memory_order_relaxed);
             outPresented = outPresented || presented;
             av_frame_unref(m_Frame);
         }
@@ -1882,7 +1909,8 @@ float4 main(float4 pos : SV_POSITION, float2 uv : TEXCOORD0) : SV_TARGET {
         ID3D11ShaderResourceView* uvSrvPtr = views->second.uvSrv.Get();
         if (!ySrvPtr || !uvSrvPtr) return false;
 
-        const int quarterTurns = m_ViewQuarterTurns.load(std::memory_order_relaxed);
+        const bool pair = m_RenderDesktopPair && m_DesktopPairViewsEnabled;
+        const int quarterTurns = pair ? 0 : m_ViewQuarterTurns.load(std::memory_order_relaxed);
         const D3D11_VIEWPORT vp = ComputeVideoViewport(frameW, frameH, quarterTurns);
 
         // Skip full-backbuffer ClearRenderTargetView when the quad already covers every pixel.
@@ -1890,7 +1918,7 @@ float4 main(float4 pos : SV_POSITION, float2 uv : TEXCOORD0) : SV_TARGET {
             vp.TopLeftX > 0.5f || vp.TopLeftY > 0.5f ||
             vp.Width < static_cast<float>(m_WindowWidth) - 0.5f ||
             vp.Height < static_cast<float>(m_WindowHeight) - 0.5f;
-        if (hasLetterbox)
+        if (hasLetterbox || pair)
         {
             const float bgSdr[4] = {0.043f, 0.051f, 0.071f, 1.0f};
             const float bgHdr[4] = {0.0f, 0.0f, 0.0f, 1.0f};
@@ -1949,14 +1977,13 @@ float4 main(float4 pos : SV_POSITION, float2 uv : TEXCOORD0) : SV_TARGET {
             cb->uvMaxC[1] = std::max(cb->uvMinC[1], (contentH - 1.0f) / texH);
             cb->uvScaleFrac[0] = contentW / texW;
             cb->uvScaleFrac[1] = contentH / texH;
-            const bool tiled = m_DisplayMode.load(std::memory_order_relaxed) == 5;
+            const bool tiled = !pair && m_DisplayMode.load(std::memory_order_relaxed) == 5;
             const bool swapAxes = (quarterTurns & 1) != 0;
             cb->tiles[0] = tiled ? vp.Width / (swapAxes ? frameH : frameW) : 0.0f;
             cb->tiles[1] = tiled ? vp.Height / (swapAxes ? frameW : frameH) : 0.0f;
             m_Context->Unmap(m_YuvCb.Get(), 0);
         }
 
-        m_Context->RSSetViewports(1, &vp);
         m_Context->IASetInputLayout(nullptr);
         m_Context->IASetPrimitiveTopology(D3D11_PRIMITIVE_TOPOLOGY_TRIANGLESTRIP);
         m_Context->VSSetShader(m_VS.Get(), nullptr, 0);
@@ -1967,10 +1994,11 @@ float4 main(float4 pos : SV_POSITION, float2 uv : TEXCOORD0) : SV_TARGET {
         m_Context->PSSetShaderResources(0, 2, srvs);
         ID3D11SamplerState* samp = m_Sampler.Get();
         m_Context->PSSetSamplers(0, 1, &samp);
-        m_Context->Draw(4, 0);
+        const bool drawn = DrawVideoViewsLocked(vp);
 
         ID3D11ShaderResourceView* nullSrvs[2] = {nullptr, nullptr};
         m_Context->PSSetShaderResources(0, 2, nullSrvs);
+        if (!drawn) return false;
 
         if (stats && !m_IsComposition && m_ShowOverlay.load())
         {
@@ -2024,7 +2052,8 @@ float4 main(float4 pos : SV_POSITION, float2 uv : TEXCOORD0) : SV_TARGET {
         const bool needsHdrConversion = srcHdr || m_SwapChainIsHdr;
         const bool hasQuad = m_VS && m_PS && m_Sampler && m_QuadCb;
         if (needsHdrConversion && !hasQuad) return false;
-        const bool useQuad = needsHdrConversion || m_ViewQuarterTurns.load(std::memory_order_relaxed) != 0 ||
+        const bool useQuad = needsHdrConversion || (m_RenderDesktopPair && m_DesktopPairViewsEnabled) ||
+            m_ViewQuarterTurns.load(std::memory_order_relaxed) != 0 ||
             (m_DisplayMode.load(std::memory_order_relaxed) != 0 && hasQuad);
         const bool vpOutHdr = useQuad && srcHdr;
 
@@ -2328,6 +2357,35 @@ float4 main(float4 pos : SV_POSITION, float2 uv : TEXCOORD0) : SV_TARGET {
         return vp;
     }
 
+    bool ClientVideoDecoder::DrawVideoViewsLocked(const D3D11_VIEWPORT& viewport)
+    {
+        if (!m_FullViewCb) return false;
+        if (!m_RenderDesktopPair || !m_DesktopPairViewsEnabled)
+        {
+            ID3D11Buffer* view = m_FullViewCb.Get();
+            m_Context->VSSetConstantBuffers(0, 1, &view);
+            m_Context->RSSetViewports(1, &viewport);
+            m_Context->Draw(4, 0);
+            return true;
+        }
+        if (!m_DesktopViewCb) return false;
+        ID3D11Buffer* viewBuffer = m_DesktopViewCb.Get();
+        m_Context->VSSetConstantBuffers(0, 1, &viewBuffer);
+        for (const auto& view : m_DesktopPairViews)
+        {
+            D3D11_MAPPED_SUBRESOURCE mapped{};
+            if (FAILED(m_Context->Map(viewBuffer, 0, D3D11_MAP_WRITE_DISCARD, 0, &mapped))) return false;
+            const float source[]{view.sourceX, view.sourceY, view.sourceWidth, view.sourceHeight};
+            memcpy(mapped.pData, source, sizeof(source));
+            m_Context->Unmap(viewBuffer, 0);
+            const D3D11_VIEWPORT destination{view.destinationX * m_WindowWidth, view.destinationY * m_WindowHeight,
+                view.destinationWidth * m_WindowWidth, view.destinationHeight * m_WindowHeight, 0.0f, 1.0f};
+            m_Context->RSSetViewports(1, &destination);
+            m_Context->Draw(4, 0);
+        }
+        return true;
+    }
+
     bool ClientVideoDecoder::RenderQuadSrvLocked(ID3D11ShaderResourceView* srv, int fw, int fh, bool srcHdr,
                                                  UINT syncInterval, const OsmiumClientStats* stats)
     {
@@ -2344,7 +2402,8 @@ float4 main(float4 pos : SV_POSITION, float2 uv : TEXCOORD0) : SV_TARGET {
         else if (srcHdr && !m_SwapChainIsHdr) quadMode = 2U;
         else if (!srcHdr && m_SwapChainIsHdr) quadMode = 3U;
 
-        const int quarterTurns = m_ViewQuarterTurns.load(std::memory_order_relaxed);
+        const bool pair = m_RenderDesktopPair && m_DesktopPairViewsEnabled;
+        const int quarterTurns = pair ? 0 : m_ViewQuarterTurns.load(std::memory_order_relaxed);
         const D3D11_VIEWPORT vp = ComputeVideoViewport(fw, fh, quarterTurns);
         D3D11_MAPPED_SUBRESOURCE cbMap{};
         if (FAILED(m_Context->Map(m_QuadCb.Get(), 0, D3D11_MAP_WRITE_DISCARD, 0, &cbMap))) return false;
@@ -2352,15 +2411,13 @@ float4 main(float4 pos : SV_POSITION, float2 uv : TEXCOORD0) : SV_TARGET {
             auto* cb = static_cast<CbQuadData*>(cbMap.pData);
             cb->quadMode = quadMode;
             cb->sdrRefNits = std::clamp(m_ClientSdrWhiteScale * 80.0f, 80.0f, 480.0f);
-            const bool tiled = m_DisplayMode.load(std::memory_order_relaxed) == 5;
+            const bool tiled = !pair && m_DisplayMode.load(std::memory_order_relaxed) == 5;
             const bool swapAxes = (quarterTurns & 1) != 0;
             cb->tiles[0] = tiled ? vp.Width / (swapAxes ? fh : fw) : 0.0f;
             cb->tiles[1] = tiled ? vp.Height / (swapAxes ? fw : fh) : 0.0f;
             cb->quarterTurns = static_cast<uint32_t>(quarterTurns);
             m_Context->Unmap(m_QuadCb.Get(), 0);
         }
-
-        m_Context->RSSetViewports(1, &vp);
 
         m_Context->IASetInputLayout(nullptr);
         m_Context->IASetPrimitiveTopology(D3D11_PRIMITIVE_TOPOLOGY_TRIANGLESTRIP);
@@ -2371,10 +2428,11 @@ float4 main(float4 pos : SV_POSITION, float2 uv : TEXCOORD0) : SV_TARGET {
         m_Context->PSSetShaderResources(0, 1, &srv);
         ID3D11SamplerState* samp = m_Sampler.Get();
         m_Context->PSSetSamplers(0, 1, &samp);
-        m_Context->Draw(4, 0);
+        const bool drawn = DrawVideoViewsLocked(vp);
 
         ID3D11ShaderResourceView* nullSrv = nullptr;
         m_Context->PSSetShaderResources(0, 1, &nullSrv);
+        if (!drawn) return false;
 
         if (stats && !m_IsComposition && m_ShowOverlay.load())
         {

@@ -12,6 +12,7 @@ import 'package:osmium_mobile/core/constants/osmium_strings.dart';
 import 'package:osmium_mobile/core/i18n/osmium_l10n.dart';
 import 'package:osmium_mobile/core/models/host_status.dart';
 import 'package:osmium_mobile/core/models/osmium_settings.dart';
+import 'package:osmium_mobile/core/models/stream_display_options.dart';
 import 'package:osmium_mobile/core/theme/osmium_motion.dart';
 import 'package:osmium_mobile/core/theme/osmium_theme.dart';
 import 'package:osmium_mobile/services/permissions/file_permission_service.dart';
@@ -363,6 +364,15 @@ class _ControlPanelSheetState extends State<ControlPanelSheet>
             _buildVolumeGroup(),
           ],
           SessionSectionTitle(context.l10n.controls),
+          if (Platform.isAndroid) ...[
+            SessionGroupButton(
+              icon: Icons.keyboard_alt_outlined,
+              label: context.l10n.floatingKeyboard,
+              onTap: () =>
+                  widget.onOpenKeyboard(KeyboardOverlayMode.floatingIme),
+            ),
+            const SizedBox(height: 12),
+          ],
           _buildKeyMappingCard(isZh),
           const SizedBox(height: 12),
           _buildControlModeCard(isZh),
@@ -827,25 +837,24 @@ class _ControlPanelSheetState extends State<ControlPanelSheet>
     );
   }
 
-  Widget _streamSourceRow({
+  Widget _streamDisplayRow<T extends Object>({
     required String label,
-    required StreamDisplaySource source,
-    required String fixedLabel,
-    required ValueChanged<StreamDisplaySource> onSelect,
+    required StreamDisplayOptions<T> options,
+    required String Function(T) fixedLabel,
+    required ValueChanged<StreamDisplayOption<T>> onSelect,
   }) => _LabeledRow(
     label: label,
-    child: SessionGroupButton(
-      icon: Icons.expand_more_rounded,
-      label: streamDisplaySourceLabel(context, source, fixedLabel),
-      onTap: () async {
-        final selected = await showStreamDisplaySourcePicker(
-          context: context,
-          title: label,
-          source: source,
-          fixedLabel: fixedLabel,
-        );
-        if (mounted && selected != null) onSelect(selected);
-      },
+    child: MobileOptionDropdown<StreamDisplayOption<T>>(
+      options: options.choices,
+      value: options.selected,
+      labelFor: (option) => streamDisplayOptionLabel(context, option, fixedLabel),
+      onSelected: onSelect,
+      darkPopup: true,
+      anchorBuilder: (open) => SessionGroupButton(
+        icon: Icons.expand_more_rounded,
+        label: streamDisplayOptionLabel(context, options.selected, fixedLabel),
+        onTap: open,
+      ),
     ),
   );
 
@@ -912,20 +921,19 @@ class _ControlPanelSheetState extends State<ControlPanelSheet>
                 ),
               ),
           ] else ...[
-            _streamSourceRow(
+            _streamDisplayRow(
               label: context.l10n.streamResolution,
-              source: s.resolutionSource,
-              fixedLabel: '${s.desiredWidth}×${s.desiredHeight}',
-              onSelect: (source) => applyVideo(
-                widget.settings.copyWith(resolutionSource: source),
-              ),
+              options: s.streamResolutionOptions,
+              fixedLabel: streamResolutionLabel,
+              onSelect: (option) =>
+                  applyVideo(widget.settings.withStreamResolution(option)),
             ),
-            _streamSourceRow(
+            _streamDisplayRow(
               label: context.l10n.frameRate,
-              source: s.frameRateSource,
-              fixedLabel: '${s.desiredFps} FPS',
-              onSelect: (source) =>
-                  applyVideo(widget.settings.copyWith(frameRateSource: source)),
+              options: s.streamFrameRateOptions,
+              fixedLabel: streamFrameRateLabel,
+              onSelect: (option) =>
+                  applyVideo(widget.settings.withStreamFrameRate(option)),
             ),
           ],
         ] else ...[
@@ -994,13 +1002,29 @@ class _ControlPanelSheetState extends State<ControlPanelSheet>
             onChanged: (v) =>
                 applyVideo(s.copyWith(desiredBitrateKbps: v.round() * 1000)),
           ),
-        SessionToggleRow(
-          label: 'HDR',
-          value: s.enableHdr,
-          onChanged: (v) => applyVideo(s.copyWith(enableHdr: v)),
-        ),
+        if (Platform.isAndroid)
+          _LabeledRow(
+            label: 'HDR',
+            child: Text(
+              context.l10n.androidHdrToneMapping,
+              style: TextStyle(
+                fontFamily: OsmiumTheme.fontFamily,
+                fontSize: 12,
+                color: Colors.white.withValues(alpha: 0.68),
+              ),
+            ),
+          )
+        else
+          SessionToggleRow(
+            label: 'HDR',
+            value: s.enableHdr,
+            onChanged: (v) => applyVideo(s.copyWith(enableHdr: v)),
+          ),
         SessionToggleRow(
           label: 'YUV 4:4:4',
+          subtitle: s.enableYuv444 && ctrl.stats.yuv420FallbackActive
+              ? context.l10n.yuv420DecodeFallback
+              : null,
           value: s.enableYuv444,
           onChanged: (v) => applyVideo(s.copyWith(enableYuv444: v)),
         ),
@@ -1024,6 +1048,13 @@ class _ControlPanelSheetState extends State<ControlPanelSheet>
           value: s.showNetworkOsd,
           onChanged: (value) => widget.onSettingsChanged(
             s.copyWith(showNetworkOsd: value),
+          ),
+        ),
+        SessionToggleRow(
+          label: context.l10n.lockOsdPosition,
+          value: s.osdPositionLocked,
+          onChanged: (locked) => widget.onSettingsChanged(
+            widget.settings.copyWith(osdPositionLocked: locked),
           ),
         ),
         if (s.showNetworkOsd)

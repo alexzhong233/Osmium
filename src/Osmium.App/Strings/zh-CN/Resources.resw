@@ -170,6 +170,7 @@
   <data name="Set_KeepAwakeDesc" xml:space="preserve"><value>Osmium运行时阻止电脑因空闲自动休眠，保持远程访问可用</value></data>
   <data name="Set_CloseToTray" xml:space="preserve"><value>关闭时隐藏到系统托盘</value></data>
   <data name="Set_HideToTrayOnMinimize" xml:space="preserve"><value>最小化时直接隐藏到系统托盘</value></data>
+  <data name="Set_ShowLaunchAnimation" xml:space="preserve"><value>开屏动画</value></data>
   <data name="Set_AutoStart" xml:space="preserve"><value>开机自动启动</value></data>
   <data name="Set_AutoStartDesc" xml:space="preserve"><value>登录Windows后自动启动Osmium</value></data>
   <data name="Tray_OpenMain" xml:space="preserve"><value>打开Osmium</value></data>
@@ -498,6 +499,16 @@
   <data name="Session_ToggleFullscreenTooltip" xml:space="preserve"><value>切换全屏</value></data>
   <data name="Session_FullscreenEnter" xml:space="preserve"><value>全屏视图</value></data>
   <data name="Session_FullscreenExit" xml:space="preserve"><value>退出全屏</value></data>
+  <data name="Session_ImmersiveFullscreen" xml:space="preserve"><value>沉浸式全屏</value></data>
+  <data name="Session_ImmersiveFullscreenShortcut" xml:space="preserve"><value>Ctrl+Alt+Shift+I</value></data>
+  <data name="Set_BossKey" xml:space="preserve"><value>老板键</value></data>
+  <data name="Set_BossKeyPrompt" xml:space="preserve"><value>按住修饰键，再按字母、数字或功能键</value></data>
+  <data name="Set_BossKeyInvalid" xml:space="preserve"><value>请使用可用的组合键，避开远控快捷键。</value></data>
+  <data name="Set_BossKeyUnavailable" xml:space="preserve"><value>这个快捷键已被系统或其他程序占用。</value></data>
+  <data name="Set_BossKeyCtrl" xml:space="preserve"><value>Ctrl</value></data>
+  <data name="Set_BossKeyAlt" xml:space="preserve"><value>Alt</value></data>
+  <data name="Set_BossKeyShift" xml:space="preserve"><value>Shift</value></data>
+  <data name="Set_BossKeyWin" xml:space="preserve"><value>Win</value></data>
   <data name="Session_DisconnectBtn" xml:space="preserve"><value>断开远程连接</value></data>
   <data name="Session_DisconnectTooltip" xml:space="preserve"><value>退出远程控制</value></data>
   <data name="Session_DebugInfoTitle" xml:space="preserve"><value>实时连接与网络调试信息</value></data>
@@ -1115,7 +1126,6 @@
   <data name="About_UpToDate" xml:space="preserve"><value>已是最新版本</value></data>
   <data name="About_CheckUpdateFailed" xml:space="preserve"><value>检查失败，请稍后重试</value></data>
   <data name="About_PlatformsSupported" xml:space="preserve"><value>现已支持</value></data>
-  <data name="About_PlatformsUpcoming" xml:space="preserve"><value>即将支持</value></data>
   <data name="About_PlatformLinuxLabel" xml:space="preserve"><value>Linux（Ubuntu、Debian等）</value></data>
   <data name="Acc_RowRecoveryEmail" xml:space="preserve"><value>保密邮箱</value></data>
   <data name="Acc_RowRecoveryEmailDesc" xml:space="preserve"><value>无法登录时可用于重置密码或登录</value></data>
@@ -1441,6 +1451,7 @@
   <data name="About_VersionFmt" xml:space="preserve"><value>版本{0}</value></data>
   <data name="Shell_MenuAction" xml:space="preserve"><value>Shell协助</value></data>
   <data name="Shell_ApprovalTitle" xml:space="preserve"><value>允许远程Shell协助？</value></data>
+  <data name="Shell_DirectApprovalMessageFmt" xml:space="preserve"><value>设备{0}请求打开本机终端。允许后，对方可使用当前Windows用户的权限执行命令，关闭远控会话即结束终端。</value></data>
   <data name="PortMapping_ApprovalTitle" xml:space="preserve"><value>允许端口映射？</value></data>
   <data name="Shell_ApprovalMessageFmt" xml:space="preserve"><value>设备{0}请求打开本机SSH终端。通过本机SSH身份验证后，对方可执行命令。</value></data>
   <data name="PortMapping_ApprovalMessageFmt" xml:space="preserve"><value>设备{0}请求通过本机访问{1}。</value></data>
@@ -1460,6 +1471,7 @@
   <data name="About_PlatformWindows" xml:space="preserve"><value>Windows</value></data>
   <data name="About_PlatformAndroid" xml:space="preserve"><value>Android</value></data>
   <data name="About_PlatformMac" xml:space="preserve"><value>macOS</value></data>
+  <data name="About_PlatformIos" xml:space="preserve"><value>iOS</value></data>
   <data name="About_Copyright" xml:space="preserve"><value>Osmium开发团队与CodeCubist项目 © 保留所有权利。</value></data>
   <data name="Settings_MegabytesFmt" xml:space="preserve"><value>{0} MB</value></data>
   <data name="Settings_FrameRateFmt" xml:space="preserve"><value>{0} FPS</value></data>

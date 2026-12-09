@@ -353,7 +353,7 @@ abstract class AppLocalizations {
   /// No description provided for @sessionDebugLogsHint.
   ///
   /// In en, this message translates to:
-  /// **'View and share saved session logs'**
+  /// **'View, share or delete saved session logs'**
   String get sessionDebugLogsHint;
 
   /// No description provided for @sessionDebugLogsEmpty.
@@ -379,6 +379,18 @@ abstract class AppLocalizations {
   /// In en, this message translates to:
   /// **'Couldn\'t open the system share sheet'**
   String get sessionDebugLogShareFailed;
+
+  /// No description provided for @sessionDebugLogDelete.
+  ///
+  /// In en, this message translates to:
+  /// **'Delete log'**
+  String get sessionDebugLogDelete;
+
+  /// No description provided for @sessionDebugLogDeleteFailed.
+  ///
+  /// In en, this message translates to:
+  /// **'Couldn\'t delete this log'**
+  String get sessionDebugLogDeleteFailed;
 
   /// No description provided for @exportDialogTitle.
   ///
@@ -1320,6 +1332,12 @@ abstract class AppLocalizations {
   /// **'Phone keyboard'**
   String get phoneIme;
 
+  /// No description provided for @floatingKeyboard.
+  ///
+  /// In en, this message translates to:
+  /// **'Floating keyboard'**
+  String get floatingKeyboard;
+
   /// No description provided for @keyboardShortcuts.
   ///
   /// In en, this message translates to:
@@ -1391,6 +1409,18 @@ abstract class AppLocalizations {
   /// In en, this message translates to:
   /// **'Auto bitrate'**
   String get autoBitrate;
+
+  /// No description provided for @androidHdrToneMapping.
+  ///
+  /// In en, this message translates to:
+  /// **'The host tone-maps HDR to SDR for Android.'**
+  String get androidHdrToneMapping;
+
+  /// No description provided for @yuv420DecodeFallback.
+  ///
+  /// In en, this message translates to:
+  /// **'YUV 4:4:4 decoding failed. Switching this session to 4:2:0.'**
+  String get yuv420DecodeFallback;
 
   /// No description provided for @unlock500MbpsCap.
   ///
@@ -2766,10 +2796,22 @@ abstract class AppLocalizations {
   /// **'Switch the current session to a relay.'**
   String get sessionUseRelayHint;
 
+  /// No description provided for @sessionAutomaticRelayFallback.
+  ///
+  /// In en, this message translates to:
+  /// **'Switch to relay during a session'**
   String get sessionAutomaticRelayFallback;
 
+  /// No description provided for @sessionAutomaticRelayFallbackHint.
+  ///
+  /// In en, this message translates to:
+  /// **'Switch automatically if the internet connection remains unusable. Relay can still be used if a new connection fails.'**
   String get sessionAutomaticRelayFallbackHint;
 
+  /// No description provided for @sessionLanDirectOnlyHint.
+  ///
+  /// In en, this message translates to:
+  /// **'Unavailable on LAN'**
   String get sessionLanDirectOnlyHint;
 
   /// No description provided for @sessionRelaySwitching.
@@ -2837,6 +2879,12 @@ abstract class AppLocalizations {
   /// In en, this message translates to:
   /// **'Performance overlay'**
   String get performanceOverlay;
+
+  /// No description provided for @lockOsdPosition.
+  ///
+  /// In en, this message translates to:
+  /// **'Lock OSD position'**
+  String get lockOsdPosition;
 
   /// No description provided for @networkOsd.
   ///
@@ -5061,6 +5109,30 @@ abstract class AppLocalizations {
   /// In en, this message translates to:
   /// **'Cloud status unconfirmed'**
   String get layoutWorkshopCloudStatusUnknown;
+
+  /// No description provided for @layoutWorkshopUploadToCloud.
+  ///
+  /// In en, this message translates to:
+  /// **'Upload to cloud'**
+  String get layoutWorkshopUploadToCloud;
+
+  /// No description provided for @layoutWorkshopRemoveFromCloud.
+  ///
+  /// In en, this message translates to:
+  /// **'Remove from cloud'**
+  String get layoutWorkshopRemoveFromCloud;
+
+  /// No description provided for @layoutWorkshopRemoveFromCloudHint.
+  ///
+  /// In en, this message translates to:
+  /// **'This device will keep a copy you can use locally.'**
+  String get layoutWorkshopRemoveFromCloudHint;
+
+  /// No description provided for @layoutWorkshopRemovedFromCloud.
+  ///
+  /// In en, this message translates to:
+  /// **'Removed from cloud. A local copy is saved.'**
+  String get layoutWorkshopRemovedFromCloud;
 }
 
 class _AppLocalizationsDelegate

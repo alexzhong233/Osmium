@@ -99,8 +99,9 @@
                     HorizontalAlignment="Right"
                     VerticalAlignment="Bottom"
                     Margin="0,0,14,12"
-                    Padding="0"
-                    Background="Transparent"
+                    Padding="9,6"
+                    CornerRadius="9"
+                    Background="#F0131A24"
                     BorderThickness="0"
                     Visibility="Collapsed"
                     IsHitTestVisible="False">
@@ -596,6 +597,7 @@
                                     <FontIcon FontFamily="{StaticResource FluentIconsFont}" Glyph="&#xF66F;" />
                                 </MenuFlyoutItem.Icon>
                             </MenuFlyoutItem>
+                            <MenuFlyoutItem x:Name="ImmersiveFullscreenMenuItem" Click="ImmersiveFullscreen_Click" />
 
                             <MenuFlyoutSeparator />
 

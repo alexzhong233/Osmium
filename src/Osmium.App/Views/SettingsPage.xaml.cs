@@ -516,7 +516,7 @@ public sealed partial class SettingsPage : Page
         App.Engine.RefreshGpus();
         PopulateGpuCombos();
         SelectByTag(AudioChannelsCombo, ((int)s.AudioChannels).ToString());
-        SelectByTag(CaptureSysKeysCombo, ((int)s.CaptureSysKeys).ToString());
+        UpdateBossKeyText();
         SelectByTag(LanguageCombo, s.Language);
         SelectByTag(ThemeCombo, ((int)s.UiTheme).ToString());
         SelectByTag(UiDisplayModeCombo, ((int)s.UiDisplayMode).ToString());
@@ -544,6 +544,7 @@ public sealed partial class SettingsPage : Page
         KeepAwakeSwitch.IsOn = s.KeepAwake;
         CloseToTraySwitch.IsOn = s.CloseToTray;
         HideToTrayOnMinimizeSwitch.IsOn = s.HideToTrayOnMinimize;
+        ShowLaunchAnimationSwitch.IsOn = s.ShowLaunchAnimation;
         SharedClipboardDefaultSwitch.IsOn = s.EnableSharedClipboard;
         SharedClipboardImagesSwitch.IsOn = s.SharedClipboardSyncImages;
         SelectByTag(SharedClipboardMaxSizeCombo, Math.Clamp(s.SharedClipboardMaxSizeMb, 2, 32).ToString());
@@ -589,6 +590,8 @@ public sealed partial class SettingsPage : Page
         RowKeepAwake.Description = LocalizationService.GetString("Set_KeepAwakeDesc");
         RowCloseToTray.Title = LocalizationService.GetString("Set_CloseToTray");
         RowHideToTrayOnMinimize.Title = LocalizationService.GetString("Set_HideToTrayOnMinimize");
+        RowShowLaunchAnimation.Title = LocalizationService.GetString("Set_ShowLaunchAnimation");
+        AutomationProperties.SetName(ShowLaunchAnimationSwitch, RowShowLaunchAnimation.Title);
         RowLaunchOnStartup.Title = LocalizationService.GetString("Set_AutoStart");
         RowLaunchOnStartup.Description = LocalizationService.GetString("Set_AutoStartDesc");
         RowServiceAutoStart.Title = LocalizationService.GetString("Set_ServiceAutoStart");
@@ -799,7 +802,8 @@ public sealed partial class SettingsPage : Page
         RowAudioChannels.Title = LocalizationService.GetString("Set_AudioChannels");
         RowMuteHost.Title = LocalizationService.GetString("Set_MuteHost");
         RowMuteFocus.Title = LocalizationService.GetString("Set_MuteFocus");
-        RowSysKeys.Title = LocalizationService.GetString("Set_SysKeys");
+        RowBossKey.Title = LocalizationService.GetString("Set_BossKey");
+        UpdateBossKeyText();
         RowAbsMouse.Title = LocalizationService.GetString("Set_AbsMouse");
         RowAbsTouch.Title = LocalizationService.GetString("Set_AbsTouch");
         RowSwapMouse.Title = LocalizationService.GetString("Set_SwapMouse");
@@ -811,8 +815,6 @@ public sealed partial class SettingsPage : Page
 
         LocalizationService.SetComboItems(AudioChannelsCombo,
             ("Set_AudioStereo", "0"), ("Set_Audio51", "1"), ("Set_Audio71", "2"));
-        LocalizationService.SetComboItems(CaptureSysKeysCombo,
-            ("Set_SysKeysOff", "0"), ("Set_SysKeysFull", "1"), ("Set_SysKeysAlways", "2"));
 
         RowSignalingServer.Title = LocalizationService.GetString("Set_SignalingServer");
         RowSignalingServer.Description = LocalizationService.GetString("Set_SignalingServerDesc");
@@ -851,6 +853,7 @@ public sealed partial class SettingsPage : Page
         AboutPlatformWindowsText.Text = LocalizationService.GetString("About_PlatformWindows");
         AboutPlatformAndroidText.Text = LocalizationService.GetString("About_PlatformAndroid");
         AboutPlatformMacText.Text = LocalizationService.GetString("About_PlatformMac");
+        AboutPlatformIosText.Text = LocalizationService.GetString("About_PlatformIos");
         AboutFooterCopyrightText.Text = LocalizationService.GetString("About_Copyright");
         AboutVersionText.Text = LocalizationService.Format("About_VersionFmt", AppVersionInfo.Current);
         RowAboutVersion.Title = LocalizationService.GetString("About_RowVersion");
@@ -858,7 +861,6 @@ public sealed partial class SettingsPage : Page
         RowAboutCheckUpdate.Title = LocalizationService.GetString("About_RowCheckUpdate");
         BtnAboutCheckUpdate.Content = LocalizationService.GetString("About_CheckUpdateBtn");
         AboutPlatformsSupportedText.Text = LocalizationService.GetString("About_PlatformsSupported");
-        AboutPlatformsUpcomingText.Text = LocalizationService.GetString("About_PlatformsUpcoming");
         AboutPlatformLinuxText.Text = LocalizationService.GetString("About_PlatformLinuxLabel");
         ApplyAdvancedLocalization();
         RenderDeviceManagementPanel();

@@ -1044,8 +1044,16 @@ class HostSessionController extends ChangeNotifier {
             approveShell: !viewOnly && (Platform.isLinux || Platform.isMacOS)
                 ? () async {
                     final confirm = confirmShell;
-                    if (confirm == null || !attempt.active) return false;
-                    return await confirm(request) && attempt.active;
+                    if (confirm == null ||
+                        !attempt.active ||
+                        !attempt.streaming ||
+                        !_settings().hostAllowInputControl) {
+                      return false;
+                    }
+                    return await confirm(request) &&
+                        attempt.active &&
+                        attempt.streaming &&
+                        _settings().hostAllowInputControl;
                   }
                 : null,
           );

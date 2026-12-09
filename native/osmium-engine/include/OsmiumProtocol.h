@@ -72,6 +72,7 @@ namespace osmium::proto
         ControlSessionVirtualDisplay = 0x4B,
         HostCursorImage = 0x4C,
         ClientCursorImageState = 0x4D,
+        ControlDesktopPair = 0x4E,
         KcpSegment = 0x50,
         P2pUpgradeControl = 0x51,
         P2pPathProbe = 0x52
@@ -86,6 +87,7 @@ namespace osmium::proto
 
     constexpr uint8_t kVideoFlagHdr = 0x01;
     constexpr uint8_t kVideoFlagYuv444 = 0x02;
+    constexpr uint8_t kVideoFlagDesktopPair = 0x04;
     constexpr uint8_t kAppFlagHasActionSeq = 0x01;
     constexpr uint8_t kVideoIdrFlagDecoderFailure = 0x02;
     constexpr uint8_t kVideoIdrFlagHdrPlaybackFailure = 0x04;
@@ -116,6 +118,7 @@ namespace osmium::proto
     constexpr uint8_t kLocalPeerCaps = kPeerCapVideoFec | kPeerCapInputStateSync | kPeerCapP2pUpgrade |
         kPeerCapAdaptiveRoute | kPeerCapPersistentRoutes;
     constexpr uint8_t kP2pUpgradeFlagIpv4Standby = 0x01;
+    constexpr uint8_t kP2pUpgradeFlagStayOnRelay = 0x02;
 
     enum class P2pUpgradeOp : uint8_t
     {
@@ -444,6 +447,13 @@ namespace osmium::proto
         int32_t displayIndex;
     };
 
+    struct ControlDesktopPairPayload
+    {
+        AppPacketHeader hdr;
+        uint32_t requestId;
+        uint8_t enabled;
+    };
+
     struct ControlDisplaySettingsPayload
     {
         AppPacketHeader hdr;
@@ -604,6 +614,7 @@ namespace osmium::proto
         case AppPacketType::InputMouseWheel:
         case AppPacketType::InputUnicodeText:
         case AppPacketType::ControlSwitchDisplay:
+        case AppPacketType::ControlDesktopPair:
         case AppPacketType::ControlDisplaySettings:
         case AppPacketType::ControlSessionVirtualDisplay:
         case AppPacketType::HostDisplaySettings:

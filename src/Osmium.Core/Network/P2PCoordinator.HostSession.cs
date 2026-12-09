@@ -1048,7 +1048,18 @@ public sealed partial class P2PCoordinator : IDisposable
                     var confirmShell = ConfirmShellAsync;
                     auxChannel.EnablePortMappingHost((address, port, cancellation) =>
                         confirmMapping(peer, address, port, cancellation), confirmShell == null ? null :
-                        cancellation => confirmShell(peer, cancellation));
+                        async (direct, cancellation) =>
+                        {
+                            if (direct && !IsCurrentShellHostSession()) return false;
+                            return await confirmShell(peer, direct, cancellation).ConfigureAwait(false) &&
+                                (!direct || IsCurrentShellHostSession());
+                        });
+                    bool IsCurrentShellHostSession()
+                    {
+                        lock (_hostLock)
+                            return _activeHostSessionId == args.SessionId && _hostSessionEstablished &&
+                                !_hostViewOnlySession && _settings.Settings.HostAllowInputControl && EffectiveAllowRemoteControl;
+                    }
                 }
 
                 auxChannel.GetHostAllowsFileTransfer = () =>

@@ -37,26 +37,16 @@ internal sealed class ServerAnnouncementWindow : Window
                       (theme != ElementTheme.Light &&
                        Application.Current.RequestedTheme == ApplicationTheme.Dark);
 
-        var badgeBg = isImportant
-            ? new SolidColorBrush(Color.FromArgb(40, 232, 65, 66))
-            : new SolidColorBrush(Color.FromArgb(36, 0, 120, 212));
-        var badgeFg = isImportant
-            ? new SolidColorBrush(isDark ? Color.FromArgb(255, 255, 138, 128) : Color.FromArgb(255, 198, 40, 40))
-            : new SolidColorBrush(isDark ? Color.FromArgb(255, 118, 199, 255) : Color.FromArgb(255, 0, 95, 184));
-
-        var badge = new Border
+        var labelColor = isImportant
+            ? (isDark ? Color.FromArgb(255, 255, 138, 128) : Color.FromArgb(255, 198, 40, 40))
+            : (isDark ? Color.FromArgb(255, 118, 199, 255) : Color.FromArgb(255, 0, 95, 184));
+        var categoryLabel = new TextBlock
         {
-            Background = badgeBg,
-            CornerRadius = new CornerRadius(999),
-            Padding = new Thickness(10, 3, 10, 3),
             HorizontalAlignment = HorizontalAlignment.Left,
-            Child = new TextBlock
-            {
-                Text = announcementLabel,
-                FontSize = 12,
-                FontWeight = FontWeights.SemiBold,
-                Foreground = badgeFg
-            }
+            Text = announcementLabel,
+            FontSize = 12,
+            FontWeight = FontWeights.SemiBold,
+            Foreground = new SolidColorBrush(labelColor)
         };
 
         var heading = new TextBlock
@@ -68,7 +58,7 @@ internal sealed class ServerAnnouncementWindow : Window
         };
 
         var headerStack = new StackPanel { Spacing = 8 };
-        headerStack.Children.Add(badge);
+        headerStack.Children.Add(categoryLabel);
         headerStack.Children.Add(heading);
 
         var contentText = new TextBlock

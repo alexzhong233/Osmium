@@ -201,7 +201,7 @@ namespace osmium
         bool IsLanPath() const;
         bool HasSevereDirectLoss(uint64_t now, bool ipv6) const;
         bool TryReturnToRelay(bool manual = false);
-        void ReturnToRelay(uint16_t epoch);
+        void ReturnToRelay(uint16_t epoch, bool stayOnRelay);
         bool PromoteFromProbeTransport(OsmiumTransport& probe, int32_t fromRoute, uint16_t round);
         SOCKET DetachWinningDirectSocket(
             sockaddr_storage& outPeer,
@@ -211,6 +211,7 @@ namespace osmium
             portmap::PortMapResult& outPortMap);
         std::vector<CandidateEndpoint> ParseCandidatesJson(const char* jsonStr);
         std::string BuildCandidatesJson(const std::vector<CandidateEndpoint>& list);
+        bool IsOnLinkIPv6Peer(const sockaddr_storage& addr) const;
         bool RawSendTo(SOCKET sock, const sockaddr_storage& target, int addrLen, const void* data, size_t len);
 
 
@@ -247,6 +248,7 @@ namespace osmium
         natpunch::NatInfo m_LocalNat;
         std::vector<uint32_t> m_LocalLanIps;
         std::vector<uint32_t> m_LocalPublicIps;
+        std::vector<natpunch::IPv6OnLinkNetwork> m_IPv6OnLinkNetworks;
         std::vector<SOCKET> m_ExtraSocks;
         std::vector<BoundV6Socket> m_ExtraV6Socks;
         portmap::PortMapResult m_PortMap;
@@ -331,7 +333,6 @@ namespace osmium
         std::atomic<bool> m_AutomaticRelayFallback{true};
         std::atomic<int32_t> m_VideoRelayRecoveryRoute{0};
         std::atomic<bool> m_VideoRelayRecoveryForSilence{false};
-        std::atomic<uint64_t> m_RelayProbeHoldUntil{0};
         std::atomic<bool> m_Ipv4StandbyActive{false};
         std::atomic<bool> m_Ipv4StandbySwitchRequested{false};
         bool m_Ipv4StandbyProbeUrgent = false;

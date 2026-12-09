@@ -7,6 +7,7 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:osmium_mobile/core/constants/osmium_constants.dart';
 import 'package:osmium_mobile/core/i18n/osmium_l10n.dart';
 import 'package:osmium_mobile/core/models/osmium_settings.dart';
+import 'package:osmium_mobile/core/models/stream_display_options.dart';
 import 'package:osmium_mobile/core/theme/osmium_motion.dart';
 import 'package:osmium_mobile/core/theme/osmium_theme.dart';
 import 'package:osmium_mobile/services/signaling/signaling_client.dart';
@@ -349,35 +350,15 @@ class ControlSettingsPage extends ConsumerWidget {
                     MobileCard(
                       child: Column(
                         children: [
-                          MobileListTile(
+                          MobileOptionTile<ControlMode>(
                             title: context.l10n.defaultControlMode,
-                            trailingText:
-                                s.controlMode == ControlMode.directTouch
+                            options: ControlMode.values,
+                            value: s.controlMode,
+                            labelFor: (mode) => mode == ControlMode.directTouch
                                 ? context.l10n.screenTouch2
                                 : context.l10n.precisionMouse,
-                            onTap: () async {
-                              final picked = await showMobileOptionPicker(
-                                context: context,
-                                title: context.l10n.defaultControlMode,
-                                options: [
-                                  context.l10n.screenTouch2,
-                                  context.l10n.precisionMouse,
-                                ],
-                                selectedIndex:
-                                    s.controlMode == ControlMode.directTouch
-                                    ? 0
-                                    : 1,
-                              );
-                              if (picked != null) {
-                                update(
-                                  s.copyWith(
-                                    controlMode: picked == 0
-                                        ? ControlMode.directTouch
-                                        : ControlMode.precisionMouse,
-                                  ),
-                                );
-                              }
-                            },
+                            onSelected: (mode) =>
+                                update(s.copyWith(controlMode: mode)),
                           ),
                           const MobileDivider(),
                           _SwitchRow(
@@ -476,6 +457,7 @@ class VideoSettingsPage extends ConsumerWidget {
       'HEVC',
       if (!Platform.isIOS || ref.read(osmiumEngineProvider).supportsAv1) 'AV1',
     ];
+    final codecs = VideoCodecPref.values.take(codecLabels.length).toList();
 
     void update(OsmiumSettings next) {
       OsmiumHaptics.selection();
@@ -487,8 +469,8 @@ class VideoSettingsPage extends ConsumerWidget {
     );
     final resIndex = resIdx >= 0 ? resIdx : 1;
     final android = Platform.isAndroid;
-    final fixedResolutionLabel = '${s.desiredWidth}×${s.desiredHeight}';
-    final fixedFpsLabel = '${s.desiredFps} FPS';
+    final resolutionOptions = s.streamResolutionOptions;
+    final frameRateOptions = s.streamFrameRateOptions;
 
     final bitrateOptions = s.unlockBitrate
         ? _bitratesUnlocked
@@ -513,117 +495,69 @@ class VideoSettingsPage extends ConsumerWidget {
                     MobileCard(
                       child: Column(
                         children: [
-                          MobileListTile(
-                            title: android
-                                ? context.l10n.streamResolution
-                                : context.l10n.maxStreamResolution,
-                            trailingText: android
-                                ? streamDisplaySourceLabel(
-                                    context,
-                                    s.resolutionSource,
-                                    fixedResolutionLabel,
-                                  )
-                                : _resolutions[resIndex].$1,
-                            onTap: () async {
-                              if (android) {
-                                final source =
-                                    await showStreamDisplaySourcePicker(
-                                      context: context,
-                                      title: context.l10n.streamResolution,
-                                      source: s.resolutionSource,
-                                      fixedLabel: fixedResolutionLabel,
-                                    );
-                                if (context.mounted && source != null) {
-                                  update(s.copyWith(resolutionSource: source));
-                                }
-                                return;
-                              }
-                              final picked = await showMobileOptionPicker(
-                                context: context,
-                                title: context.l10n.maxStreamResolution,
-                                options: _resolutions.map((r) => r.$1).toList(),
-                                selectedIndex: resIndex,
-                              );
-                              if (picked != null) {
-                                final r = _resolutions[picked];
-                                update(
-                                  s.copyWith(
-                                    desiredWidth: r.$2,
-                                    desiredHeight: r.$3,
-                                  ),
-                                );
-                              }
-                            },
-                          ),
+                          if (android)
+                            MobileOptionTile<StreamDisplayOption<StreamResolution>>(
+                              title: context.l10n.streamResolution,
+                              options: resolutionOptions.choices,
+                              value: resolutionOptions.selected,
+                              labelFor: (option) => streamDisplayOptionLabel(
+                                context,
+                                option,
+                                streamResolutionLabel,
+                              ),
+                              onSelected: (option) =>
+                                  update(s.withStreamResolution(option)),
+                            )
+                          else
+                            MobileOptionTile<(String, int, int)>(
+                              title: context.l10n.maxStreamResolution,
+                              options: _resolutions,
+                              value: _resolutions[resIndex],
+                              labelFor: (resolution) => resolution.$1,
+                              onSelected: (resolution) => update(
+                                s.copyWith(
+                                  desiredWidth: resolution.$2,
+                                  desiredHeight: resolution.$3,
+                                ),
+                              ),
+                            ),
                           const MobileDivider(),
-                          MobileListTile(
-                            title: context.l10n.frameRate,
-                            trailingText: android
-                                ? streamDisplaySourceLabel(
-                                    context,
-                                    s.frameRateSource,
-                                    fixedFpsLabel,
-                                  )
-                                : fixedFpsLabel,
-                            onTap: () async {
-                              if (android) {
-                                final source =
-                                    await showStreamDisplaySourcePicker(
-                                      context: context,
-                                      title: context.l10n.frameRate,
-                                      source: s.frameRateSource,
-                                      fixedLabel: fixedFpsLabel,
-                                    );
-                                if (context.mounted && source != null) {
-                                  update(s.copyWith(frameRateSource: source));
-                                }
-                                return;
-                              }
-                              final picked = await showMobileOptionPicker(
-                                context: context,
-                                title: context.l10n.frameRate,
-                                options: _fpsList
-                                    .map((f) => '$f FPS')
-                                    .toList(),
-                                selectedIndex: _fpsList
-                                    .indexOf(s.desiredFps)
-                                    .clamp(0, _fpsList.length - 1),
-                              );
-                              if (picked != null) {
-                                update(s.copyWith(desiredFps: _fpsList[picked]));
-                              }
-                            },
-                          ),
+                          if (android)
+                            MobileOptionTile<StreamDisplayOption<int>>(
+                              title: context.l10n.frameRate,
+                              options: frameRateOptions.choices,
+                              value: frameRateOptions.selected,
+                              labelFor: (option) => streamDisplayOptionLabel(
+                                context,
+                                option,
+                                streamFrameRateLabel,
+                              ),
+                              onSelected: (option) =>
+                                  update(s.withStreamFrameRate(option)),
+                            )
+                          else
+                            MobileOptionTile<int>(
+                              title: context.l10n.frameRate,
+                              options: _fpsList,
+                              value: s.desiredFps,
+                              labelFor: (fps) => '$fps FPS',
+                              onSelected: (fps) =>
+                                  update(s.copyWith(desiredFps: fps)),
+                            ),
                           const MobileDivider(),
-                          MobileListTile(
+                          MobileOptionTile<int>(
                             title: context.l10n.bitrate,
-                            trailingText: s.autoBitrate
+                            options: [0, ...bitrates],
+                            value: s.autoBitrate ? 0 : clampedBitrate,
+                            labelFor: (bitrate) => bitrate == 0
                                 ? context.l10n.auto
-                                : '${clampedBitrate ~/ 1000} Mbps',
-                            onTap: () async {
-                              final picked = await showMobileOptionPicker(
-                                context: context,
-                                title: context.l10n.bitrate,
-                                options: [
-                                  context.l10n.auto,
-                                  ...bitrates.map((b) => '${b ~/ 1000} Mbps'),
-                                ],
-                                selectedIndex: s.autoBitrate
-                                    ? 0
-                                    : bitrates.indexOf(clampedBitrate) + 1,
-                              );
-                              if (picked != null) {
-                                update(
-                                  picked == 0
-                                      ? s.copyWith(autoBitrate: true)
-                                      : s.copyWith(
-                                          autoBitrate: false,
-                                          desiredBitrateKbps:
-                                              bitrates[picked - 1],
-                                        ),
-                                );
-                              }
-                            },
+                                : '${bitrate ~/ 1000} Mbps',
+                            onSelected: (bitrate) => update(
+                              s.copyWith(
+                                autoBitrate: bitrate == 0,
+                                desiredBitrateKbps: bitrate == 0 ? null : bitrate,
+                              ),
+                            ),
                           ),
                           const MobileDivider(),
                           _SwitchRow(
@@ -645,38 +579,30 @@ class VideoSettingsPage extends ConsumerWidget {
                             ),
                           ),
                           const MobileDivider(),
-                          MobileListTile(
+                          MobileOptionTile<VideoCodecPref>(
                             title: context.l10n.codec,
-                            trailingText:
-                                codecLabels[s.codecPref.index.clamp(
-                                  0,
-                                  codecLabels.length - 1,
-                                )],
-                            onTap: () async {
-                              final picked = await showMobileOptionPicker(
-                                context: context,
-                                title: context.l10n.codec,
-                                options: codecLabels,
-                                selectedIndex: s.codecPref.index.clamp(
-                                  0,
-                                  codecLabels.length - 1,
-                                ),
-                              );
-                              if (picked != null) {
-                                update(
-                                  s.copyWith(
-                                    codecPref: VideoCodecPref.values[picked],
-                                  ),
-                                );
-                              }
-                            },
+                            options: codecs,
+                            value: codecs[s.codecPref.index.clamp(
+                              0,
+                              codecs.length - 1,
+                            )],
+                            labelFor: (codec) => codecLabels[codec.index],
+                            onSelected: (codec) =>
+                                update(s.copyWith(codecPref: codec)),
                           ),
                           const MobileDivider(),
-                          _SwitchRow(
-                            title: 'HDR',
-                            value: s.enableHdr,
-                            onChanged: (v) => update(s.copyWith(enableHdr: v)),
-                          ),
+                          if (Platform.isAndroid)
+                            MobileListTile(
+                              title: 'HDR',
+                              subtitle: context.l10n.androidHdrToneMapping,
+                              showChevron: false,
+                            )
+                          else
+                            _SwitchRow(
+                              title: 'HDR',
+                              value: s.enableHdr,
+                              onChanged: (v) => update(s.copyWith(enableHdr: v)),
+                            ),
                           const MobileDivider(),
                           _SwitchRow(
                             title: 'YUV 4:4:4',
@@ -741,28 +667,16 @@ class AudioTransferSettingsPage extends ConsumerWidget {
                                 update(s.copyWith(enableAudio: v)),
                           ),
                           const MobileDivider(),
-                          MobileListTile(
+                          MobileOptionTile<RemoteConnectionMode>(
                             title: context.l10n.connectionMode,
                             subtitle: context
                                 .l10n
                                 .appliesToConnectionsStartedHerePunchOnlyAndDirec,
-                            trailingText: modeLabels[s.connectionMode.index],
-                            onTap: () async {
-                              final picked = await showMobileOptionPicker(
-                                context: context,
-                                title: context.l10n.connectionMode,
-                                options: modeLabels,
-                                selectedIndex: s.connectionMode.index,
-                              );
-                              if (picked != null) {
-                                update(
-                                  s.copyWith(
-                                    connectionMode:
-                                        RemoteConnectionMode.values[picked],
-                                  ),
-                                );
-                              }
-                            },
+                            options: RemoteConnectionMode.values,
+                            value: s.connectionMode,
+                            labelFor: (mode) => modeLabels[mode.index],
+                            onSelected: (mode) =>
+                                update(s.copyWith(connectionMode: mode)),
                           ),
                           const MobileDivider(),
                           _SwitchRow(
@@ -821,18 +735,11 @@ class AppearanceSettingsPage extends ConsumerWidget {
       context.l10n.languageChinese,
       context.l10n.languageEnglish,
     ];
-    final langIdx = s.languagePreference == AppLanguage.zh
-        ? 1
-        : (s.languagePreference == AppLanguage.en ? 2 : 0);
-
     final themeLabels = [
       context.l10n.languageSystem,
       context.l10n.light,
       context.l10n.dark,
     ];
-    final themeIdx = s.themePreference == ThemePreference.light
-        ? 1
-        : (s.themePreference == ThemePreference.dark ? 2 : 0);
 
     return Scaffold(
       backgroundColor: OsmiumColors.pageBg(isDark),
@@ -849,64 +756,44 @@ class AppearanceSettingsPage extends ConsumerWidget {
                     MobileCard(
                       child: Column(
                         children: [
-                          MobileListTile(
+                          MobileOptionTile<OsdLevel>(
                             title: context.l10n.performanceOverlay,
-                            trailingText: osdLabels[s.osdLevel.index],
-                            onTap: () async {
-                              final picked = await showMobileOptionPicker(
-                                context: context,
-                                title: context.l10n.performanceOverlay,
-                                options: osdLabels,
-                                selectedIndex: s.osdLevel.index,
-                              );
-                              if (picked != null) {
-                                update(
-                                  s.copyWith(osdLevel: OsdLevel.values[picked]),
-                                );
-                              }
-                            },
+                            options: OsdLevel.values,
+                            value: s.osdLevel,
+                            labelFor: (level) => osdLabels[level.index],
+                            onSelected: (level) =>
+                                update(s.copyWith(osdLevel: level)),
                           ),
                           const MobileDivider(),
-                          MobileListTile(
+                          _SwitchRow(
+                            title: context.l10n.lockOsdPosition,
+                            value: s.osdPositionLocked,
+                            onChanged: (locked) =>
+                                update(s.copyWith(osdPositionLocked: locked)),
+                          ),
+                          const MobileDivider(),
+                          MobileOptionTile<AppLanguage>(
                             title: context.l10n.settingsLanguage,
-                            trailingText: langLabels[langIdx],
-                            onTap: () async {
-                              final picked = await showMobileOptionPicker(
-                                context: context,
-                                title: context.l10n.settingsLanguage,
-                                options: langLabels,
-                                selectedIndex: langIdx,
-                              );
-                              if (picked != null) {
-                                final lang = switch (picked) {
-                                  1 => AppLanguage.zh,
-                                  2 => AppLanguage.en,
-                                  _ => AppLanguage.system,
-                                };
-                                update(s.copyWith(languagePreference: lang));
-                              }
-                            },
+                            options: AppLanguage.values,
+                            value: s.languagePreference,
+                            labelFor: (lang) => langLabels[lang.index],
+                            onSelected: (lang) =>
+                                update(s.copyWith(languagePreference: lang)),
                           ),
                           const MobileDivider(),
-                          MobileListTile(
+                          MobileOptionTile<ThemePreference>(
                             title: context.l10n.appearance,
-                            trailingText: themeLabels[themeIdx],
-                            onTap: () async {
-                              final picked = await showMobileOptionPicker(
-                                context: context,
-                                title: context.l10n.appearance,
-                                options: themeLabels,
-                                selectedIndex: themeIdx,
-                              );
-                              if (picked != null) {
-                                final pref = switch (picked) {
-                                  1 => ThemePreference.light,
-                                  2 => ThemePreference.dark,
-                                  _ => ThemePreference.system,
-                                };
-                                update(s.copyWith(themePreference: pref));
-                              }
-                            },
+                            options: const [
+                              ThemePreference.system,
+                              ThemePreference.light,
+                              ThemePreference.dark,
+                            ],
+                            value: s.themePreference == ThemePreference.monetSystem
+                                ? ThemePreference.system
+                                : s.themePreference,
+                            labelFor: (theme) => themeLabels[theme.index],
+                            onSelected: (theme) =>
+                                update(s.copyWith(themePreference: theme)),
                           ),
                         ],
                       ),

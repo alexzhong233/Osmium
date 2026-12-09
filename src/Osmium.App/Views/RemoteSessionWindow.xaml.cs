@@ -47,6 +47,7 @@ public sealed partial class RemoteSessionWindow : Window
     private const uint WmDpiChanged = 0x02E0;
     private const uint WmInput = 0x00FF;
     private const uint WmSetCursor = 0x0020;
+    private const uint WmDisplayChange = 0x007E;
     private const uint WmMouseActivate = 0x0021;
     private const uint WmNcDestroy = 0x0082;
     private const uint WmNcLButtonDblClk = 0x00A3;
@@ -138,15 +139,6 @@ public sealed partial class RemoteSessionWindow : Window
     private InputCursor? _winUiBlankCursor;
     private int _remoteCursorShape = IdcArrow;
     private readonly Dictionary<int, InputCursor> _remoteInputCursors = new();
-
-    private LowLevelKeyboardProc? _llKeyProcDel;
-    private IntPtr _llKeyHook = IntPtr.Zero;
-    private volatile bool _llLCtrlDown;
-    private volatile bool _llRCtrlDown;
-    private volatile bool _llLAltDown;
-    private volatile bool _llRAltDown;
-    private volatile bool _llLShiftDown;
-    private volatile bool _llRShiftDown;
 
     private volatile bool _isCursorCaptured;
     private bool _cursorHidden;
@@ -308,7 +300,7 @@ public sealed partial class RemoteSessionWindow : Window
         _fullscreenBarHideTimer.Tick += (_, _) =>
         {
             _fullscreenBarHideTimer.Stop();
-            if (_isFullscreen && !_pointerInTopBar && _openFlyoutCount == 0)
+            if (_isFullscreen && !_isImmersiveFullscreen && !_pointerInTopBar && _openFlyoutCount == 0)
             {
                 CollapseFullscreenBar();
             }
@@ -395,6 +387,8 @@ public sealed partial class RemoteSessionWindow : Window
         TitleNetworkPanel.SizeChanged += (_, args) =>
             TitleNetworkClip.Rect = new Rect(0, 0, args.NewSize.Width, args.NewSize.Height);
         RootSessionGrid.Loaded += RootSessionGrid_Loaded;
+        RootSessionGrid.GotFocus += (_, _) => SyncSessionKeyboardCapture();
+        RootSessionGrid.LostFocus += (_, _) => DispatcherQueue.TryEnqueue(SyncSessionKeyboardCapture);
         RootSessionGrid.PreviewKeyDown += RootSessionGrid_PreviewKeyDown;
         RootSessionGrid.PreviewKeyUp += RootSessionGrid_PreviewKeyUp;
         RootSessionGrid.ActualThemeChanged += (_, _) =>
@@ -443,7 +437,7 @@ public sealed partial class RemoteSessionWindow : Window
             {
                 _isWindowFocused = false;
                 ReleaseCursorCapture(manualPause: false);
-                SetLowLevelKeyboardHook(false);
+                StopSessionKeyboardCapture();
             }
 
             bool placementChanged = a.DidSizeChange || a.DidPresenterChange;
@@ -498,7 +492,7 @@ public sealed partial class RemoteSessionWindow : Window
 
     private void ApplyInitialSessionPlacement()
     {
-        if (_sessionPlacementApplied || _isClosed || _appWindow == null) return;
+        if (_sessionPlacementApplied || _isClosed || _hiddenByBossKey || _appWindow == null) return;
         _sessionPlacementApplied = true;
 
         if (_appWindow.Presenter is OverlappedPresenter presenter)
@@ -813,13 +807,10 @@ public sealed partial class RemoteSessionWindow : Window
         if (_launchArgs.IsLan)
         {
             MenuSubClipboardTransfer.Visibility = Visibility.Collapsed;
-            ShellAssistanceMenuItem.Visibility = Visibility.Collapsed;
             MenuSubDrivers.Visibility = Visibility.Collapsed;
         }
-        else
-        {
+        if (!_launchArgs.IsLan || _launchArgs.Encrypted)
             SetupAuxTransferChannel();
-        }
 
         var cfg = _launchArgs.InitialConfig;
         cfg.ShowPerformanceOverlay = 0;
@@ -924,6 +915,7 @@ public sealed partial class RemoteSessionWindow : Window
                                       previousVirtual?.Height != currentVirtual?.Height ||
                                       previousVirtual?.RefreshRate != currentVirtual?.RefreshRate;
             _hostStatus = dto;
+            UpdateDesktopPair(displaysChanged: true);
             SyncSessionVirtualDisplayMenu();
             UpdateKeyboardStatus();
             UpdateSmartMouseStatus(dto);
@@ -968,7 +960,7 @@ public sealed partial class RemoteSessionWindow : Window
                 dto.ScreenLocked ? "Session_ScreenLocked" : "Session_SecureDesktop");
             RestoreSavedSessionState();
             SyncPrivacyScreenMenu();
-            SyncHdrAvailabilityFromHostStatus(dto.HostHdrEnabled);
+            if (dto.DesktopPair?.Active != true) SyncHdrAvailabilityFromHostStatus(dto.HostHdrEnabled);
             UpdateHostDriverStatusUi();
 
             SyncKeyboardHookAndCursorCapture();

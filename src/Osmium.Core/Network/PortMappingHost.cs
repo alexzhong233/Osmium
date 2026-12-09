@@ -5,7 +5,7 @@ using Command = Osmium.Core.Network.PortMappingWire.Command;
 
 namespace Osmium.Core.Network;
 
-internal sealed class PortMappingHost : IDisposable
+internal sealed partial class PortMappingHost : IDisposable
 {
     private sealed class Connection(uint rule)
     {
@@ -17,7 +17,7 @@ internal sealed class PortMappingHost : IDisposable
 
     private readonly AuxTransferChannel _channel;
     private readonly Func<string, int, CancellationToken, Task<bool>> _approve;
-    private readonly Func<CancellationToken, Task<bool>>? _approveShell;
+    private readonly Func<bool, CancellationToken, Task<bool>>? _approveShell;
     private readonly CancellationTokenSource _stop = new();
     private readonly object _gate = new();
     private readonly Dictionary<uint, (string Address, int Port)> _rules = new();
@@ -28,7 +28,7 @@ internal sealed class PortMappingHost : IDisposable
     private bool _closed;
 
     internal PortMappingHost(AuxTransferChannel channel, Func<string, int, CancellationToken, Task<bool>> approve,
-        Func<CancellationToken, Task<bool>>? approveShell)
+        Func<bool, CancellationToken, Task<bool>>? approveShell)
     {
         _channel = channel;
         _approve = approve;
@@ -42,6 +42,7 @@ internal sealed class PortMappingHost : IDisposable
         var command = (Command)packet[0];
         uint id = BinaryPrimitives.ReadUInt32LittleEndian(packet.AsSpan(1, 4));
         if (id == 0) return false;
+        if (ReceiveTerminal(command, id, packet) is bool terminalResult) return terminalResult;
 
         switch (command)
         {
@@ -64,7 +65,8 @@ internal sealed class PortMappingHost : IDisposable
                 bool offer;
                 lock (_gate)
                 {
-                    offer = _approveShell != null && !_closed && !_approvalVisible && _shellRule == null && !_rules.ContainsKey(id);
+                    offer = _approveShell != null && !_closed && !_approvalVisible && _shellRule == null &&
+                        _terminal == null && !_rules.ContainsKey(id);
                     if (offer)
                     {
                         _pendingRule = id;
@@ -120,7 +122,7 @@ internal sealed class PortMappingHost : IDisposable
         {
             using var timeout = CancellationTokenSource.CreateLinkedTokenSource(_stop.Token);
             if (shell) timeout.CancelAfter(TimeSpan.FromSeconds(55));
-            allowed = shell ? await _approveShell!(timeout.Token).ConfigureAwait(false) :
+            allowed = shell ? await _approveShell!(false, timeout.Token).ConfigureAwait(false) :
                 await _approve(address, port, timeout.Token).ConfigureAwait(false);
             allowed &= !timeout.IsCancellationRequested;
         }
@@ -229,6 +231,7 @@ internal sealed class PortMappingHost : IDisposable
         }
         _channel.PortPacketReceived = null;
         _stop.Cancel();
+        CancelTerminal();
         foreach (uint id in sockets) CloseConnection(id);
     }
 }

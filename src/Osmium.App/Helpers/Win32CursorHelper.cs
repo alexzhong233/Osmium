@@ -64,8 +64,9 @@ internal static class Win32CursorHelper
     }
 
     public static unsafe InputCursor? CreateBitmapCursor(ReadOnlySpan<byte> pixels, int width, int height,
-        int hotX, int hotY, bool hasColor)
+        int hotX, int hotY, bool hasColor, out IntPtr hCursor)
     {
+        hCursor = IntPtr.Zero;
         int maskLength = GetBitmapMaskLength(width, height, hotX, hotY, hasColor, pixels.Length);
         if (maskLength == 0) return null;
 
@@ -120,7 +121,9 @@ internal static class Win32CursorHelper
                 hbmColor = color
             };
             cursor = CreateIconIndirect(ref info);
-            return CreateInputCursorFromHCursor(cursor);
+            hCursor = cursor;
+            cursor = IntPtr.Zero;
+            return CreateInputCursorFromHCursor(hCursor);
         }
         catch (Exception ex) when (ex is COMException or TypeLoadException or InvalidCastException)
         {

@@ -33,7 +33,7 @@ public sealed partial class RemoteSessionWindow
         if (_clientHandle == IntPtr.Zero) return;
         try
         {
-            float gain = Math.Clamp(_outputVolumePercent, 0, 100) / 100.0f;
+            float gain = _hiddenByBossKey ? 0 : Math.Clamp(_outputVolumePercent, 0, 100) / 100.0f;
             NativeMethods.Osmium_ClientSetOutputVolume(_clientHandle, gain);
         }
         catch

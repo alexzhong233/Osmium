@@ -40,6 +40,18 @@ typedef struct OsmiumDisplayInfo
     char deviceName[128];
 } OsmiumDisplayInfo;
 
+typedef struct OsmiumDesktopPairView
+{
+    float sourceX;
+    float sourceY;
+    float sourceWidth;
+    float sourceHeight;
+    float destinationX;
+    float destinationY;
+    float destinationWidth;
+    float destinationHeight;
+} OsmiumDesktopPairView;
+
 typedef struct OsmiumVirtualDisplayInfo
 {
     uint32_t slotId;
@@ -440,6 +452,10 @@ OSMIUM_API void Osmium_ClientSetDisplayMode(void* clientHandle, int32_t mode);
 OSMIUM_API void Osmium_ClientSetViewPan(void* clientHandle, float panX, float panY);
 OSMIUM_API void Osmium_ClientSetViewRotation(void* clientHandle, int32_t quarterTurns);
 OSMIUM_API void Osmium_ClientSwitchDisplay(void* clientHandle, int32_t displayIndex);
+OSMIUM_API void Osmium_ClientRequestDesktopPair(void* clientHandle, uint32_t requestId, int32_t enabled);
+OSMIUM_API void Osmium_ClientSetDesktopPairViews(void* clientHandle, int32_t enabled,
+                                               const OsmiumDesktopPairView* first, const OsmiumDesktopPairView* second);
+OSMIUM_API int32_t Osmium_ClientIsDesktopPairDisplayed(void* clientHandle);
 OSMIUM_API void Osmium_ClientSetSessionVirtualDisplay(
     void* clientHandle, uint32_t requestId, int32_t width, int32_t height, int32_t refreshRate);
 OSMIUM_API void Osmium_HostSetSessionVirtualDisplayPermission(void* hostHandle, int32_t allowed);

@@ -11,6 +11,8 @@ namespace Osmium.Core.Network;
 
 public sealed class HostStatusDisplayDto
 {
+    [JsonPropertyName("left")] public int? Left { get; set; }
+    [JsonPropertyName("top")] public int? Top { get; set; }
     [JsonPropertyName("index")]
     public int Index
     {
@@ -129,8 +131,16 @@ public sealed class HostSessionVirtualDisplayDto
     [JsonPropertyName("streamFailed")] public bool StreamFailed { get; set; }
 }
 
+public sealed class HostDesktopPairDto
+{
+    [JsonPropertyName("available")] public bool Available { get; set; }
+    [JsonPropertyName("active")] public bool Active { get; set; }
+    [JsonPropertyName("requestId")] public uint RequestId { get; set; }
+}
+
 public sealed class HostSessionStatusDto
 {
+    [JsonPropertyName("desktopPair")] public HostDesktopPairDto? DesktopPair { get; set; }
     [JsonPropertyName("sessionVirtualDisplay")] public HostSessionVirtualDisplayDto? SessionVirtualDisplay { get; set; }
     [JsonPropertyName("systemDisplay")] public HostSystemDisplayDto? SystemDisplay { get; set; }
     [JsonPropertyName("keyboard")] public HostKeyboardStatusDto? Keyboard { get; set; }
@@ -562,7 +572,7 @@ public sealed partial class P2PCoordinator : IDisposable
     }
 
     public Func<string, string, int, CancellationToken, Task<bool>>? ConfirmPortMappingAsync { get; set; }
-    public Func<string, CancellationToken, Task<bool>>? ConfirmShellAsync { get; set; }
+    public Func<string, bool, CancellationToken, Task<bool>>? ConfirmShellAsync { get; set; }
 
     public Func<RemoteSessionLaunchArgs, Task>? LaunchRemoteSessionAsync
     {

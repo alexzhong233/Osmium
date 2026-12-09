@@ -37,6 +37,19 @@ internal static unsafe class Utf8FixedHelper
     }
 }
 
+[StructLayout(LayoutKind.Sequential)]
+public struct OsmiumDesktopPairView
+{
+    public float SourceX;
+    public float SourceY;
+    public float SourceWidth;
+    public float SourceHeight;
+    public float DestinationX;
+    public float DestinationY;
+    public float DestinationWidth;
+    public float DestinationHeight;
+}
+
 [StructLayout(LayoutKind.Sequential, Pack = 8)]
 public unsafe struct OsmiumDisplayInfo
 {
@@ -787,6 +800,19 @@ public static partial class NativeMethods
     [LibraryImport(DllName)]
     [UnmanagedCallConv(CallConvs = [typeof(CallConvCdecl)])]
     public static partial void Osmium_ClientSwitchDisplay(IntPtr clientHandle, int displayIndex);
+
+    [LibraryImport(DllName)]
+    [UnmanagedCallConv(CallConvs = [typeof(CallConvCdecl)])]
+    public static partial void Osmium_ClientRequestDesktopPair(IntPtr clientHandle, uint requestId, int enabled);
+
+    [LibraryImport(DllName)]
+    [UnmanagedCallConv(CallConvs = [typeof(CallConvCdecl)])]
+    public static partial void Osmium_ClientSetDesktopPairViews(IntPtr clientHandle, int enabled,
+        in OsmiumDesktopPairView first, in OsmiumDesktopPairView second);
+
+    [LibraryImport(DllName)]
+    [UnmanagedCallConv(CallConvs = [typeof(CallConvCdecl)])]
+    public static partial int Osmium_ClientIsDesktopPairDisplayed(IntPtr clientHandle);
 
     [LibraryImport(DllName)]
     [UnmanagedCallConv(CallConvs = [typeof(CallConvCdecl)])]

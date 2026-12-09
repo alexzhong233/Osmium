@@ -168,6 +168,25 @@ namespace osmium::cursor
         {
             return bytes == 0 ? 1 : (bytes - 1U) / proto::kCursorImageChunkBytes + 1U;
         }
+
+        bool HasTranslucentEdges(const Image& image)
+        {
+            if (!image.hasColor) return false;
+            const size_t colorOffset = MaskStride(image.width) * image.height;
+            for (size_t alpha = colorOffset + 3; alpha < image.pixels.size(); alpha += 4)
+            {
+                if (image.pixels[alpha] > 0 && image.pixels[alpha] < 255) return true;
+            }
+            return false;
+        }
+
+        bool HasFinerCursorImage(const Image& candidate, const Image& current)
+        {
+            const size_t candidateArea = static_cast<size_t>(candidate.width) * candidate.height;
+            const size_t currentArea = static_cast<size_t>(current.width) * current.height;
+            return candidateArea > currentArea ||
+                (candidateArea == currentArea && HasTranslucentEdges(candidate) && !HasTranslucentEdges(current));
+        }
     }
 
     ImageSender::~ImageSender()
@@ -211,8 +230,11 @@ namespace osmium::cursor
             (m_NextChunk == 0 && (capture.generation != m_SourceGeneration || now - m_LastCapture >= 500)))
         {
             auto image = CaptureDxgiCursor(capture, shapeId);
-            if (!image && cursor)
-                image = CaptureGdiCursor(cursor, shapeId);
+            if (cursor)
+            {
+                auto source = CaptureGdiCursor(cursor, shapeId);
+                if (source && (!image || HasFinerCursorImage(*source, *image))) image = std::move(source);
+            }
             SetImage(image ? std::move(*image) : Image{shapeId});
             m_LastCapture = now;
             m_Cursor = cursor;

@@ -26,7 +26,8 @@ public sealed partial class RemoteSessionWindow : Window
         ? _launchArgs.HostName
         : _launchArgs.TargetDeviceName;
     internal bool TransferSessionReady => !_isClosed && !_remoteSessionEnded && _clientHandle != IntPtr.Zero;
-    internal PortMappingClient? PortMapping => TransferSessionReady ? _portMapping : null;
+    internal PortMappingClient? PortMapping => TransferSessionReady && !_launchArgs.IsLan ? _portMapping : null;
+    private PortMappingClient? ShellMapping => TransferSessionReady ? _portMapping : null;
     internal bool IsDirectTransferRoute => TransferSessionReady && Volatile.Read(ref _uploadRoute) is >= 1 and <= 3;
     internal bool WorkspaceFileTransferEnabled => _fileTransferEnabled;
     internal FileWorkspace? TransferWorkspace => TransferSessionReady ? _fileWorkspace : null;
@@ -103,6 +104,23 @@ public sealed partial class RemoteSessionWindow : Window
             },
             log: App.Engine.Logging,
             reliableUnderlyingTransport: _launchArgs.TransportRoute == 4 || _launchArgs.KcpEnabled);
+
+        _auxDataDel = (dataPtr, length) =>
+        {
+            if (dataPtr == IntPtr.Zero || length <= 0 || _isClosed || _remoteSessionEnded) return;
+            var ch = Volatile.Read(ref _auxChannel);
+            if (ch == null) return;
+            byte[] copy = new byte[length];
+            Marshal.Copy(dataPtr, copy, 0, length);
+            ch.HandleIncomingPacket(copy);
+        };
+        if (_launchArgs.IsLan)
+        {
+            channel.ValidateIncomingTransfer = (_, _) => AuxTransferRejectReason.Disabled;
+            _portMapping = new PortMappingClient(channel);
+            Volatile.Write(ref _auxChannel, channel);
+            return;
+        }
 
         channel.GetIncomingClipboardSequence = GetControllerClipboardSequenceForIncoming;
         channel.ValidateIncomingTransfer = (type, totalBytes) =>
@@ -212,16 +230,6 @@ public sealed partial class RemoteSessionWindow : Window
 
         channel.TransferProgressChanged += OnAuxTransferProgressChanged;
 
-        _auxDataDel = (dataPtr, length) =>
-        {
-            if (dataPtr == IntPtr.Zero || length <= 0 || _isClosed || _remoteSessionEnded) return;
-            var ch = Volatile.Read(ref _auxChannel);
-            if (ch == null) return;
-            byte[] copy = new byte[length];
-            Marshal.Copy(dataPtr, copy, 0, length);
-            ch.HandleIncomingPacket(copy);
-        };
-
         if (_launchArgs.Encrypted)
         {
             _portMapping = new PortMappingClient(channel);
@@ -267,7 +275,7 @@ public sealed partial class RemoteSessionWindow : Window
 
     private void OpenShellAssistance_Click(object sender, RoutedEventArgs args)
     {
-        if (PortMapping is not { } mapping) return;
+        if (ShellMapping is not { } mapping) return;
         if (_shellAssistance is { } open)
         {
             open.Activate();
@@ -379,7 +387,7 @@ public sealed partial class RemoteSessionWindow : Window
 
     private void OnSessionWindowActivatedForClipboard()
     {
-        if (_isClosed || _remoteSessionEnded) return;
+        if (_isClosed || _remoteSessionEnded || _launchArgs.IsLan) return;
 
         SendAuxFeatureConfig(force: false);
 

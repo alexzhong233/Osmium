@@ -161,7 +161,7 @@ public sealed class AuxTransferChannel : IDisposable
         _fileWorkspaceHost = FileWorkspace.ForHost(this, ReceivedFilesDirectory, direct, canReceive, canSend);
 
     internal void EnablePortMappingHost(Func<string, int, CancellationToken, Task<bool>> approve,
-        Func<CancellationToken, Task<bool>>? approveShell) =>
+        Func<bool, CancellationToken, Task<bool>>? approveShell) =>
         _portMappingHost = new PortMappingHost(this, approve, approveShell);
 
     public AuxTransferChannel(

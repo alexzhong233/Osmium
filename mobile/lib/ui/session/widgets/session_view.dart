@@ -147,9 +147,7 @@ class _SessionViewState extends State<SessionView>
   final Map<PhysicalKeyboardKey, WinKeySpec> _heldPhysicalKeys = {};
 
   bool get _androidKeyboard => defaultTargetPlatform == TargetPlatform.android;
-  KeyboardOverlayMode get _automaticKeyboardMode => _androidKeyboard
-      ? KeyboardOverlayMode.floatingIme
-      : KeyboardOverlayMode.systemIme;
+  KeyboardOverlayMode get _automaticKeyboardMode => KeyboardOverlayMode.systemIme;
 
   @override
   void initState() {
@@ -431,6 +429,7 @@ class _SessionViewState extends State<SessionView>
               precisionDockBoundsKey: _precisionDockBoundsKey,
               rightInset: railRightInset,
               bottomInset: railBottomInset,
+              positionLocked: settings.osdPositionLocked,
               onTap: _cycleOsdLevel,
               performance: settings.osdLevel != OsdLevel.off
                   ? RepaintBoundary(
@@ -573,9 +572,12 @@ class _SessionViewState extends State<SessionView>
                         label: context.l10n.keyboard,
                         onTap: () => _setKeyboardMode(
                           _androidKeyboard
-                              ? KeyboardOverlayMode.floatingIme
+                              ? KeyboardOverlayMode.systemIme
                               : KeyboardOverlayMode.pcFull,
                         ),
+                        onLongPress: _androidKeyboard
+                            ? () => _setKeyboardMode(KeyboardOverlayMode.pcFull)
+                            : null,
                       ),
                       if (widget.onOpenTouchSchemePicker != null)
                         SessionRailAction(
@@ -660,6 +662,7 @@ class _DraggableOsd extends StatefulWidget {
     required this.precisionDockBoundsKey,
     required this.rightInset,
     required this.bottomInset,
+    required this.positionLocked,
     required this.onTap,
     required this.performance,
     required this.network,
@@ -673,6 +676,7 @@ class _DraggableOsd extends StatefulWidget {
   final GlobalKey precisionDockBoundsKey;
   final double rightInset;
   final double bottomInset;
+  final bool positionLocked;
   final VoidCallback onTap;
   final Widget? performance;
   final Widget? network;
@@ -712,6 +716,7 @@ class _DraggableOsdState extends State<_DraggableOsd> {
     BoxConstraints area,
     double covered,
   ) {
+    if (widget.positionLocked) return;
     final box = _capsuleKeys[item]?.currentContext?.findRenderObject();
     final layout = _layoutKey.currentContext?.findRenderObject();
     if (box is! RenderBox || !box.hasSize || layout is! RenderBox) return;
@@ -782,20 +787,31 @@ class _DraggableOsdState extends State<_DraggableOsd> {
                   VoidCallback? onTap,
                 }) => _OsdDockOverlap(
                   dockKey: widget.precisionDockBoundsKey,
-                  onPointerDown: (event) {
-                    final pan = _overlapPans[item]!;
-                    pan.onUpdate = (d) => _drag(item, d, area, covered);
-                    pan.onEnd = (_) => _savePosition(item);
-                    pan.onCancel = () => _savePosition(item);
-                    pan.addPointer(event);
-                  },
-                  child: GestureDetector(
-                    behavior: HitTestBehavior.opaque,
-                    onTap: onTap,
-                    onPanUpdate: (d) => _drag(item, d, area, covered),
-                    onPanEnd: (_) => _savePosition(item),
-                    onPanCancel: () => _savePosition(item),
-                    child: KeyedSubtree(key: _capsuleKeys[item], child: child),
+                  onPointerDown: widget.positionLocked
+                      ? null
+                      : (event) {
+                          final pan = _overlapPans[item]!;
+                          pan.onUpdate = (d) => _drag(item, d, area, covered);
+                          pan.onEnd = (_) => _savePosition(item);
+                          pan.onCancel = () => _savePosition(item);
+                          pan.addPointer(event);
+                        },
+                  child: IgnorePointer(
+                    ignoring: widget.positionLocked && onTap == null,
+                    child: GestureDetector(
+                      behavior: HitTestBehavior.opaque,
+                      onTap: onTap,
+                      onPanUpdate: widget.positionLocked
+                          ? null
+                          : (d) => _drag(item, d, area, covered),
+                      onPanEnd: widget.positionLocked
+                          ? null
+                          : (_) => _savePosition(item),
+                      onPanCancel: widget.positionLocked
+                          ? null
+                          : () => _savePosition(item),
+                      child: KeyedSubtree(key: _capsuleKeys[item], child: child),
+                    ),
                   ),
                 );
 
@@ -843,7 +859,7 @@ class _OsdDockOverlap extends SingleChildRenderObjectWidget {
   });
 
   final GlobalKey dockKey;
-  final PointerDownEventListener onPointerDown;
+  final PointerDownEventListener? onPointerDown;
 
   @override
   _OsdDockHitBox createRenderObject(BuildContext context) =>
@@ -861,7 +877,7 @@ class _OsdDockHitBox extends RenderProxyBox {
   _OsdDockHitBox(this.dockKey, this.onPointerDown);
 
   GlobalKey dockKey;
-  PointerDownEventListener onPointerDown;
+  PointerDownEventListener? onPointerDown;
 
   @override
   bool hitTest(BoxHitTestResult result, {required Offset position}) {
@@ -870,7 +886,7 @@ class _OsdDockHitBox extends RenderProxyBox {
     if (dock is RenderBox && dock.hasSize &&
         dock.size.contains(dock.globalToLocal(localToGlobal(position)))) {
       // Only an OSD drag competes with the mouse dock's tap in the overlap.
-      result.add(BoxHitTestEntry(this, position));
+      if (onPointerDown != null) result.add(BoxHitTestEntry(this, position));
       return false;
     }
     return super.hitTest(result, position: position);
@@ -878,7 +894,7 @@ class _OsdDockHitBox extends RenderProxyBox {
 
   @override
   void handleEvent(PointerEvent event, BoxHitTestEntry entry) {
-    if (event is PointerDownEvent) onPointerDown(event);
+    if (event is PointerDownEvent) onPointerDown?.call(event);
   }
 }
 

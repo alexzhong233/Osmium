@@ -22,9 +22,10 @@ import 'package:osmium_mobile/ui/shared/osmium_ui_kit.dart';
 import 'package:osmium_mobile/ui/shared/update_dialog.dart';
 
 class MeTab extends ConsumerStatefulWidget {
-  const MeTab({super.key, required this.bottomInset});
+  const MeTab({super.key, required this.bottomInset, this.messageEntry});
 
   final double bottomInset;
+  final Widget? messageEntry;
 
   @override
   ConsumerState<MeTab> createState() => _MeTabState();
@@ -250,6 +251,7 @@ class _MeTabState extends ConsumerState<MeTab> {
                         ),
                       ),
                     ),
+                    ?widget.messageEntry,
                     IconButton(
                       onPressed: () => _openQrScanner(app),
                       tooltip: context.l10n.qrSignIn,
@@ -317,6 +319,20 @@ class _MeTabState extends ConsumerState<MeTab> {
                       MobileListTile(
                         icon: Icons.palette_outlined,
                         title: context.l10n.appearance,
+                        trailing: Container(
+                          width: 14,
+                          height: 14,
+                          decoration: BoxDecoration(
+                            color: Color(app.settings.themeColorArgb),
+                            shape: BoxShape.circle,
+                            border: Border.all(
+                              color: isDark
+                                  ? Colors.white.withValues(alpha: 0.22)
+                                  : Colors.black.withValues(alpha: 0.10),
+                              width: 0.7,
+                            ),
+                          ),
+                        ),
                         onTap: () => _push(const AppearanceSettingsPage()),
                       ),
                       const MobileDivider(indent: 52),
@@ -366,17 +382,22 @@ class _DefaultAvatarSilhouette extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
+    final isDark = Theme.of(context).brightness == Brightness.dark;
     return CustomPaint(
       size: const Size(64, 64),
-      painter: _AvatarSilhouettePainter(),
+      painter: _AvatarSilhouettePainter(color: OsmiumColors.onBrandFor(isDark)),
     );
   }
 }
 
 class _AvatarSilhouettePainter extends CustomPainter {
+  const _AvatarSilhouettePainter({required this.color});
+
+  final Color color;
+
   @override
   void paint(Canvas canvas, Size size) {
-    final silhouette = Paint()..color = OsmiumColors.onBrand;
+    final silhouette = Paint()..color = color;
     // Head
     canvas.drawCircle(
       Offset(size.width * 0.5, size.height * 0.42),
@@ -395,7 +416,8 @@ class _AvatarSilhouettePainter extends CustomPainter {
   }
 
   @override
-  bool shouldRepaint(covariant CustomPainter oldDelegate) => false;
+  bool shouldRepaint(covariant _AvatarSilhouettePainter oldDelegate) =>
+      oldDelegate.color != color;
 }
 
 class _MiniFeatureCard extends StatelessWidget {

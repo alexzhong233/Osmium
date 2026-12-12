@@ -1,16 +1,25 @@
 import 'dart:async';
 import 'dart:io';
 
-import 'package:flutter/widgets.dart';
+import 'package:flutter/cupertino.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:macos_ui/macos_ui.dart';
 
 import 'app.dart';
+import 'core/models/osmium_settings.dart';
+import 'ui/session/remote_session_page.dart';
 import 'services/storage/crash_log.dart';
 import 'services/storage/secure_storage_service.dart';
 import 'state/app_controller.dart';
+import 'ui/session/session_windows.dart';
+import 'ui/files/file_transfer_windows.dart';
+import 'ui/widgets/osmium_card.dart';
 
-Future<void> main() async {
+Future<void> main(List<String> args) async {
+  if (Platform.isLinux && args.length == 2 && args.first == '--osmium-file-window') {
+    fileTransferWindowMain([args.last]);
+    return;
+  }
   WidgetsFlutterBinding.ensureInitialized();
   if (Platform.isMacOS) {
     await const MacosWindowUtilsConfig(
@@ -28,6 +37,71 @@ Future<void> main() async {
     ProviderScope(
       overrides: [savedAccountSessionProvider.overrideWithValue(session)],
       child: OsmiumMacApp(disableWallpaperTinting: Platform.isLinux),
+    ),
+  );
+}
+
+@pragma('vm:entry-point')
+void fileTransferWindowMain(List<String> args) {
+  WidgetsFlutterBinding.ensureInitialized();
+  final start = args.length == 1
+      ? startFileTransferWindow(args.single)
+      : Future<(Widget, ThemePreference)?>.value();
+  runApp(ProviderScope(
+    child: FutureBuilder(
+      future: start,
+      builder: (context, snapshot) {
+        final session = snapshot.data;
+        final waiting = snapshot.connectionState != ConnectionState.done;
+        return OsmiumMacApp(
+          sessionTheme: session?.$2 ?? ThemePreference.system,
+          sessionPage: session?.$1 ?? Center(
+            child: Column(
+              mainAxisSize: MainAxisSize.min,
+              spacing: 12,
+              children: [
+                if (waiting) const CupertinoActivityIndicator(),
+                Text(waiting ? '正在准备文件传输…' : '无法打开文件传输窗口，请关闭后重试。'),
+                OsmiumButton(
+                  secondary: true,
+                  onPressed: closeFileTransferWindow,
+                  child: Text(waiting ? '取消' : '关闭'),
+                ),
+              ],
+            ),
+          ),
+        );
+      },
+    ),
+  ));
+}
+
+@pragma('vm:entry-point')
+void sessionWindowMain(List<String> args) {
+  WidgetsFlutterBinding.ensureInitialized();
+  runApp(
+    ProviderScope(
+      child: FutureBuilder(
+        future: startSessionWindow(args),
+        builder: (context, snapshot) {
+          final session = snapshot.data;
+          final waiting = snapshot.connectionState != ConnectionState.done;
+          return OsmiumMacApp(
+            key: ValueKey(waiting),
+            sessionTheme: session?.$2 ?? ThemePreference.system,
+            sessionPage:
+                session?.$1 ??
+                ColoredBox(
+                  color: const Color(0xFF000000),
+                  child: SessionConnectionPanel(
+                    message: waiting ? '正在准备远程连接…' : '远控窗口未能取得连接资料，请关闭后重新连接。',
+                    failed: !waiting,
+                    onClose: closeSessionWindow,
+                  ),
+                ),
+          );
+        },
+      ),
     ),
   );
 }

@@ -4,14 +4,16 @@ import 'dart:io' show FileSystemException, Platform;
 import 'package:file_picker/file_picker.dart';
 import 'package:flutter/cupertino.dart' show CupertinoIcons, CupertinoPageRoute;
 import 'package:flutter/widgets.dart';
+import 'package:flutter/services.dart' show PlatformException;
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:macos_glass/macos_glass.dart';
 import 'package:macos_ui/macos_ui.dart';
+import 'package:osmium_message_center/osmium_message_center.dart';
 
+import '../theme/osmium_typography.dart';
 import '../../core/constants/osmium_constants.dart';
 import '../../core/models/account_models.dart';
 import '../../core/models/device_identity.dart';
-import '../../services/network/mac_announcement_service.dart';
 import '../../services/network/mac_update_service.dart';
 import '../../services/session/host_session_controller.dart';
 import '../../services/session/remote_session_controller.dart';
@@ -21,10 +23,14 @@ import '../account/account_page.dart';
 import '../connect/connect_page.dart';
 import '../devices/peer_device_page.dart';
 import '../devices/local_device_page.dart';
+import '../devices/device_annotations.dart';
+import '../files/file_transfer_windows.dart';
 import '../gamepad/gamepad_page.dart';
 import '../quick_launch/quick_launch_page.dart';
+import '../messages/message_center_page.dart';
 import '../session/captcha_webview_page.dart';
 import '../session/remote_session_page.dart';
+import '../session/session_windows.dart';
 import '../settings/settings_page.dart';
 import '../shared/extended_display_invite_dialog.dart';
 import '../theme/osmium_mac_theme.dart';
@@ -48,13 +54,22 @@ class _MacShellState extends ConsumerState<MacShell>
     with WidgetsBindingObserver {
   final ScrollController _sideScrollController = ScrollController();
   ShellDestination _destination = ShellDestination.localDevice;
+  late final _fileWindows = FileTransferWindows(ref.read(appControllerProvider));
   bool _sessionOpen = false;
+  late final SessionWindows? _sessionWindows = Platform.isMacOS
+      ? SessionWindows(ref.read(appControllerProvider))
+      : null;
+  bool get _hasSession => _sessionOpen || _sessionWindows?.isNotEmpty == true;
   StreamSubscription<void>? _unreachableSub;
-  StreamSubscription<List<ServerAnnouncement>>? _announcementsSub;
+  StreamSubscription<void>? _messagesSub;
+  late final _messageCenter = MessageCenter(
+    baseUrl: () => ref.read(accountServiceProvider).apiBaseUrl,
+    request: (uri) => fetchMessageJson(uri, version: OsmiumConstants.protocolVersion,
+      createClient: ref.read(appControllerProvider).signaling.proxy.createClient),
+    notify: (message) => ref.read(platformBridgeProvider)
+      .postMessageNotification(message.id, message.title, message.preview),
+  );
   StreamSubscription<ExtendedDisplayInviteEvent>? _extDisplayInviteSub;
-  final List<ServerAnnouncement> _announcementQueue = [];
-  final Set<String> _queuedAnnouncementIds = {};
-  bool _showingAnnouncement = false;
   bool _showingExtDisplayInvite = false;
   bool _unreachableShown = false;
   bool _checkingUpdate = false;
@@ -68,8 +83,8 @@ class _MacShellState extends ConsumerState<MacShell>
     WidgetsBinding.instance.addObserver(this);
     final app = ref.read(appControllerProvider);
     _unreachableSub = app.serverUnreachable.listen((_) => _showUnreachable());
-    _announcementsSub = app.signaling.announcementsStream.listen((list) {
-      unawaited(_enqueueAnnouncements(list));
+    _messagesSub = app.signaling.messageCenterChanges.listen((_) {
+      unawaited(_messageCenter.refresh());
     });
     _extDisplayInviteSub = app.signaling.extendedDisplayInviteStream.listen((
       invite,
@@ -86,16 +101,19 @@ class _MacShellState extends ConsumerState<MacShell>
       if (!mounted) return;
       _applyGamepadConfig();
       unawaited(_checkForUpdate());
-      unawaited(_fetchStartupAnnouncements());
+      unawaited(_messageCenter.refresh());
     });
   }
 
   @override
   void dispose() {
+    _fileWindows.dispose();
     _sideScrollController.dispose();
+    _sessionWindows?.dispose();
     WidgetsBinding.instance.removeObserver(this);
     _unreachableSub?.cancel();
-    _announcementsSub?.cancel();
+    _messagesSub?.cancel();
+    _messageCenter.dispose();
     _extDisplayInviteSub?.cancel();
     if (_host.confirmIncoming == _confirmIncoming) _host.confirmIncoming = null;
     if (_account.solveReadCaptcha == _solveReadCaptcha) _account.solveReadCaptcha = null;
@@ -126,7 +144,7 @@ class _MacShellState extends ConsumerState<MacShell>
   ) async {
     final app = ref.read(appControllerProvider);
     bool canAcceptInvite() =>
-        !_sessionOpen &&
+        !_hasSession &&
         !_host.windowLocked &&
         !_host.isControlledByDevice(invite.hostDeviceId);
 
@@ -182,63 +200,13 @@ class _MacShellState extends ConsumerState<MacShell>
     }
   }
 
-  Future<void> _fetchStartupAnnouncements() async {
-    try {
-      final app = ref.read(appControllerProvider);
-      final list = await MacAnnouncementService.fetchActive(
-        signalingUrl: app.signaling.serverUrl,
-        proxy: app.signaling.proxy,
-      );
-      if (mounted && list.isNotEmpty) {
-        await _enqueueAnnouncements(list);
-      }
-    } catch (_) {}
-  }
-
-  Future<void> _enqueueAnnouncements(List<ServerAnnouncement> items) async {
-    if (!mounted || items.isEmpty) return;
-    final dismissed = await MacAnnouncementService.loadDismissedIds();
-    if (!mounted) return;
-    for (final item in items) {
-      if (item.id.isEmpty || dismissed.contains(item.id)) continue;
-      if (_queuedAnnouncementIds.add(item.id)) {
-        _announcementQueue.add(item);
-      }
-    }
-    unawaited(_drainAnnouncementQueue());
-  }
-
-  Future<void> _drainAnnouncementQueue() async {
-    if (_showingAnnouncement || _sessionOpen || !mounted) return;
-    final platform = ref.read(platformBridgeProvider);
-    while (_announcementQueue.isNotEmpty && !_sessionOpen && mounted) {
-      final next = _announcementQueue.removeAt(0);
-      _queuedAnnouncementIds.remove(next.id);
-      final dismissed = await MacAnnouncementService.loadDismissedIds();
-      if (!mounted || dismissed.contains(next.id)) continue;
-      _showingAnnouncement = true;
-      try {
-        final confirmed = await platform.showAnnouncementWindow(
-          title: next.title,
-          content: next.content,
-          important: next.important,
-          closeDelaySec: next.closeDelaySec,
-        );
-        if (confirmed) {
-          await MacAnnouncementService.markDismissed(next.id);
-        }
-      } finally {
-        _showingAnnouncement = false;
-      }
-    }
-  }
-
   @override
   void didChangeAppLifecycleState(AppLifecycleState state) {
     final app = ref.read(appControllerProvider);
     if (state == AppLifecycleState.resumed) {
       app.setAppLifecycleState(true);
       unawaited(app.onAppResumed());
+      unawaited(_messageCenter.refresh());
     } else if (state == AppLifecycleState.hidden ||
         state == AppLifecycleState.paused) {
       app.setAppLifecycleState(false);
@@ -289,6 +257,7 @@ class _MacShellState extends ConsumerState<MacShell>
   }
 
   void _navigate(ShellDestination d) {
+    if (d == ShellDestination.messages) unawaited(_messageCenter.enter());
     if (d == _destination) return;
     setState(() => _destination = d);
   }
@@ -329,9 +298,39 @@ class _MacShellState extends ConsumerState<MacShell>
   }
 
   Future<void> _openSession(SessionConnectRequest request) async {
+    if (request.fileTransferOnly) {
+      if (_host.windowLocked) return;
+      try {
+        if (await _fileWindows.open(request) || !mounted) return;
+      } on PlatformException {
+        if (!mounted) return;
+      }
+      OsmiumToast.show(context, '无法打开文件传输窗口');
+      return;
+    }
     if (_sessionOpen || _host.windowLocked) return;
     if (_host.isControlledByDevice(request.targetDeviceId)) {
       OsmiumToast.show(context, reverseSessionMessage);
+      return;
+    }
+    final windows = _sessionWindows;
+    if (windows != null && !request.extendedDisplay) {
+      if (windows.contains(request.targetDeviceId)) {
+        OsmiumToast.show(context, '该设备的远控窗口已打开');
+        return;
+      }
+      final opened = windows.open(request);
+      setState(() {});
+      try {
+        if (!await opened && mounted) OsmiumToast.show(context, '无法打开远控窗口');
+      } on PlatformException {
+        if (mounted) OsmiumToast.show(context, '无法打开远控窗口');
+      } finally {
+        if (mounted) {
+          setState(() {});
+          unawaited(_checkForUpdate());
+        }
+      }
       return;
     }
     setState(() => _sessionOpen = true);
@@ -366,21 +365,20 @@ class _MacShellState extends ConsumerState<MacShell>
       if (mounted) {
         setState(() => _sessionOpen = false);
         unawaited(_checkForUpdate());
-        unawaited(_drainAnnouncementQueue());
       }
     }
   }
 
   /// Startup / post-session update notice; each version is announced once.
   Future<void> _checkForUpdate() async {
-    if (_checkingUpdate || Platform.isLinux) return;
+    if (_checkingUpdate) return;
     _checkingUpdate = true;
     try {
       final app = ref.read(appControllerProvider);
       final platform = ref.read(platformBridgeProvider);
       final settings = ref.read(settingsRepositoryProvider);
       final installed = await platform.getAppVersion();
-      if (installed == null || _sessionOpen) return;
+      if (installed == null || _hasSession) return;
       final update = await MacUpdate.check(
         installed,
         app.signaling.proxy,
@@ -390,7 +388,7 @@ class _MacShellState extends ConsumerState<MacShell>
       if (update == null ||
           download == null ||
           !mounted ||
-          _sessionOpen ||
+          _hasSession ||
           app.host.controllerName != null ||
           await settings.loadLastAnnouncedUpdate() == update.version) {
         return;
@@ -436,7 +434,7 @@ class _MacShellState extends ConsumerState<MacShell>
     return ShellScope(
       navigate: _navigate,
       openSession: _openSession,
-      sessionOpen: _sessionOpen,
+      sessionOpen: _hasSession,
       child: ListenableBuilder(
         listenable: host,
         child: MacosWindow(
@@ -455,6 +453,7 @@ class _MacShellState extends ConsumerState<MacShell>
             maxWidth: 320,
             top: const _SidebarBrand(),
             bottom: _SidebarFooter(
+              messageCenter: _messageCenter,
               destination: _destination,
               onSelect: _navigate,
             ),
@@ -489,6 +488,7 @@ class _MacShellState extends ConsumerState<MacShell>
                                     ),
                                   ),
                                   _SidebarFooter(
+                                    messageCenter: _messageCenter,
                                     destination: _destination,
                                     onSelect: _navigate,
                                   ),
@@ -520,7 +520,7 @@ class _MacShellState extends ConsumerState<MacShell>
                         children: [
                           const MacosIcon(CupertinoIcons.desktopcomputer),
                           Expanded(
-                            child: Text(
+                            child: OsmiumText(
                               host.streaming
                                   ? '正在共享屏幕 · $peer'
                                   : '正在连接 · $peer',
@@ -575,7 +575,7 @@ class _MacShellState extends ConsumerState<MacShell>
                             controlSize: ControlSize.regular,
                             secondary: true,
                             onPressed: host.disconnect,
-                            child: const Text('断开'),
+                            child: const OsmiumText('断开'),
                           ),
                         ],
                       ),
@@ -629,6 +629,10 @@ class _MacShellState extends ConsumerState<MacShell>
       ShellSection.connect => const ConnectPage(),
       ShellSection.quickLaunch => const QuickLaunchPage(),
       ShellSection.gamepad => const GamepadPage(),
+      ShellSection.messages => MacMessageCenterPage(
+        center: _messageCenter,
+        openLink: ref.read(platformBridgeProvider).openExternalUrl,
+      ),
       ShellSection.account => const AccountPage(),
       ShellSection.settings => SettingsPage(
         key: ValueKey('settings-${_destination.tab}'),
@@ -669,7 +673,7 @@ class _SidebarBrand extends StatelessWidget {
             height: 18,
           ),
           const SizedBox(width: 8),
-          Text(
+          OsmiumText(
             'Osmium',
             style: MacosTheme.of(context).typography.headline
                 .copyWith(fontWeight: FontWeight.w600),
@@ -703,6 +707,9 @@ class _SidebarList extends ConsumerWidget {
     final localName = ref.watch(
       appControllerProvider.select((app) => app.identity.deviceName),
     );
+    final localTag = ref.watch(
+      appControllerProvider.select((app) => app.localAccountDevice?.tagColor),
+    );
     return ListView(
       controller: scrollController,
       padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 6),
@@ -711,6 +718,9 @@ class _SidebarList extends ConsumerWidget {
         SidebarTile(
           icon: CupertinoIcons.desktopcomputer,
           label: localName,
+          tagColor: localTag,
+          deviceOnline: online,
+          trailing: const _SidebarDeviceTag('本机', outlined: true),
           selected: destination == ShellDestination.localDevice,
           onTap: () => onSelect(ShellDestination.localDevice),
         ),
@@ -718,9 +728,14 @@ class _SidebarList extends ConsumerWidget {
           for (final p in peers)
             SidebarTile(
               icon: CupertinoIcons.desktopcomputer,
-              label: p.isBeingControlled ? '● ${p.displayName}' : p.displayName,
+              label: p.displayName,
+              tagColor: p.tagColor,
+              deviceOnline: p.isOnline,
               tooltip: '${p.displayName} - ${p.isOnline ? '在线' : '离线'}',
               dimmed: !p.isOnline,
+              trailing: p.isBeingControlled
+                  ? const _SidebarDeviceTag('被控中')
+                  : null,
               selected: destination == ShellDestination.peer(p.deviceId),
               onTap: () => onSelect(ShellDestination.peer(p.deviceId)),
             ),
@@ -730,6 +745,7 @@ class _SidebarList extends ConsumerWidget {
         SidebarTile(
           icon: CupertinoIcons.bolt_horizontal_circle,
           label: '开始协助',
+          alignDeviceIcon: true,
           selected: destination == ShellDestination.connect,
           onTap: () => onSelect(ShellDestination.connect),
           trailing: online
@@ -743,12 +759,14 @@ class _SidebarList extends ConsumerWidget {
         SidebarTile(
           icon: CupertinoIcons.square_grid_2x2,
           label: '快速启动',
+          alignDeviceIcon: true,
           selected: destination == ShellDestination.quickLaunch,
           onTap: () => onSelect(ShellDestination.quickLaunch),
         ),
         SidebarTile(
           icon: CupertinoIcons.game_controller,
           label: '手柄映射',
+          alignDeviceIcon: true,
           selected: destination == ShellDestination.gamepad,
           onTap: () => onSelect(ShellDestination.gamepad),
         ),
@@ -757,9 +775,44 @@ class _SidebarList extends ConsumerWidget {
   }
 }
 
-class _SidebarFooter extends ConsumerWidget {
-  const _SidebarFooter({required this.destination, required this.onSelect});
+class _SidebarDeviceTag extends StatelessWidget {
+  const _SidebarDeviceTag(this.label, {this.outlined = false});
 
+  final String label;
+  final bool outlined;
+
+  @override
+  Widget build(BuildContext context) {
+    final text = Text(
+      label,
+      style: TextStyle(
+        color: OsmiumMacTheme.secondaryText(context),
+        fontSize: 11,
+      ),
+    );
+    return Padding(
+      padding: const EdgeInsets.only(left: 6),
+      child: outlined
+          ? DecoratedBox(
+              decoration: BoxDecoration(
+                color: OsmiumMacTheme.cardFill(context),
+                border: Border.all(color: OsmiumMacTheme.cardStroke(context)),
+                borderRadius: BorderRadius.circular(5),
+              ),
+              child: Padding(
+                padding: const EdgeInsets.symmetric(horizontal: 5, vertical: 2),
+                child: text,
+              ),
+            )
+          : text,
+    );
+  }
+}
+
+class _SidebarFooter extends ConsumerWidget {
+  const _SidebarFooter({required this.destination, required this.onSelect, required this.messageCenter});
+
+  final MessageCenter messageCenter;
   final ShellDestination destination;
   final ValueChanged<ShellDestination> onSelect;
 
@@ -775,6 +828,18 @@ class _SidebarFooter extends ConsumerWidget {
     return Column(
       mainAxisSize: MainAxisSize.min,
       children: [
+        ListenableBuilder(
+          listenable: messageCenter,
+          builder: (context, _) => SidebarTile(
+            icon: CupertinoIcons.bell,
+            label: messageCenterLabel(context),
+            selected: destination == ShellDestination.messages,
+            trailing: messageCenter.hasNew
+                ? const Icon(CupertinoIcons.circle_fill, color: Color(0xFFE64444), size: 8)
+                : null,
+            onTap: () => onSelect(ShellDestination.messages),
+          ),
+        ),
         SidebarTile(
           icon: CupertinoIcons.person_crop_circle,
           label: label,
@@ -801,7 +866,7 @@ class _SidebarHeader extends StatelessWidget {
   Widget build(BuildContext context) {
     return Padding(
       padding: const EdgeInsets.fromLTRB(8, 8, 8, 4),
-      child: Text(
+      child: OsmiumText(
         text,
         style: MacosTheme.of(context).typography.subheadline.copyWith(
           fontWeight: FontWeight.w600,
@@ -823,7 +888,10 @@ class SidebarTile extends StatefulWidget {
     required this.onTap,
     this.tooltip,
     this.trailing,
+    this.deviceOnline,
+    this.alignDeviceIcon = false,
     this.dimmed = false,
+    this.tagColor,
   });
 
   final IconData icon;
@@ -832,13 +900,19 @@ class SidebarTile extends StatefulWidget {
   final VoidCallback onTap;
   final String? tooltip;
   final Widget? trailing;
+  final bool? deviceOnline;
+  final bool alignDeviceIcon;
   final bool dimmed;
+  final String? tagColor;
 
   @override
   State<SidebarTile> createState() => _SidebarTileState();
 }
 
 class _SidebarTileState extends State<SidebarTile> {
+  static const double _statusDotSize = 7;
+  static const double _statusDotSpacing = 7;
+
   bool _hover = false;
   bool _focused = false;
 
@@ -853,6 +927,7 @@ class _SidebarTileState extends State<SidebarTile> {
         ? const Color(0x0FFFFFFF)
         : const Color(0x0A000000);
     final fg = theme.typography.body.color;
+    final taggedNameColor = deviceAnnotationTint(widget.tagColor, isDark);
 
     Widget tile = MouseRegion(
       onEnter: (_) => setState(() => _hover = true),
@@ -875,6 +950,24 @@ class _SidebarTileState extends State<SidebarTile> {
             opacity: widget.dimmed ? 0.55 : 1,
             child: Row(
               children: [
+                if (widget.deviceOnline case final deviceOnline?) ...[
+                  Semantics(
+                    label: deviceOnline ? '在线' : '离线',
+                    child: SizedBox.square(
+                      dimension: _statusDotSize,
+                      child: DecoratedBox(
+                        decoration: BoxDecoration(
+                          color: deviceOnline
+                              ? OsmiumMacTheme.success
+                              : OsmiumMacTheme.secondaryText(context),
+                          shape: BoxShape.circle,
+                        ),
+                      ),
+                    ),
+                  ),
+                  const SizedBox(width: _statusDotSpacing),
+                ] else if (widget.alignDeviceIcon)
+                  const SizedBox(width: _statusDotSize + _statusDotSpacing),
                 GlassIconTile(
                   icon: widget.icon,
                   color: widget.selected
@@ -884,12 +977,12 @@ class _SidebarTileState extends State<SidebarTile> {
                 ),
                 const SizedBox(width: 9),
                 Expanded(
-                  child: Text(
+                  child: OsmiumText(
                     widget.label,
                     maxLines: 1,
                     overflow: TextOverflow.ellipsis,
                     style: theme.typography.body.copyWith(
-                      color: fg,
+                      color: taggedNameColor ?? fg,
                       fontWeight: widget.selected
                           ? FontWeight.w600
                           : FontWeight.w400,

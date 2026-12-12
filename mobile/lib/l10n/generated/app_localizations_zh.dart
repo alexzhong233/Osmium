@@ -70,6 +70,9 @@ class AppLocalizationsZh extends AppLocalizations {
   String get showButtons => '显示按键';
 
   @override
+  String get hideButtons => '隐藏按键';
+
+  @override
   String get gameMode => '右手转向';
 
   @override
@@ -241,6 +244,9 @@ class AppLocalizationsZh extends AppLocalizations {
   String get comboKey => '组合键';
 
   @override
+  String get touchComboHint => '按发送顺序选择按键';
+
+  @override
   String get mouse => '鼠标';
 
   @override
@@ -254,6 +260,15 @@ class AppLocalizationsZh extends AppLocalizations {
 
   @override
   String get mouseRight => '鼠标右键';
+
+  @override
+  String get touchWheelUp => '滚轮向上';
+
+  @override
+  String get touchWheelDown => '滚轮向下';
+
+  @override
+  String get touchToggleButtons => '显示或隐藏按键';
 
   @override
   String get shortMouseLeft => '左键';
@@ -650,6 +665,10 @@ class AppLocalizationsZh extends AppLocalizations {
   String get physicalKeyboardShortcutsHint => '在系统无障碍中开启，远控画面获得焦点时转发Win+R等快捷键。';
 
   @override
+  String get iosPhysicalKeyboardShortcutsHint =>
+      '远控画面获得焦点时转发外接键盘输入。iOS保留的系统快捷键由系统处理。';
+
+  @override
   String get physicalKeyboardShortcutsEnabled => '已开启';
 
   @override
@@ -660,6 +679,9 @@ class AppLocalizationsZh extends AppLocalizations {
 
   @override
   String get externalMouseSensitivity => '外接鼠标灵敏度';
+
+  @override
+  String get externalScrollSensitivity => '外接滚动灵敏度';
 
   @override
   String get ime => '输入法';
@@ -720,6 +742,10 @@ class AppLocalizationsZh extends AppLocalizations {
 
   @override
   String get yuv420DecodeFallback => 'YUV 4:4:4解码失败，此会话改用4:2:0。';
+
+  @override
+  String windowsFpsLimitNotice(int requested, int limit) =>
+      '串流帧率设为${requested}帧/秒，超过被控Windows端的${limit}帧/秒上限。';
 
   @override
   String get unlock500MbpsCap => '解锁 500M 上限';
@@ -1393,6 +1419,12 @@ class AppLocalizationsZh extends AppLocalizations {
   String get precisionMouse => '精细鼠标';
 
   @override
+  String get precisionMouseAcceleration => '鼠标加速';
+
+  @override
+  String get defaultPrecisionMouseAcceleration => '默认精细鼠标加速';
+
+  @override
   String get precisionMagnifier => '精细放大镜';
 
   @override
@@ -1821,12 +1853,12 @@ class AppLocalizationsZh extends AppLocalizations {
 
   @override
   String nameChangeCooldownWait(Object wait) {
-    return '名称每1小时最多修改一次，请在$wait后重试';
+    return '请在$wait后再修改名称';
   }
 
   @override
   String avatarChangeCooldownWait(Object wait) {
-    return '头像每1小时最多修改一次，请在$wait后重试';
+    return '请在$wait后再修改头像';
   }
 
   @override
@@ -1863,11 +1895,10 @@ class AppLocalizationsZh extends AppLocalizations {
   String get dailySignUpLimitReached => '今日注册用户已达上限';
 
   @override
-  String get displayNameCanBeChangedOnceAnHourTryAgainLater =>
-      '名称每1小时最多修改一次，请稍后再试';
+  String get displayNameChangeCooldown => '名称刚修改过，请稍后再试';
 
   @override
-  String get avatarCanBeChangedOnceAnHourTryAgainLater => '头像每1小时最多修改一次，请稍后再试';
+  String get avatarChangeCooldown => '头像刚修改过，请稍后再试';
 
   @override
   String get emailCanBeChangedOnceEvery24HoursTryAgainLater =>
@@ -2243,9 +2274,6 @@ class AppLocalizationsZh extends AppLocalizations {
   String get securityCheckCancelled => '已取消安全人机验证';
 
   @override
-  String get remoteClipboardSynced => '已同步远端剪贴板';
-
-  @override
   String get theHostCouldnTToggleMutePleaseTryAgain => '被控端静音切换失败，请重试';
 
   @override
@@ -2283,9 +2311,6 @@ class AppLocalizationsZh extends AppLocalizations {
 
   @override
   String get clipboardIsEmpty => '剪贴板为空';
-
-  @override
-  String get sentToTheRemoteClipboard => '已发送到远端剪贴板';
 
   @override
   String get theRemoteSessionEnded => '远程会话已结束。';
@@ -2822,4 +2847,143 @@ class AppLocalizationsZh extends AppLocalizations {
 
   @override
   String get layoutWorkshopRemovedFromCloud => '已从云端移除并保留本地副本';
+
+  @override
+  String get clipboardInlineLimit => '剪贴板同步上限';
+
+  @override
+  String get clipboardInlineLimitDetails => '超过此上限时显示剪贴板过大。';
+
+  @override
+  String clipboardSettingRange(int maximum) {
+    return '请输入 1 到 $maximum 之间的整数。';
+  }
+
+  @override
+  String get clipboardSyncing => '正在同步剪贴板';
+
+  @override
+  String get clipboardSynced => '剪贴板已同步';
+
+  @override
+  String get clipboardTooLargeToPaste => '剪贴板过大，无法粘贴';
+
+  @override
+  String get clipboardTransferFailed => '剪贴板未同步';
+
+  @override
+  String get clipboardTransferDisabled => '剪贴板同步已关闭';
+
+  @override
+  String get themeColor => '主题色';
+
+  @override
+  String get themeColorCustom => '自定义颜色';
+
+  @override
+  String get themeColorReset => '恢复默认';
+
+  @override
+  String get themeColorHexHint => '十六进制颜色（如 #3FDEB8）';
+
+  @override
+  String get themeColorInvalidHex => '请输入 6 位十六进制颜色，例如 #3FDEB8。';
+
+  @override
+  String get themeColorPreview => '效果预览';
+
+  @override
+  String get themeColorMint => '薄荷青';
+
+  @override
+  String get themeColorSkyBlue => '晴空蓝';
+
+  @override
+  String get themeColorIndigo => '靛青蓝';
+
+  @override
+  String get themeColorViolet => '星云紫';
+
+  @override
+  String get themeColorSakura => '樱花粉';
+
+  @override
+  String get themeColorCoral => '珊瑚红';
+
+  @override
+  String get themeColorAmber => '琥珀橙';
+
+  @override
+  String get themeColorEmerald => '翡翠绿';
+
+  @override
+  String get themeColorSlate => '石板灰';
+
+  @override
+  String get cropAvatarTitle => '裁切头像';
+
+  @override
+  String get cropAvatarHint => '拖动或双指缩放调整头像区域';
+
+  @override
+  String get cropAvatarRotate => '旋转';
+
+  @override
+  String get cropAvatarReset => '重置';
+
+  @override
+  String get cropAvatarCancel => '取消';
+
+  @override
+  String get cropAvatarConfirm => '确认并上传';
+  @override
+  String get editDeviceAnnotations => '备注和颜色标签';
+
+  @override
+  String get deviceNote => '设备备注';
+
+  @override
+  String get deviceTagColor => '标签颜色';
+
+  @override
+  String get deviceAnnotationsSaveFailed => '保存失败，请稍后重试';
+
+  @override
+  String get deviceTagNone => '默认颜色';
+
+  @override
+  String get deviceTagBlue => '蓝色';
+
+  @override
+  String get deviceTagGreen => '绿色';
+
+  @override
+  String get deviceTagOrange => '橙色';
+
+  @override
+  String get deviceTagRed => '红色';
+
+  @override
+  String get deviceTagPurple => '紫色';
+
+  @override
+  String deviceNoteLimit(int limit) => '备注最多$limit个字符';
+
+  @override
+  String get messageCenter => '消息中心';
+
+  @override
+  String get messageCenterUnread => '消息中心，有新消息';
+
+  @override
+  String get messageCenterEmpty => '暂无消息';
+
+  @override
+  String get messageCenterLoadFailed => '消息加载失败，请重试。';
+
+  @override
+  String get messageCenterMore => '加载更多';
+
+  @override
+  String get messageCenterMarkAllRead => '一键已读';
 }

@@ -315,11 +315,11 @@ public sealed class OsmiumSettings
         set;
     }
 
-    public List<string> DismissedAnnouncementIds
+    public Dictionary<string, MessageCenterReadState> MessageCenterReadStates
     {
         get;
         set;
-    } = [];
+    } = new(StringComparer.Ordinal);
 
     public int StunPortOverride
     {
@@ -784,6 +784,8 @@ public sealed class OsmiumSettings
         set;
     } = false;
 
+    public bool ConfirmRemoteWindowClose { get; set; } = true;
+
     public bool HideToTrayOnMinimize
     {
         get;
@@ -832,6 +834,8 @@ public sealed class OsmiumSettings
         set;
     } = false;
 
+    public bool StandaloneFileTransferEnabled { get; set; } = true;
+
     public bool HostAllowFileTransfer
     {
         get;
@@ -866,7 +870,7 @@ public sealed class OsmiumSettings
     {
         get;
         set;
-    } = 8;
+    } = 5;
 
     public bool EnableFileTransfer
     {

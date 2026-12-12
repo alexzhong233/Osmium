@@ -613,13 +613,6 @@ class AppController extends ChangeNotifier {
     await settingsRepo.saveSessionProfiles(_sessionProfiles);
   }
 
-  /// Saves only the settings a session changed, so one host's choices
-  /// don't overwrite every other default.
-  Future<void> updateSettingsFromSession(Map<String, dynamic> changed) =>
-      updateSettings(
-        OsmiumSettings.fromJson({..._settings.toJson(), ...changed}),
-      );
-
   Future<void> updateSettings(OsmiumSettings next) async {
     final normalizedOverride = SignalingClient.normalizeServerOverride(
       next.signalingServerOverride,
@@ -914,6 +907,20 @@ class AppController extends ChangeNotifier {
       cancelled.removeListener(onCancelChanged);
       await sub.cancel();
     }
+  }
+
+  Future<bool> updateDeviceAnnotations(
+    String deviceId,
+    String note,
+    String? tagColor,
+  ) async {
+    final userId = account?.userId;
+    if (userId == null || !isLoggedIn || account?.locked == true) return false;
+    final result = await accountService.updateDeviceAnnotations(deviceId, note, tagColor);
+    if (result.ok && account?.userId == userId) {
+      await refreshAccountDevices(silent: true);
+    }
+    return result.ok;
   }
 
   Future<bool> renameRemoteDevice(String deviceId, String customName) async {

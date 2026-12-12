@@ -222,6 +222,12 @@ OSMIUM_MOBILE_API int32_t OsmiumMobile_AuthenticateClient(
     char* outErrorMsg,
     int32_t errorCap);
 
+// Authenticate a desktop file transport without starting capture.
+OSMIUM_MOBILE_API int32_t OsmiumMobile_WaitFileHostAuth(
+    void* transport,
+    const uint8_t* expectedTag32,
+    int32_t timeoutMs);
+
 OSMIUM_MOBILE_API void OsmiumMobile_DestroyTransport(void* transport);
 
 // ---------------------------------------------------------------------------
@@ -247,7 +253,7 @@ OSMIUM_MOBILE_API int32_t OsmiumMobile_GetStats(
     void* session,
     OsmiumMobileStats* outStats);
 
-#if defined(__ANDROID__)
+#if defined(__ANDROID__) || defined(OSMIUM_IOS_CLIENT)
 OSMIUM_MOBILE_API void OsmiumMobile_EnableIpv4Standby(void* transport);
 OSMIUM_MOBILE_API void OsmiumMobile_SetAutomaticRelayFallback(void* transport, int32_t enabled);
 OSMIUM_MOBILE_API void OsmiumMobile_RequestIpv4StandbySwitch(void* transport, int32_t enabled);

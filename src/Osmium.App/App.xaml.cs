@@ -64,6 +64,23 @@ public partial class App : Application
         lock (_remoteWindowsLock) return _remoteWindows.Values.ToArray();
     }
 
+    internal bool IsRemoteClipboardWindow(IntPtr window) =>
+        window != IntPtr.Zero && GetRemoteWindows().Any(session => session.OwnsClipboardWindow(window));
+
+    internal Task<bool> DispatchClipboardAsync(Func<bool> action)
+    {
+        var queue = MainWindowInstance?.DispatcherQueue;
+        if (queue == null) return Task.FromResult(false);
+        if (queue.HasThreadAccess) return Task.FromResult(action());
+        var result = new TaskCompletionSource<bool>(TaskCreationOptions.RunContinuationsAsynchronously);
+        if (!queue.TryEnqueue(() =>
+        {
+            try { result.SetResult(action()); }
+            catch (Exception ex) { result.SetException(ex); }
+        })) result.SetResult(false);
+        return result.Task;
+    }
+
     private void CloseAllRemoteWindows()
     {
         RemoteSessionWindow[] windows;
@@ -103,6 +120,8 @@ public partial class App : Application
             Engine.Logging.Error($"Engine initialization exception: {ex}");
         }
 
+        Engine.Coordinator.IsRemoteClipboardWindow = IsRemoteClipboardWindow;
+        Engine.Coordinator.OnClipboardThread = DispatchClipboardAsync;
         Engine.Coordinator.Localizer = (key, args) => LocalizationService.Format(key, args);
         Engine.AccountService.Localizer = (key, args) => LocalizationService.Format(key, args);
 
@@ -132,7 +151,9 @@ public partial class App : Application
     protected override void OnLaunched(LaunchActivatedEventArgs args)
     {
         Helpers.StartupHelper.SyncExecutablePathIfEnabled();
-        MainWindowInstance = new MainWindow();
+        var window = new MainWindow();
+        MainWindowInstance = window;
+        InitializeMessageCenter(window);
         InitializeBossKey(MainWindowInstance);
         Engine.Coordinator.LaunchRemoteSessionAsync = LaunchRemoteSessionWindowAsync;
         Engine.Coordinator.SolveRemoteCaptchaAsync = SolveRemoteCaptchaOnUiAsync;
@@ -140,16 +161,17 @@ public partial class App : Application
         Engine.Coordinator.RemoteSessionStateChanged += OnRemoteSessionStateChanged;
         bool signedInAtLaunch = Engine.AccountService.IsLoggedIn;
         _ = Engine.AccountService.InitializeOnStartupAsync();
-        MainWindowInstance.Activated += (_, _) =>
+        MainWindowInstance.Activated += (_, args) =>
         {
             TryShowUpdateAnnouncement();
-            TryShowNextServerAnnouncement();
+            if (args.WindowActivationState != WindowActivationState.Deactivated)
+                _ = MessageCenter?.RefreshAsync();
         };
         MainWindowInstance.Closed += (_, _) =>
         {
             Engine.Coordinator.RemoteSessionStateChanged -= OnRemoteSessionStateChanged;
             StopUpdateAnnouncements();
-            StopServerAnnouncements();
+            StopMessageCenter(window);
             CloseAllRemoteWindows();
 
             Engine.Dispose();
@@ -170,7 +192,6 @@ public partial class App : Application
         }
 
         if (!Program.StartupUpdateChecked) _ = CheckForUpdateAsync();
-        InitializeServerAnnouncements();
     }
 
     public LanguageRestartAction RequestLanguageRestart(string targetLanguage)
@@ -199,7 +220,6 @@ public partial class App : Application
     {
         TryExecutePendingRestartIfIdle();
         OnUpdateSessionStateChanged();
-        MainWindowInstance?.DispatcherQueue.TryEnqueue(TryShowNextServerAnnouncement);
     }
 
     private void TryExecutePendingRestartIfIdle()

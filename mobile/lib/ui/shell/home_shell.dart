@@ -5,12 +5,13 @@ import 'dart:math' as math;
 import 'package:flutter/material.dart';
 import 'package:flutter_miuix/miuix.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
+import 'package:osmium_message_center/osmium_message_center.dart';
 
 import 'package:osmium_mobile/core/i18n/osmium_l10n.dart';
 import 'package:osmium_mobile/core/models/account_models.dart';
 import 'package:osmium_mobile/core/theme/osmium_motion.dart';
 import 'package:osmium_mobile/core/theme/osmium_theme.dart';
-import 'package:osmium_mobile/services/announcement/announcement_service.dart';
+import 'package:osmium_mobile/core/constants/osmium_constants.dart';
 import 'package:osmium_mobile/services/session/remote_session_controller.dart';
 import 'package:osmium_mobile/services/signaling/signaling_client.dart';
 import 'package:osmium_mobile/services/update/mobile_update_service.dart';
@@ -22,7 +23,7 @@ import 'package:osmium_mobile/ui/devices/devices_tab.dart';
 import 'package:osmium_mobile/ui/me/me_tab.dart';
 import 'package:osmium_mobile/ui/quick_launch/quick_launch_tab.dart';
 import 'package:osmium_mobile/ui/session/remote_session_page.dart';
-import 'package:osmium_mobile/ui/shared/announcement_dialog.dart';
+import 'package:osmium_mobile/ui/messages/message_center_page.dart';
 import 'package:osmium_mobile/ui/shared/extended_display_invite_dialog.dart';
 import 'package:osmium_mobile/ui/shared/miuix_dialogs.dart';
 import 'package:osmium_mobile/ui/shared/update_dialog.dart';
@@ -32,6 +33,8 @@ import 'package:osmium_mobile/ui/widgets/osmium_tab_switcher.dart';
 
 const double _dockHeight = 52;
 const double _dockBottomGap = 12;
+const double _tabletNavWidth = 104;
+const double _tabletNavGap = 16;
 
 class HomeShell extends ConsumerStatefulWidget {
   const HomeShell({super.key, this.onReady});
@@ -48,11 +51,18 @@ class _HomeShellState extends ConsumerState<HomeShell>
   final ValueNotifier<bool> _dockHidden = ValueNotifier(false);
   StreamSubscription<void>? _unreachableSub;
   StreamSubscription<String>? _deepLinkSub;
-  StreamSubscription<List<ServerAnnouncement>>? _announcementsSub;
+  StreamSubscription<void>? _messagesSub;
+  late final _messageCenter = MessageCenter(
+    baseUrl: () => ref.read(accountServiceProvider).apiBaseUrl,
+    request: (uri) => fetchMessageJson(uri, version: OsmiumConstants.protocolVersion, createClient: HttpClient.new),
+    notify: (message) async {
+      if (!mounted) return;
+      await ref.read(platformBridgeProvider).postMessageNotification(
+        message.id, message.title, message.preview, context.l10n.messageCenter,
+      );
+    },
+  );
   StreamSubscription<ExtendedDisplayInviteEvent>? _extDisplayInviteSub;
-  final List<ServerAnnouncement> _announcementQueue = [];
-  final Set<String> _queuedAnnouncementIds = {};
-  bool _showingAnnouncement = false;
   bool _showingExtDisplayInvite = false;
   bool _unreachableVisible = false;
   bool _handlingDeepLink = false;
@@ -65,7 +75,8 @@ class _HomeShellState extends ConsumerState<HomeShell>
     WidgetsBinding.instance.removeObserver(this);
     _unreachableSub?.cancel();
     _deepLinkSub?.cancel();
-    _announcementsSub?.cancel();
+    _messagesSub?.cancel();
+    _messageCenter.dispose();
     _extDisplayInviteSub?.cancel();
     _dockHidden.dispose();
     super.dispose();
@@ -83,8 +94,8 @@ class _HomeShellState extends ConsumerState<HomeShell>
     _deepLinkSub = bridge.deepLinks.listen((link) {
       unawaited(_handleExternalDeepLink(link));
     });
-    _announcementsSub = app.signaling.announcementsStream.listen((list) {
-      unawaited(_enqueueAnnouncements(list));
+    _messagesSub = app.signaling.messageCenterChanges.listen((_) {
+      unawaited(_messageCenter.refresh());
     });
     _extDisplayInviteSub = app.signaling.extendedDisplayInviteStream.listen((
       invite,
@@ -100,7 +111,7 @@ class _HomeShellState extends ConsumerState<HomeShell>
       }
       if (!mounted) return;
       unawaited(_checkForUpdate());
-      unawaited(_fetchStartupAnnouncements(app.signaling.serverUrl));
+      unawaited(_messageCenter.refresh());
       final initialLink = await bridge.getInitialDeepLink();
       if (initialLink != null && mounted) {
         await _handleExternalDeepLink(initialLink);
@@ -108,46 +119,12 @@ class _HomeShellState extends ConsumerState<HomeShell>
     });
   }
 
-  Future<void> _fetchStartupAnnouncements(String signalingUrl) async {
-    try {
-      final list = await MobileAnnouncementService.fetchActive(
-        signalingUrl: signalingUrl,
-      );
-      if (mounted && list.isNotEmpty) {
-        await _enqueueAnnouncements(list);
-      }
-    } catch (_) {}
-  }
-
-  Future<void> _enqueueAnnouncements(List<ServerAnnouncement> items) async {
-    if (!mounted || items.isEmpty) return;
-    final dismissed = await MobileAnnouncementService.loadDismissedIds();
-    if (!mounted) return;
-    for (final item in items) {
-      if (item.id.isEmpty || dismissed.contains(item.id)) continue;
-      if (_queuedAnnouncementIds.add(item.id)) {
-        _announcementQueue.add(item);
-      }
-    }
-    unawaited(_drainAnnouncementQueue());
-  }
-
-  Future<void> _drainAnnouncementQueue() async {
-    if (_showingAnnouncement || _remoteSessionOpen || !mounted) return;
-    if (_announcementQueue.isEmpty) return;
-    _showingAnnouncement = true;
-    try {
-      while (_announcementQueue.isNotEmpty && mounted && !_remoteSessionOpen) {
-        final item = _announcementQueue.removeAt(0);
-        if (!mounted) break;
-        final confirmed = await showServerAnnouncementDialog(context, item);
-        if (confirmed) {
-          await MobileAnnouncementService.markDismissed(item.id);
-        }
-      }
-    } finally {
-      _showingAnnouncement = false;
-    }
+  void _openMessageCenter() {
+    unawaited(_messageCenter.enter());
+    final bridge = ref.read(platformBridgeProvider);
+    Navigator.of(context).push<void>(MaterialPageRoute(builder: (_) => MessageCenterPage(
+      center: _messageCenter, openLink: bridge.openExternalUrl,
+    )));
   }
 
   Future<void> _handleExtendedDisplayInvite(
@@ -269,7 +246,6 @@ class _HomeShellState extends ConsumerState<HomeShell>
       _remoteSessionOpen = false;
       if (mounted) {
         unawaited(_checkForUpdate());
-        unawaited(_drainAnnouncementQueue());
       }
     }
   }
@@ -337,6 +313,7 @@ class _HomeShellState extends ConsumerState<HomeShell>
     if (state == AppLifecycleState.resumed) {
       app.setAppLifecycleState(true);
       unawaited(app.onAppResumed());
+      unawaited(_messageCenter.refresh());
       unawaited(_showPendingUpdate());
     } else if (state == AppLifecycleState.paused ||
         state == AppLifecycleState.inactive ||
@@ -365,9 +342,19 @@ class _HomeShellState extends ConsumerState<HomeShell>
     }
     final media = MediaQuery.of(context);
     final bottomPad = media.padding.bottom;
-    final navBarReserve = bottomPad + _dockBottomGap + _dockHeight + 16;
+    final tabletNavigation =
+        Platform.isIOS && media.size.width >= 900 && media.size.height >= 500;
+    final navBarReserve = tabletNavigation
+        ? bottomPad + 16
+        : bottomPad + _dockBottomGap + _dockHeight + 16;
     final keyboardOpen = media.viewInsets.bottom > 0;
     final colors = MiuixTheme.of(context).colors;
+    final tabs = [
+      (kind: _NavIconKind.devices, label: context.l10n.tabDevices),
+      (kind: _NavIconKind.launch, label: context.l10n.tabLaunch),
+      (kind: _NavIconKind.assist, label: context.l10n.tabConnect),
+      (kind: _NavIconKind.me, label: context.l10n.tabMe),
+    ];
 
     ref.listen(appControllerProvider.select((c) => c.signalingState), (
       _,
@@ -380,127 +367,176 @@ class _HomeShellState extends ConsumerState<HomeShell>
       content: (_) => OsmiumDockScope(
         hidden: _dockHidden,
         child: Stack(
+          fit: StackFit.expand,
           children: [
-            OsmiumTabSwitcher(
-              index: _tabIndex,
-              children: [
-                DevicesTab(
-                  onConnect: _openSession,
-                  onOpenConnect: _openConnectTab,
-                  onOpenMe: _openMeTab,
-                  bottomInset: navBarReserve,
-                ),
-                QuickLaunchTab(
-                  onConnect: _openSession,
-                  bottomInset: navBarReserve,
-                ),
-                ConnectTab(onConnect: _openSession, bottomInset: navBarReserve),
-                MeTab(bottomInset: navBarReserve),
-              ],
+            Positioned.fill(
+              left: tabletNavigation
+                  ? media.padding.left + _tabletNavWidth + _tabletNavGap * 2
+                  : 0,
+              child: OsmiumTabSwitcher(
+                index: _tabIndex,
+                children: [
+                  DevicesTab(
+                    onConnect: _openSession,
+                    onOpenConnect: _openConnectTab,
+                    onOpenMe: _openMeTab,
+                    messageEntry: MessageCenterEntry(center: _messageCenter, onTap: _openMessageCenter),
+                    bottomInset: navBarReserve,
+                  ),
+                  QuickLaunchTab(
+                    onConnect: _openSession,
+                    bottomInset: navBarReserve,
+                  ),
+                  ConnectTab(
+                    onConnect: _openSession,
+                    bottomInset: navBarReserve,
+                  ),
+                  MeTab(bottomInset: navBarReserve,
+                    messageEntry: MessageCenterEntry(center: _messageCenter, onTap: _openMessageCenter)),
+                ],
+              ),
             ),
-            Positioned(
-              left: 20,
-              right: 20,
-              bottom: bottomPad + _dockBottomGap,
-              child: ValueListenableBuilder<bool>(
-                valueListenable: _dockHidden,
-                child: Center(
-                  child: ConstrainedBox(
-                    constraints: const BoxConstraints(maxWidth: 420),
-                    child: ClipRRect(
-                      borderRadius: BorderRadius.circular(_dockHeight / 2),
-                      child: BackdropFilter(
-                        filter: OsmiumGlass.filter(24),
-                        child: DecoratedBox(
-                          decoration: BoxDecoration(
-                            borderRadius: BorderRadius.circular(_dockHeight / 2),
-                            border: Border.all(
-                              color: OsmiumColors.glassBorder(
-                                MiuixTheme.of(context).brightness ==
-                                    Brightness.dark,
-                              ),
-                              width: 0.9,
-                            ),
+            if (tabletNavigation)
+              Positioned(
+                left: media.padding.left + _tabletNavGap,
+                top: media.padding.top + _tabletNavGap,
+                bottom: bottomPad + _tabletNavGap,
+                width: _tabletNavWidth,
+                child: ClipRRect(
+                  borderRadius: BorderRadius.circular(26),
+                  child: NavigationRail(
+                    backgroundColor: colors.surfaceContainer,
+                    minWidth: _tabletNavWidth,
+                    scrollable: true,
+                    labelType: NavigationRailLabelType.all,
+                    leading: Padding(
+                      padding: const EdgeInsets.symmetric(vertical: 18),
+                      child: Image.asset(
+                        'assets/images/osmium_logo.png',
+                        width: 42,
+                        height: 42,
+                        excludeFromSemantics: true,
+                      ),
+                    ),
+                    indicatorColor: colors.primary.withValues(alpha: 0.14),
+                    selectedIconTheme: IconThemeData(color: colors.primary),
+                    unselectedIconTheme: IconThemeData(
+                      color: colors.onSurface.withValues(alpha: 0.60),
+                    ),
+                    selectedLabelTextStyle: TextStyle(
+                      color: OsmiumColors.brand(
+                        MiuixTheme.of(context).brightness == Brightness.dark,
+                      ),
+                      fontWeight: FontWeight.w600,
+                    ),
+                    unselectedLabelTextStyle: TextStyle(
+                      color: colors.onSurface.withValues(alpha: 0.68),
+                    ),
+                    selectedIndex: _tabIndex,
+                    onDestinationSelected: _selectTab,
+                    destinations: [
+                      for (final tab in tabs)
+                        NavigationRailDestination(
+                          icon: _RoundedNavIcon(
+                            kind: tab.kind,
+                            selected: false,
                           ),
-                          child: MiuixGlassNavigationBar(
-                            selectedIndex: _tabIndex,
-                            height: _dockHeight,
-                            alpha: 0.54,
-                            shape: const MiuixGlassShape(
-                              cornerRadius: _dockHeight / 2,
-                              smoothing: 0.25,
-                            ),
-                            selectedColor: colors.primary,
-                            indicatorColor: colors.primary.withValues(
-                              alpha: 0.14,
-                            ),
-                            indicatorPressedColor: colors.primary.withValues(
-                              alpha: 0.20,
-                            ),
-                            unselectedColor: colors.onSurface.withValues(
-                              alpha: 0.56,
-                            ),
-                            onSelect: _selectTab,
-                            items: [
-                              MiuixGlassNavigationItem(
-                                icon: _RoundedNavIcon(
-                                  kind: _NavIconKind.devices,
-                                  selected: _tabIndex == 0,
-                                ),
-                                label: context.l10n.tabDevices,
+                          selectedIcon: _RoundedNavIcon(
+                            kind: tab.kind,
+                            selected: true,
+                          ),
+                          label: Text(tab.label, textAlign: TextAlign.center),
+                        ),
+                    ],
+                  ),
+                ),
+              )
+            else
+              Positioned(
+                left: math.max(20.0, media.padding.left),
+                right: math.max(20.0, media.padding.right),
+                bottom: bottomPad + _dockBottomGap,
+                child: ValueListenableBuilder<bool>(
+                  valueListenable: _dockHidden,
+                  child: Center(
+                    child: ConstrainedBox(
+                      constraints: const BoxConstraints(maxWidth: 420),
+                      child: ClipRRect(
+                        borderRadius: BorderRadius.circular(_dockHeight / 2),
+                        child: BackdropFilter(
+                          filter: OsmiumGlass.filter(24),
+                          child: DecoratedBox(
+                            decoration: BoxDecoration(
+                              borderRadius: BorderRadius.circular(
+                                _dockHeight / 2,
                               ),
-                              MiuixGlassNavigationItem(
-                                icon: _RoundedNavIcon(
-                                  kind: _NavIconKind.launch,
-                                  selected: _tabIndex == 1,
+                              border: Border.all(
+                                color: OsmiumColors.glassBorder(
+                                  MiuixTheme.of(context).brightness ==
+                                      Brightness.dark,
                                 ),
-                                label: context.l10n.tabLaunch,
+                                width: 0.9,
                               ),
-                              MiuixGlassNavigationItem(
-                                icon: _RoundedNavIcon(
-                                  kind: _NavIconKind.assist,
-                                  selected: _tabIndex == 2,
-                                ),
-                                label: context.l10n.tabConnect,
+                            ),
+                            child: MiuixGlassNavigationBar(
+                              selectedIndex: _tabIndex,
+                              height: _dockHeight,
+                              alpha: 0.54,
+                              shape: const MiuixGlassShape(
+                                cornerRadius: _dockHeight / 2,
+                                smoothing: 0.25,
                               ),
-                              MiuixGlassNavigationItem(
-                                icon: _RoundedNavIcon(
-                                  kind: _NavIconKind.me,
-                                  selected: _tabIndex == 3,
-                                ),
-                                label: context.l10n.tabMe,
+                              selectedColor: colors.primary,
+                              indicatorColor: colors.primary.withValues(
+                                alpha: 0.14,
                               ),
-                            ],
+                              indicatorPressedColor: colors.primary.withValues(
+                                alpha: 0.20,
+                              ),
+                              unselectedColor: colors.onSurface.withValues(
+                                alpha: 0.56,
+                              ),
+                              onSelect: _selectTab,
+                              items: [
+                                for (final (index, tab) in tabs.indexed)
+                                  MiuixGlassNavigationItem(
+                                    icon: _RoundedNavIcon(
+                                      kind: tab.kind,
+                                      selected: index == _tabIndex,
+                                    ),
+                                    label: tab.label,
+                                  ),
+                              ],
+                            ),
                           ),
                         ),
                       ),
                     ),
                   ),
-                ),
-                builder: (context, hidden, child) {
-                  final away = keyboardOpen || hidden;
-                  return IgnorePointer(
-                    ignoring: away,
-                    child: AnimatedSlide(
-                      offset: away ? const Offset(0, 1.45) : Offset.zero,
-                      duration: OsmiumMotion.durationOr(
-                        context,
-                        const Duration(milliseconds: 240),
-                      ),
-                      curve: MiuixMotion.standardDecelerate,
-                      child: AnimatedOpacity(
-                        opacity: away ? 0 : 1,
+                  builder: (context, hidden, child) {
+                    final away = keyboardOpen || hidden;
+                    return IgnorePointer(
+                      ignoring: away,
+                      child: AnimatedSlide(
+                        offset: away ? const Offset(0, 1.45) : Offset.zero,
                         duration: OsmiumMotion.durationOr(
                           context,
-                          const Duration(milliseconds: 180),
+                          const Duration(milliseconds: 240),
                         ),
-                        child: child,
+                        curve: MiuixMotion.standardDecelerate,
+                        child: AnimatedOpacity(
+                          opacity: away ? 0 : 1,
+                          duration: OsmiumMotion.durationOr(
+                            context,
+                            const Duration(milliseconds: 180),
+                          ),
+                          child: child,
+                        ),
                       ),
-                    ),
-                  );
-                },
+                    );
+                  },
+                ),
               ),
-            ),
             MiuixOverlayDialog(
               show: _unreachableVisible,
               title: context.l10n.serverUnreachableTitle,

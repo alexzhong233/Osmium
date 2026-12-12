@@ -1,6 +1,5 @@
 import 'dart:async';
 import 'dart:convert';
-import 'dart:io' show Platform;
 
 import 'package:crypto/crypto.dart';
 import 'package:flutter/material.dart';
@@ -86,7 +85,7 @@ class _RemoteSessionPageState extends ConsumerState<RemoteSessionPage> {
       engine: ref.read(osmiumEngineProvider),
       platformBridge: ref.read(platformBridgeProvider),
       signaling: ref.read(signalingClientProvider),
-      initialSettings: Platform.isAndroid && widget.request.extendedDisplay &&
+      initialSettings: widget.request.extendedDisplay &&
               !profile.settings.containsKey('displayMode')
           ? initialSettings.copyWith(displayMode: _defaultExtendedDisplayMode(profile))
           : initialSettings,
@@ -94,6 +93,7 @@ class _RemoteSessionPageState extends ConsumerState<RemoteSessionPage> {
       onProfileChanged: (p) => app.saveSessionProfile(deviceId, p),
       solveCaptcha: _solveCaptcha,
       refreshAuthToken: app.refreshLtokenForRemoteConnect,
+      onDisconnectRequested: () => _exitSession(closeDialogs: true),
       onDesktopWallpaperReceived: (deviceId, bytes) {
         app.saveDeviceWallpaper(deviceId, bytes);
       },
@@ -308,7 +308,7 @@ class _RemoteSessionPageState extends ConsumerState<RemoteSessionPage> {
     }
   }
 
-  Future<void> _exitSession() async {
+  Future<void> _exitSession({bool closeDialogs = false}) async {
     if (_closing) return;
     _closing = true;
     try {
@@ -318,6 +318,9 @@ class _RemoteSessionPageState extends ConsumerState<RemoteSessionPage> {
         final route = ModalRoute.of(context);
         final navigator = route?.navigator;
         if (route != null && navigator != null) {
+          if (closeDialogs && route.isActive) {
+            navigator.popUntil((candidate) => candidate is! PopupRoute<dynamic>);
+          }
           if (route.isCurrent) {
             navigator.pop();
           } else if (route.isActive) {
@@ -337,7 +340,6 @@ class _RemoteSessionPageState extends ConsumerState<RemoteSessionPage> {
     unawaited(
       app.saveSessionProfile(widget.request.targetDeviceId, _session.profile),
     );
-    if (!Platform.isAndroid) unawaited(app.updateSettingsFromSession(changed));
     setState(() {});
   }
 
@@ -898,9 +900,7 @@ class _RemoteSessionPageState extends ConsumerState<RemoteSessionPage> {
               controller: _session,
               signals: _signals,
               settings: settings,
-              initialRailFolded: Platform.isAndroid
-                  ? widget.request.extendedDisplay
-                  : null,
+              initialRailFolded: widget.request.extendedDisplay,
               panelOpen: _panelOpen,
               portMappingOpen: _portMappingOpen,
               onOpenPortMapping: _openPortMapping,
@@ -911,12 +911,10 @@ class _RemoteSessionPageState extends ConsumerState<RemoteSessionPage> {
               onToggleControlMode: _toggleControlMode,
               onKeyboardModeChanged: _setKeyboardMode,
               onSettingsChanged: _updateSettings,
-              onChangeExtendedDisplayResolution: Platform.isAndroid &&
-                      widget.request.extendedDisplay
+              onChangeExtendedDisplayResolution: widget.request.extendedDisplay
                   ? _changeExtendedDisplayResolution
                   : null,
-              onToggleExtendedDisplayOrientation: Platform.isAndroid &&
-                      widget.request.extendedDisplay
+              onToggleExtendedDisplayOrientation: widget.request.extendedDisplay
                   ? _toggleExtendedDisplayOrientation
                   : null,
               touchButtons: _activeTouchButtons,

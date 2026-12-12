@@ -171,11 +171,11 @@ class AccountService {
       case OsmiumErrorCode.usernameChangeCooldown:
         return wait.isNotEmpty
             ? OsmiumI18n.current.nameChangeCooldownWait(wait)
-            : OsmiumI18n.current.displayNameCanBeChangedOnceAnHourTryAgainLater;
+            : OsmiumI18n.current.displayNameChangeCooldown;
       case OsmiumErrorCode.avatarChangeCooldown:
         return wait.isNotEmpty
             ? OsmiumI18n.current.avatarChangeCooldownWait(wait)
-            : OsmiumI18n.current.avatarCanBeChangedOnceAnHourTryAgainLater;
+            : OsmiumI18n.current.avatarChangeCooldown;
       case OsmiumErrorCode.emailChangeCooldown:
         return wait.isNotEmpty
             ? OsmiumI18n.current.emailChangeCooldownWait(wait)
@@ -2265,6 +2265,27 @@ class AccountService {
       );
     } catch (e) {
       return AccountApiResult(ok: false, httpStatusCode: 0, message: '$e');
+    }
+  }
+
+  Future<AccountApiResult<Map<String, dynamic>>> updateDeviceAnnotations(
+    String deviceId,
+    String note,
+    String? tagColor,
+  ) async {
+    try {
+      final response = await _sendAuthed(
+        'POST',
+        '/api/account/devices/annotations',
+        body: {
+          'device_id': DeviceIdentity.normalizeDeviceId(deviceId),
+          'note': note,
+          'tag_color': tagColor,
+        },
+      );
+      return _parseEnvelope(response, (data) => data);
+    } on DioException {
+      return const AccountApiResult(ok: false, httpStatusCode: 0);
     }
   }
 

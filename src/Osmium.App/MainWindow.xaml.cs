@@ -4,7 +4,6 @@ using Microsoft.UI.Windowing;
 using Microsoft.UI.Xaml;
 using Microsoft.UI.Xaml.Controls;
 using Microsoft.UI.Xaml.Media;
-using Microsoft.UI.Xaml.Media.Animation;
 using Osmium.App.Controls;
 using Osmium.App.Helpers;
 using Osmium.App.Services;
@@ -19,8 +18,6 @@ public sealed partial class MainWindow : Window
 {
     private string? _pendingSettingsTab;
     private string? _pendingAccountTab;
-    private int _currentNavIndex = -1;
-    private Storyboard? _navTransitionStoryboard;
     private IntPtr _hwnd;
     private AppWindow? _appWindow;
     private TrayIconHelper? _trayIcon;
@@ -100,6 +97,8 @@ public sealed partial class MainWindow : Window
         });
         App.Engine.AccountService.SameAccountDevicesChanged += _ =>
             DispatcherQueue.TryEnqueue(SyncSameAccountPeerNavItems);
+        App.Engine.Signaling.StateChanged += OnDevicePresenceChanged;
+        Closed += (_, _) => App.Engine.Signaling.StateChanged -= OnDevicePresenceChanged;
         LocalizationService.LanguageChanged += () => DispatcherQueue.TryEnqueue(() =>
         {
             ApplyLocalization();
@@ -108,6 +107,7 @@ public sealed partial class MainWindow : Window
         Closed += (_, _) =>
         {
             (LaunchSplashHost.Child as LaunchSplashControl)?.Dismiss();
+            StopSidebarTransition();
             StopLanNavigation();
             _remoteLockTimer?.Stop();
             _remoteLockTimer = null;
@@ -181,15 +181,13 @@ public sealed partial class MainWindow : Window
         AppNameText.Text = Title = LocalizationService.GetString("App_Name");
         NavHeaderThisDevice.Content = LocalizationService.GetString("Nav_SectionThisDevice");
         NavHeaderRemote.Content = LocalizationService.GetString("Nav_SectionRemoteAssist");
+        NavMessageCenterText.Text = LocalizationService.GetString("MessageCenter_Title");
+        UpdateMessageCenterBadge();
 
-        string machine = App.Engine.AccountService.GetEffectiveLocalDeviceName();
-        NavOverviewText.Text = machine;
-        ToolTipService.SetToolTip(NavOverviewItem, machine);
-
-        NavRemoteConnectText.Text = LocalizationService.GetString("Nav_ConnectWorkspace");
-        NavQuickLaunchText.Text = LocalizationService.GetString("Nav_QuickLaunch");
-        NavGamepadText.Text = LocalizationService.GetString("Nav_GamepadMapper");
-        NavPortMappingText.Text = LocalizationService.GetString("Nav_PortMapping");
+        NavRemoteConnectText.SetShortcutName(LocalizationService.GetString("Nav_ConnectWorkspace"));
+        NavQuickLaunchText.SetShortcutName(LocalizationService.GetString("Nav_QuickLaunch"));
+        NavGamepadText.SetShortcutName(LocalizationService.GetString("Nav_GamepadMapper"));
+        NavPortMappingText.SetShortcutName(LocalizationService.GetString("Nav_PortMapping"));
         NavHeaderLan.Content = LocalizationService.GetString("Lan_Title");
         NavLanText.Text = LocalizationService.GetString("Lan_Manage");
         SyncLanNavigation();
@@ -215,13 +213,20 @@ public sealed partial class MainWindow : Window
         SyncSameAccountPeerNavItems();
     }
 
+    private void OnDevicePresenceChanged(SignalingConnectionState state, string message) =>
+        DispatcherQueue.TryEnqueue(SyncSameAccountPeerNavItems);
+
     public void SyncSameAccountPeerNavItems()
     {
         if (NavView?.MenuItems == null) return;
 
         string localDisplay = App.Engine.AccountService.GetEffectiveLocalDeviceName();
-        NavOverviewText.Text = localDisplay;
-        ToolTipService.SetToolTip(NavOverviewItem, localDisplay);
+        bool localOnline = App.Engine.Signaling.State == SignalingConnectionState.Connected;
+        var account = App.Engine.AccountService;
+        var local = account.FindPeerDevice(App.Engine.SettingsService.Identity.DeviceId);
+        NavOverviewLabel.Update(localDisplay, localOnline, isLocal: true, tagColor: account.IsLoggedIn ? local?.TagColor : null);
+        ToolTipService.SetToolTip(NavOverviewItem,
+            $"{localDisplay} - {LocalizationService.GetString(localOnline ? "Status_Online" : "Status_Offline")}");
 
         var settings = App.Engine.SettingsService.Settings;
         var hiddenIds = settings.HiddenSidebarDeviceIds;
@@ -292,54 +297,22 @@ public sealed partial class MainWindow : Window
                 }
             }
 
-            double itemOpacity = peer.IsOnline ? 1.0 : 0.55;
             if (_peerDeviceNavItems.TryGetValue(devId, out var existingItem))
             {
-                if (existingItem.Content is TextBlock tb)
-                {
-                    tb.Text = displayText;
-                    tb.Opacity = itemOpacity;
-                }
-
-                if (existingItem.Icon is UIElement existingIcon)
-                {
-                    existingIcon.Opacity = itemOpacity;
-                }
+                if (existingItem.Content is DevicePresenceLabel label)
+                    label.Update(displayText, peer.IsOnline, tagColor: peer.TagColor);
 
                 ToolTipService.SetToolTip(existingItem, tooltipText);
             }
             else
             {
-                var icon = new FontIcon
-                {
-                    Glyph = "\uF35A",
-                    Opacity = itemOpacity,
-                    RenderTransformOrigin = new Windows.Foundation.Point(0.5, 0.5),
-                    RenderTransform = new ScaleTransform { ScaleX = 1.28, ScaleY = 1.28 }
-                };
-                if (Application.Current.Resources.TryGetValue("FluentIconsFont", out object? fontObj) &&
-                    fontObj is FontFamily ff)
-                {
-                    icon.FontFamily = ff;
-                }
-
-                var labelBlock = new TextBlock
-                {
-                    Text = displayText,
-                    Opacity = itemOpacity,
-                    TextTrimming = TextTrimming.CharacterEllipsis,
-                    TextWrapping = TextWrapping.NoWrap
-                };
-                if (Application.Current.Resources.TryGetValue("AppGlobalFont", out object? appFontObj) &&
-                    appFontObj is FontFamily appFf)
-                {
-                    labelBlock.FontFamily = appFf;
-                }
+                var labelBlock = new DevicePresenceLabel();
+                labelBlock.Update(displayText, peer.IsOnline, tagColor: peer.TagColor);
 
                 var navItem = new NavigationViewItem
                 {
                     Tag = "PeerDevice:" + devId,
-                    Icon = icon,
+                    HorizontalContentAlignment = HorizontalAlignment.Stretch,
                     Content = labelBlock,
                     ContextFlyout = CreateDeviceSidebarMenu(devId, isLocal: false)
                 };
@@ -401,8 +374,10 @@ public sealed partial class MainWindow : Window
         var account = App.Engine.AccountService;
         var menu = new MenuFlyout();
         var rename = new MenuFlyoutItem();
+        var annotations = new MenuFlyoutItem();
         var remove = new MenuFlyoutItem();
         menu.Items.Add(rename);
+        menu.Items.Add(annotations);
         menu.Items.Add(remove);
 
         AccountDeviceDto? FindDevice() => account.SameAccountDevices.FirstOrDefault(
@@ -412,6 +387,8 @@ public sealed partial class MainWindow : Window
         menu.Opening += (_, _) =>
         {
             rename.Text = LocalizationService.GetString("Set_DeviceRenameBtn");
+            annotations.Text = LocalizationService.GetString("DeviceAnnotation_Edit");
+            annotations.IsEnabled = CanManage() && !account.IsLocked && FindDevice() != null;
             remove.Text = LocalizationService.GetString("Acc_RemoveDeviceBtn");
             rename.IsEnabled = remove.IsEnabled = CanManage();
         };
@@ -428,6 +405,11 @@ public sealed partial class MainWindow : Window
             if (device == null) return;
             var (updated, _) = await DeviceRenameDialogHelper.ShowAsync(RootShellGrid.XamlRoot, RootShellGrid.ActualTheme, device);
             if (updated) SyncSameAccountPeerNavItems();
+        };
+        annotations.Click += async (_, _) =>
+        {
+            if (CanManage() && !account.IsLocked && FindDevice() is { } device)
+                await DeviceAnnotationDialogHelper.ShowAsync(RootShellGrid.XamlRoot, RootShellGrid.ActualTheme, device);
         };
         remove.Click += async (_, _) =>
         {

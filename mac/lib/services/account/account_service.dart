@@ -175,12 +175,12 @@ class AccountService {
         return '今日注册用户已达上限';
       case OsmiumErrorCode.usernameChangeCooldown:
         return wait.isNotEmpty
-            ? '名称每1小时最多修改一次，请在$wait后重试'
-            : '名称每1小时最多修改一次，请稍后再试';
+            ? '请在$wait后再修改名称'
+            : '名称刚修改过，请稍后再试';
       case OsmiumErrorCode.avatarChangeCooldown:
         return wait.isNotEmpty
-            ? '头像每1小时最多修改一次，请在$wait后重试'
-            : '头像每1小时最多修改一次，请稍后再试';
+            ? '请在$wait后再修改头像'
+            : '头像刚修改过，请稍后再试';
       case OsmiumErrorCode.emailChangeCooldown:
         return wait.isNotEmpty
             ? '邮箱每24小时最多更换一次，请在$wait后重试'
@@ -2484,6 +2484,20 @@ class AccountService {
     final query = cursor == null ? '' : '?cursor=${Uri.encodeQueryComponent(cursor)}';
     return _accountOperation('GET', '$path$query');
   }
+
+  Future<AccountApiResult<Map<String, dynamic>>> updateDeviceAnnotations(
+    String deviceId,
+    String note,
+    String? tagColor,
+  ) => _accountOperation(
+    'POST',
+    '/api/account/devices/annotations',
+    body: {
+      'device_id': DeviceIdentity.normalizeDeviceId(deviceId),
+      'note': note,
+      'tag_color': tagColor,
+    },
+  );
 
   Future<AccountApiResult<Map<String, dynamic>>> fetchDevicesPage(int offset) =>
       _accountOperation('GET', '/api/account/devices?offset=$offset');

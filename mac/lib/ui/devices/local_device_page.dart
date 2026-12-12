@@ -1,5 +1,7 @@
+import 'dart:io';
 import 'dart:io' show Platform;
 import 'dart:async';
+import 'dart:typed_data';
 
 import 'package:flutter/cupertino.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
@@ -7,18 +9,21 @@ import 'package:macos_glass/macos_glass.dart'
     show GlassButton, GlassButtonStyle, GlassControlSize;
 import 'package:macos_ui/macos_ui.dart';
 
+import '../theme/osmium_typography.dart';
 import '../../core/models/account_models.dart';
 import '../../core/models/device_identity.dart';
 import '../../services/session/host_session_controller.dart';
 import '../../services/signaling/signaling_client.dart';
 import '../../state/app_controller.dart';
 import '../shell/shell_scope.dart';
+import '../files/file_directory_picker.dart';
 import '../theme/osmium_mac_theme.dart';
 import '../widgets/glass_focus.dart';
 import '../widgets/osmium_card.dart';
 import '../widgets/osmium_dialogs.dart';
 import '../widgets/osmium_page.dart';
 import 'device_hero.dart';
+import 'device_annotations.dart';
 
 /// Mirrors the Windows RemoteHomePage: header, wallpaper hero with the host
 /// dock, and the quick-launch shortcut box.
@@ -30,9 +35,14 @@ class LocalDevicePage extends ConsumerStatefulWidget {
 }
 
 class _LocalDevicePageState extends ConsumerState<LocalDevicePage> {
-  late final _wallpaper = ref
-      .read(platformBridgeProvider)
-      .desktopWallpaperPath();
+  late final _wallpaper = _loadWallpaper();
+
+  Future<(String?, Uint8List?)> _loadWallpaper() async {
+    final platform = ref.read(platformBridgeProvider);
+    return Platform.isMacOS
+        ? (null, await platform.desktopWallpaperPreview())
+        : (await platform.desktopWallpaperPath(), null);
+  }
   bool _invitingExtDisplay = false;
 
   Future<void> _showAddExtendedDisplayPicker(
@@ -97,6 +107,7 @@ class _LocalDevicePageState extends ConsumerState<LocalDevicePage> {
   @override
   Widget build(BuildContext context) {
     final app = ref.watch(appControllerProvider);
+    final device = app.localAccountDevice;
     final host = app.host;
     final s = app.settings;
     final shell = ShellScope.of(context);
@@ -111,16 +122,19 @@ class _LocalDevicePageState extends ConsumerState<LocalDevicePage> {
           listenable: host,
           builder: (context, _) => DeviceHeader(
             name: app.initialized ? app.identity.deviceName : '—',
+            subtitle: app.initialized
+                ? DeviceIdentity.formatDeviceId(app.identity.deviceId)
+                : null,
             online: app.signalingState == SignalingConnectionState.connected,
             controlled: host.streaming,
             menu: [
-              MacosPulldownMenuItem(title: const Text('打开远程协助'), onTap: assist),
+              MacosPulldownMenuItem(title: const OsmiumText('打开远程协助'), onTap: assist),
               MacosPulldownMenuItem(
-                title: const Text('采集与安全'),
+                title: const OsmiumText('采集与安全'),
                 onTap: hostSettings,
               ),
               MacosPulldownMenuItem(
-                title: const Text('重命名设备'),
+                title: const OsmiumText('重命名设备'),
                 enabled: app.initialized,
                 onTap: () async {
                   final name = await showOsmiumTextInput(
@@ -133,72 +147,26 @@ class _LocalDevicePageState extends ConsumerState<LocalDevicePage> {
                 },
               ),
               const MacosPulldownMenuDivider(),
+              if (device != null)
+                MacosPulldownMenuItem(
+                  title: const OsmiumText('备注和颜色标签'),
+                  enabled: !host.streaming && app.account?.locked == false,
+                  onTap: () => editDeviceAnnotations(context, app, device),
+                ),
               MacosPulldownMenuItem(
-                title: const Text('重新连接设备'),
+                title: const OsmiumText('重新连接设备'),
                 onTap: app.retrySignaling,
               ),
             ],
           ),
-        ),
-        ListenableBuilder(
-          listenable: host,
-          builder: (context, _) {
-            final request = host.controllerRequest;
-            if (!host.streaming || request == null) {
-              return const SizedBox.shrink();
-            }
-            final canBlock =
-                app.isLoggedIn &&
-                (request.controllerUserId ?? '').isNotEmpty &&
-                !app.isSameAccountController(request);
-            return OsmiumCard(
-              padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 12),
-              child: Row(
-                spacing: 8,
-                children: [
-                  Expanded(
-                    child: Column(
-                      crossAxisAlignment: CrossAxisAlignment.start,
-                      spacing: 2,
-                      children: [
-                        Text(
-                          _headline(app, request),
-                          maxLines: 1,
-                          overflow: TextOverflow.ellipsis,
-                          style: const TextStyle(fontWeight: FontWeight.w600),
-                        ),
-                        Text(
-                          DeviceIdentity.formatDeviceId(request.clientId),
-                          style: TextStyle(
-                            fontSize: 13,
-                            color: OsmiumMacTheme.secondaryText(context),
-                          ),
-                        ),
-                      ],
-                    ),
-                  ),
-                  OsmiumButton(
-                    secondary: true,
-                    onPressed: host.disconnect,
-                    child: const Text('立即断开'),
-                  ),
-                  if (canBlock)
-                    OsmiumButton(
-                      secondary: true,
-                      onPressed: app.blacklistHostController,
-                      child: const Text('拉黑控制方'),
-                    ),
-                ],
-              ),
-            );
-          },
         ),
         FutureBuilder(
           future: _wallpaper,
           builder: (context, wallpaper) => ListenableBuilder(
             listenable: host,
             builder: (context, _) => DeviceHero(
-              wallpaper: wallpaper.data,
+              wallpaper: wallpaper.data?.$1,
+              wallpaperBytes: wallpaper.data?.$2,
               overlayTitle: switch (host.controllerRequest) {
                 final request? when host.streaming => _headline(app, request),
                 _ when host.streaming => '本地被控中',
@@ -243,7 +211,7 @@ class _LocalDevicePageState extends ConsumerState<LocalDevicePage> {
               ],
               more: [
                 MacosPulldownMenuItem(
-                  title: const Text('切换接入确认弹窗'),
+                  title: const OsmiumText('切换接入确认弹窗'),
                   enabled: !host.streaming,
                   onTap: () async {
                     final on = !s.requireApprovalDialog;
@@ -256,18 +224,20 @@ class _LocalDevicePageState extends ConsumerState<LocalDevicePage> {
                   },
                 ),
                 MacosPulldownMenuItem(
-                  title: const Text('手柄映射'),
+                  title: const OsmiumText('手柄映射'),
                   onTap: () => shell.navigate(ShellDestination.gamepad),
                 ),
                 const MacosPulldownMenuDivider(),
                 MacosPulldownMenuItem(
-                  title: const Text('设置'),
+                  title: const OsmiumText('设置'),
                   onTap: () => shell.navigate(ShellDestination.settings),
                 ),
               ],
             ),
           ),
         ),
+        if (device?.note case final note? when note.isNotEmpty)
+          OsmiumText(note, style: TextStyle(color: OsmiumMacTheme.secondaryText(context))),
         ListenableBuilder(
           listenable: host,
           builder: (context, _) {
@@ -280,7 +250,12 @@ class _LocalDevicePageState extends ConsumerState<LocalDevicePage> {
               onDisconnect: host.disconnectExtendedDisplay,
             );
             final prompt = host.authorizationPrompt;
-            if (prompt == null) return extendedDisplays;
+            final needsFiles = Platform.isMacOS &&
+                app.initialized &&
+                app.supportsStandaloneFileHost &&
+                app.settings.standaloneFileTransferEnabled &&
+                !app.standaloneFileDirectoryAvailable;
+            if (prompt == null && !needsFiles) return extendedDisplays;
             final authorize = !app.initialized || host.changing
                 ? null
                 : () => unawaited(host.authorizeRemoteAccess());
@@ -288,6 +263,7 @@ class _LocalDevicePageState extends ConsumerState<LocalDevicePage> {
               crossAxisAlignment: CrossAxisAlignment.stretch,
               spacing: 18,
               children: [
+                  if (prompt != null)
                 GlassFocus(
                   onActivate: authorize,
                   child: GlassButton(
@@ -299,9 +275,17 @@ class _LocalDevicePageState extends ConsumerState<LocalDevicePage> {
                   ),
                 ),
                 if (!host.changing && host.error != null)
-                  Text(
+                  OsmiumText(
                     host.error!,
                     style: const TextStyle(color: OsmiumMacTheme.danger),
+                  ),
+                if (needsFiles)
+                  OsmiumButton(
+                    secondary: true,
+                    onPressed: app.choosingStandaloneFileDirectory
+                        ? null
+                        : () => showFileDirectoryPicker(context, app),
+                    child: const Text('授权文件访问'),
                   ),
                 extendedDisplays,
               ],
@@ -312,7 +296,7 @@ class _LocalDevicePageState extends ConsumerState<LocalDevicePage> {
           crossAxisAlignment: CrossAxisAlignment.stretch,
           spacing: 10,
           children: [
-            const Text(
+            const OsmiumText(
               '快速启动',
               style: TextStyle(fontSize: 15, fontWeight: FontWeight.w500),
             ),
@@ -379,7 +363,7 @@ class _DashedShortcut extends StatelessWidget {
                   spacing: 8,
                   children: [
                     MacosIcon(icon, size: 22, color: secondary),
-                    Text(
+                    OsmiumText(
                       label,
                       style: TextStyle(fontSize: 13, color: secondary),
                     ),
@@ -463,10 +447,12 @@ class _ExtendedDisplayCard extends StatelessWidget {
                   crossAxisAlignment: CrossAxisAlignment.start,
                   spacing: 2,
                   children: [
-                    Row(
+                    Wrap(
                       spacing: 8,
+                      runSpacing: 4,
+                      crossAxisAlignment: WrapCrossAlignment.center,
                       children: [
-                        const Text(
+                        const OsmiumText(
                           '无线扩展显示器',
                           style: TextStyle(
                             fontSize: 14,
@@ -485,7 +471,7 @@ class _ExtendedDisplayCard extends StatelessWidget {
                               ),
                               borderRadius: BorderRadius.circular(6),
                             ),
-                            child: Text(
+                            child: OsmiumText(
                               '已连接 ${active.length} 块',
                               style: const TextStyle(
                                 fontSize: 11,
@@ -496,7 +482,7 @@ class _ExtendedDisplayCard extends StatelessWidget {
                           ),
                       ],
                     ),
-                    Text(
+                    OsmiumText(
                       supported
                           ? '将同账号的手机、平板或另一台 Mac 作为本机的无线扩展屏（最多 8 块）'
                           : '需要 macOS 12.3 及以上版本以创建虚拟扩展显示器',
@@ -508,11 +494,11 @@ class _ExtendedDisplayCard extends StatelessWidget {
               OsmiumButton(
                 secondary: true,
                 onPressed: onOpenDisplaySettings,
-                child: const Text('系统显示设置'),
+                child: const OsmiumText('系统显示设置'),
               ),
               OsmiumButton(
                 onPressed: supported && !busy ? onAdd : null,
-                child: Text(busy ? '邀请中…' : '添加扩展屏'),
+                child: OsmiumText(busy ? '邀请中…' : '添加扩展屏'),
               ),
             ],
           ),
@@ -537,7 +523,7 @@ class _ExtendedDisplayCard extends StatelessWidget {
                         crossAxisAlignment: CrossAxisAlignment.start,
                         spacing: 2,
                         children: [
-                          Text(
+                          OsmiumText(
                             item.clientDeviceName,
                             maxLines: 1,
                             overflow: TextOverflow.ellipsis,
@@ -546,7 +532,7 @@ class _ExtendedDisplayCard extends StatelessWidget {
                               fontWeight: FontWeight.w600,
                             ),
                           ),
-                          Text(
+                          OsmiumText(
                             '${item.width} × ${item.height} · ${item.refreshRate} Hz · 虚拟屏 #${item.slotId}'
                             '${item.streaming ? '' : ' · 正在连接…'}',
                             style: TextStyle(fontSize: 12, color: secondary),
@@ -557,7 +543,7 @@ class _ExtendedDisplayCard extends StatelessWidget {
                     OsmiumButton(
                       secondary: true,
                       onPressed: () => onDisconnect(item.sessionId),
-                      child: const Text('断开'),
+                      child: const OsmiumText('断开'),
                     ),
                   ],
                 ),
@@ -599,12 +585,12 @@ class _ExtendedDisplayPickerSheetState
           controlSize: ControlSize.large,
           secondary: true,
           onPressed: () => Navigator.of(context).pop(),
-          child: const Text('取消'),
+          child: const OsmiumText('取消'),
         ),
         PushButton(
           controlSize: ControlSize.large,
           onPressed: () => Navigator.of(context).pop(selected),
-          child: const Text('发送邀请'),
+          child: const OsmiumText('发送邀请'),
         ),
       ],
       child: Column(
@@ -643,7 +629,7 @@ class _ExtendedDisplayPickerSheetState
                         crossAxisAlignment: CrossAxisAlignment.start,
                         spacing: 2,
                         children: [
-                          Text(
+                          OsmiumText(
                             dev.displayName,
                             maxLines: 1,
                             overflow: TextOverflow.ellipsis,
@@ -652,7 +638,7 @@ class _ExtendedDisplayPickerSheetState
                               fontWeight: FontWeight.w600,
                             ),
                           ),
-                          Text(
+                          OsmiumText(
                             '${dev.osVersion} · ${DeviceIdentity.formatDeviceId(dev.deviceId)}',
                             style: TextStyle(fontSize: 12, color: secondary),
                           ),

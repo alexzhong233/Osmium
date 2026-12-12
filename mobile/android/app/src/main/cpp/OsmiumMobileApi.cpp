@@ -24,6 +24,7 @@
 #include <pthread/qos.h>
 #endif
 #include <sys/resource.h>
+#include <mbedtls/platform_util.h>
 
 #include <algorithm>
 #include <atomic>
@@ -46,9 +47,12 @@ namespace
 
     constexpr int32_t kHostDisplaySettingsEvent = 10;
 
+#if defined(__ANDROID__) || defined(OSMIUM_IOS_CLIENT)
+    constexpr uint32_t kYuv420FallbackActive = 1u << 8;
+#endif
+
 #if defined(__ANDROID__)
     using PlatformVideoDecoder = AndroidVideoDecoder;
-    constexpr uint32_t kYuv420FallbackActive = 1u << 8;
 
     // Linux applies PRIO_PROCESS with pid 0 to the calling thread only.
     void RaiseThreadPriority(int nice) { setpriority(PRIO_PROCESS, 0, nice); }
@@ -114,7 +118,7 @@ namespace
         std::atomic<bool> audioMuted{false};
         OsmiumMobileClientConfig config{};
         PlatformVideoDecoder decoder;
-#if defined(__ANDROID__)
+#if defined(__ANDROID__) || defined(OSMIUM_IOS_CLIENT)
         std::mutex videoParamsMutex;
         uint64_t lastCompatibleVideoRequestMs = 0;
         bool yuv420Fallback = false;
@@ -201,7 +205,7 @@ namespace
             }
         }
 
-#if defined(__ANDROID__)
+#if defined(__ANDROID__) || defined(OSMIUM_IOS_CLIENT)
         bool RejectIncompatibleVideoFormat(uint8_t frameColorFlags, bool yuv444DecodeFailed)
         {
             const bool hdr = (frameColorFlags & osmium::proto::kVideoFlagHdr) != 0;
@@ -209,14 +213,19 @@ namespace
             if (!hdr && !yuv444) return false;
 
             std::lock_guard<std::mutex> lock(videoParamsMutex);
+#if defined(OSMIUM_IOS_CLIENT)
+            const bool allowHdr = config.enableHdr != 0;
+#else
+            const bool allowHdr = false;
+#endif
             if (yuv444 && yuv444DecodeFailed && config.enableYuv444 && !yuv420Fallback)
             {
-                LOGW("Android decoder failed on YUV 4:4:4; requesting YUV 4:2:0 from the host");
+                LOGW("Decoder failed on YUV 4:4:4; requesting YUV 4:2:0 from the host");
                 yuv420Fallback = true;
                 lastCompatibleVideoRequestMs = 0;
             }
             const bool allowYuv444 = config.enableYuv444 && !yuv420Fallback;
-            if (!hdr && allowYuv444) return false;
+            if ((!hdr || allowHdr) && (!yuv444 || allowYuv444)) return false;
 
             const uint64_t nowMs = MobileTransport::NowMillis();
             if (lastCompatibleVideoRequestMs != 0 && nowMs - lastCompatibleVideoRequestMs < 1500)
@@ -225,6 +234,7 @@ namespace
             osmium::proto::ControlVideoParamsPayload params{};
             params.targetWidth = -1;
             params.targetHeight = -1;
+            params.enableHdr = allowHdr;
             params.enableYuv444 = allowYuv444;
             SendMustExecuteAction(osmium::proto::AppPacketType::ControlVideoParams, &params, sizeof(params));
             return true;
@@ -446,7 +456,7 @@ namespace
 
             const auto route = static_cast<TransportRoute>(ctx->transport->GetRoute());
             bool routeMayRecover = route == TransportRoute::CloudRelay;
-#if defined(__ANDROID__)
+#if defined(__ANDROID__) || defined(OSMIUM_IOS_CLIENT)
             routeMayRecover = routeMayRecover || ((route == TransportRoute::PublicIPv6 || route == TransportRoute::P2pIPv4) &&
                 ctx->transport->IsAutomaticRelayFallbackEnabled() &&
                 (ctx->transport->GetPeerCaps() & osmium::proto::kPeerCapDirectRecovery) != 0);
@@ -810,8 +820,10 @@ namespace
         uint64_t lastSurfaceRebindReqMs = 0;
         uint64_t lastBacklogIdrMs = 0;
 #if defined(__ANDROID__)
-        uint64_t lastDecodableFrameMs = 0;
         uint64_t lastDecodeFailureReportMs = 0;
+#endif
+#if defined(__ANDROID__) || defined(OSMIUM_IOS_CLIENT)
+        uint64_t lastDecodableFrameMs = 0;
         const auto discardIncompatibleFrame = [&](uint8_t frameColorFlags, bool yuv444DecodeFailed)
         {
             if (!ctx->RejectIncompatibleVideoFormat(frameColorFlags, yuv444DecodeFailed)) return false;
@@ -929,7 +941,7 @@ namespace
                     onRendered(drained, drainDecUs, drainCaptureUs, !gateWaiting && queuedAfterPop <= osmium::kVideoMaxOrderedBacklog);
                 }
 
-#if defined(__ANDROID__)
+#if defined(__ANDROID__) || defined(OSMIUM_IOS_CLIENT)
                 if (ctx->decoder.ConsumeYuv444DecodeFailure() &&
                     discardIncompatibleFrame(osmium::proto::kVideoFlagYuv444, true)) continue;
 #endif
@@ -939,7 +951,7 @@ namespace
                 const bool keyNackActive = nowMs < ctx->activeKeyNackUntilMs.load(std::memory_order_relaxed);
                 const bool renderStalled =
                     lastChunk != 0 && nowMs - lastChunk < 1500ULL && nowMs - lastRender >= 2400ULL;
-#if defined(__ANDROID__)
+#if defined(__ANDROID__) || defined(OSMIUM_IOS_CLIENT)
                 ctx->transport->SetVideoReassemblyStalled(renderStalled && nowMs - lastDecodableFrameMs >= 2400ULL);
                 const bool shouldRecoverCodec = renderStalled && lastDecodableFrameMs > lastWatchdogRecoverMs &&
                     (lastDecodableFrameMs > lastRender || ctx->decoder.HasInFlightFrames());
@@ -986,7 +998,7 @@ namespace
             uint32_t decUs = 0;
             uint64_t renderedCaptureUs = 0;
             bool h264DecodeFailure = false;
-#if defined(__ANDROID__)
+#if defined(__ANDROID__) || defined(OSMIUM_IOS_CLIENT)
             if (discardIncompatibleFrame(frame.colorFlags, false)) continue;
             lastDecodableFrameMs = MobileTransport::NowMillis();
 #endif
@@ -1005,7 +1017,7 @@ namespace
                     (!gateWaiting && queuedAfterPop <= osmium::kVideoMaxOrderedBacklog);
                 onRendered(rendered, decUs, renderedCaptureUs > 0 ? renderedCaptureUs : frame.captureTimeUs, resetBackoff);
             }
-#if defined(__ANDROID__)
+#if defined(__ANDROID__) || defined(OSMIUM_IOS_CLIENT)
             if (ctx->decoder.ConsumeYuv444DecodeFailure() && discardIncompatibleFrame(frame.colorFlags, true)) continue;
 #endif
             if (h264DecodeFailure || (rendered == 0 && ctx->decoder.IsWaitingForKeyFrame()))
@@ -1083,6 +1095,13 @@ Java_com_osmium_osmium_1mobile_VideoSurfaceBridge_nativeUnregisterSurface(
 // ---------------------------------------------------------------------------
 extern "C"
 {
+#if defined(OSMIUM_IOS_CLIENT)
+    OSMIUM_MOBILE_API const char* OsmiumMobile_GetBuildCommit()
+    {
+        return OSMIUM_GIT_COMMIT_HASH;
+    }
+#endif
+
     int32_t OsmiumMobile_GenerateKeyPair(
         uint8_t* outPubSpkiDer,
         int32_t* ioPubLen,
@@ -1385,6 +1404,47 @@ extern "C"
         return 1;
     }
 
+    int32_t OsmiumMobile_WaitFileHostAuth(void* handle, const uint8_t* expectedTag32, int32_t timeoutMs)
+    {
+        if (!handle || !expectedTag32 || timeoutMs <= 0) return 0;
+        auto& transport = *static_cast<MobileTransport*>(handle);
+        const auto deadline = MobileTransport::NowMillis() + std::clamp(timeoutMs, 500, 12000);
+        std::vector<uint8_t> packet;
+        while (!transport.IsHostCancelled() && MobileTransport::NowMillis() < deadline)
+        {
+            const auto received = transport.ReceiveEncrypted(packet, 25);
+            if (received < 0) return 0;
+            if (received == 0 || packet.size() != sizeof(osmium::proto::AuthRequestPayload) ||
+                packet[0] != static_cast<uint8_t>(osmium::proto::AppPacketType::AuthRequest)) continue;
+
+            auto* request = reinterpret_cast<osmium::proto::AuthRequestPayload*>(packet.data());
+            uint8_t mismatch = 0;
+            for (size_t i = 0; i < sizeof(request->authTag); ++i)
+                mismatch |= request->authTag[i] ^ expectedTag32[i];
+            mbedtls_platform_zeroize(request->authTag, sizeof(request->authTag));
+            if (transport.IsHostCancelled()) return 0;
+
+            osmium::proto::AuthResponsePayload reply{};
+            const bool accepted = mismatch == 0;
+            reply.accepted = accepted;
+            reply.errorCode = accepted ? 0 : 403;
+            if (accepted)
+            {
+                transport.SetPeerCaps(request->hdr.flags);
+                reply.hdr.flags = osmium::proto::kPeerCapP2pUpgrade |
+                    osmium::proto::kPeerCapAdaptiveRoute | osmium::proto::kPeerCapPersistentRoutes |
+                    osmium::proto::kPeerCapDirectRecovery;
+            }
+            std::strcpy(reply.message, accepted ? "Authenticated" : "Invalid file access proof");
+            const auto type = osmium::proto::AppPacketType::AuthResponse;
+            bool sent = transport.SendEncrypted(type, &reply, sizeof(reply));
+            if (accepted && transport.GetRoute() != static_cast<int>(TransportRoute::CloudRelay))
+                sent = transport.SendEncrypted(type, &reply, sizeof(reply)) || sent;
+            return accepted ? (sent ? 1 : 0) : -1;
+        }
+        return 0;
+    }
+
     int32_t OsmiumMobile_AuthenticateClient(
         void* transport,
         const uint8_t* authTag32,
@@ -1437,8 +1497,10 @@ extern "C"
         ctx->transport = static_cast<MobileTransport*>(transport);
         ctx->config = *cfg;
 
-#if defined(__ANDROID__)
+#if defined(__ANDROID__) || defined(OSMIUM_IOS_CLIENT)
         ctx->transport->SetReceivingVideo(true);
+#endif
+#if defined(__ANDROID__)
         ctx->decoder.SetRequestedFps(cfg->desiredFps);
         ANativeWindow* win = AcquireSurfaceById(surfaceHandleId);
         if (win)
@@ -1519,7 +1581,7 @@ extern "C"
         if (ctx->recvThread.joinable()) ctx->recvThread.join();
         if (ctx->audioRecvThread.joinable()) ctx->audioRecvThread.join();
         if (ctx->decodeThread.joinable()) ctx->decodeThread.join();
-#if defined(__ANDROID__)
+#if defined(__ANDROID__) || defined(OSMIUM_IOS_CLIENT)
         ctx->transport->SetReceivingVideo(false);
 #endif
 
@@ -1572,7 +1634,7 @@ extern "C"
         outStats->videoHeight = ctx->decoder.GetHeight();
         outStats->codecId = ctx->decoder.GetCodecId();
         outStats->colorFlags = ctx->colorFlags.load(std::memory_order_relaxed);
-#if defined(__ANDROID__)
+#if defined(__ANDROID__) || defined(OSMIUM_IOS_CLIENT)
         {
             std::lock_guard<std::mutex> lock(ctx->videoParamsMutex);
             if (ctx->yuv420Fallback) outStats->colorFlags |= kYuv420FallbackActive;
@@ -1586,7 +1648,7 @@ extern "C"
         return 1;
     }
 
-#if defined(__ANDROID__)
+#if defined(__ANDROID__) || defined(OSMIUM_IOS_CLIENT)
     void OsmiumMobile_EnableIpv4Standby(void* transport)
     {
         if (transport) static_cast<MobileTransport*>(transport)->EnableIpv4Standby();
@@ -1953,14 +2015,21 @@ extern "C"
         pkt.enableHdr = hdr;
         pkt.enableYuv444 = yuv444;
 #if defined(__ANDROID__)
+        pkt.enableHdr = 0;
+#endif
+#if defined(__ANDROID__) || defined(OSMIUM_IOS_CLIENT)
         std::lock_guard<std::mutex> lock(ctx->videoParamsMutex);
+        if (ctx->config.enableHdr != pkt.enableHdr)
+        {
+            ctx->config.enableHdr = pkt.enableHdr;
+            ctx->lastCompatibleVideoRequestMs = 0;
+        }
         if (ctx->config.enableYuv444 != yuv444)
         {
             ctx->config.enableYuv444 = yuv444;
             ctx->yuv420Fallback = false;
             ctx->lastCompatibleVideoRequestMs = 0;
         }
-        pkt.enableHdr = 0;
         if (ctx->yuv420Fallback) pkt.enableYuv444 = 0;
 #endif
         ctx->SendMustExecuteAction(osmium::proto::AppPacketType::ControlVideoParams, &pkt, sizeof(pkt));

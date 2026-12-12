@@ -64,6 +64,7 @@ class TouchControlLayer extends StatefulWidget {
     required this.videoReveal,
     required this.controlMode,
     required this.sensitivity,
+    required this.precisionMouseAccelerationEnabled,
     this.cursorScale = 1.0,
     required this.magnifierEnabled,
     this.showPrecisionDock = true,
@@ -86,6 +87,7 @@ class TouchControlLayer extends StatefulWidget {
   final Animation<double> videoReveal;
   final ControlMode controlMode;
   final double sensitivity;
+  final bool precisionMouseAccelerationEnabled;
   final double cursorScale;
   final bool magnifierEnabled;
   final bool showPrecisionDock;
@@ -167,6 +169,7 @@ class TouchControlLayerState extends State<TouchControlLayer>
   // InputMouseButton ids: 1 left, 2 middle, 3 right.
   static const int _leftButton = 1;
   static const int _rightButton = 3;
+  static const double _trackpadWheelUnitsPerPixel = 120 / 96;
 
   static const Duration _holdDelay = Duration(milliseconds: 380);
   static const Duration _tapDragHoldDelay = Duration(milliseconds: 80);
@@ -669,14 +672,14 @@ class TouchControlLayerState extends State<TouchControlLayer>
     widget.controller.sendAbsoluteMouse(norm.dx, norm.dy);
   }
 
-  /// Moves the precision cursor by a finger step, slowed down for tiny steps so
-  /// small Windows targets stay hittable.
   void _moveCursorBy(Offset step, Size viewport, Duration elapsed) {
     final videoRect = _computeVideoRect(viewport);
-    final elapsedUs = elapsed.inMicroseconds.clamp(4000, 32000);
-    final speed = step.distance * Duration.microsecondsPerSecond / elapsedUs;
-    final acceleration = (0.45 + (speed - 60.0) / 510.0).clamp(0.45, 1.9);
-    final gain = widget.sensitivity * acceleration;
+    var gain = widget.sensitivity;
+    if (widget.precisionMouseAccelerationEnabled) {
+      final elapsedUs = elapsed.inMicroseconds.clamp(4000, 32000);
+      final speed = step.distance * Duration.microsecondsPerSecond / elapsedUs;
+      gain *= (0.45 + (speed - 60.0) / 510.0).clamp(0.45, 1.9);
+    }
     final current = _cursorNorm.value;
     final next = Offset(
       (current.dx + step.dx * gain / math.max(1.0, videoRect.width)).clamp(
@@ -754,24 +757,20 @@ class TouchControlLayerState extends State<TouchControlLayer>
     _syncPhysicalMouseButtons(e.buttons);
   }
 
-  void _onPointerSignal(PointerSignalEvent e, Size viewport) {
+  void _onPointerSignal(PointerSignalEvent e) {
     if (e is! PointerScrollEvent || widget.controller.pointerCaptureActive) {
       return;
     }
     widget.onUserInteraction();
     final rawDx = e.scrollDelta.dx;
     final rawDy = e.scrollDelta.dy;
-    int scaleDelta(double d) {
-      if (d == 0) return 0;
-      final scaled = (-d * 3).round().clamp(-600, 600);
-      return scaled == 0 ? (d > 0 ? -1 : 1) : scaled;
-    }
-
-    final dx = scaleDelta(rawDx);
-    final dy = scaleDelta(rawDy);
-    if (dx != 0 || dy != 0) {
-      widget.controller.sendMouseWheel(dx: dx, dy: dy);
-    }
+    final unitsPerPixel = e.kind == PointerDeviceKind.trackpad
+        ? _trackpadWheelUnitsPerPixel
+        : 3.0;
+    widget.controller.sendExternalMouseWheel(
+      dx: -rawDx * unitsPerPixel,
+      dy: -rawDy * unitsPerPixel,
+    );
   }
 
   void _onPointerDown(PointerDownEvent e, Size viewport) {
@@ -1586,10 +1585,7 @@ class TouchControlLayerState extends State<TouchControlLayer>
   @override
   Widget build(BuildContext context) {
     _buildCount++;
-    final androidPrecisionMouse =
-        !kIsWeb &&
-        defaultTargetPlatform == TargetPlatform.android &&
-        widget.controlMode == ControlMode.precisionMouse;
+    final precisionMouse = widget.controlMode == ControlMode.precisionMouse;
 
     return LayoutBuilder(
       builder: (context, constraints) {
@@ -1641,7 +1637,7 @@ class TouchControlLayerState extends State<TouchControlLayer>
               ValueListenableBuilder<int>(
                 valueListenable: widget.signals.cursorShape,
                 builder: (_, shape, child) => MouseRegion(
-                  cursor: androidPrecisionMouse
+                  cursor: precisionMouse
                       ? SystemMouseCursors.none
                       : switch (shape) {
                           0 => SystemMouseCursors.none,
@@ -1668,7 +1664,7 @@ class TouchControlLayerState extends State<TouchControlLayer>
                   onPointerUp: (e) => _onPointerUp(e, viewport),
                   onPointerCancel: (e) => _onPointerCancel(e, viewport),
                   onPointerHover: (e) => _onPointerHover(e, viewport),
-                  onPointerSignal: (e) => _onPointerSignal(e, viewport),
+                  onPointerSignal: _onPointerSignal,
                   child: const SizedBox.expand(),
                 ),
               ),

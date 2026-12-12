@@ -7,11 +7,16 @@ using System.Text.Json.Serialization;
 using Osmium.Core.Interop;
 using Osmium.Core.Models;
 using Osmium.Core.Services;
+using Windows.Win32;
 
 namespace Osmium.Core.Network;
 
 public sealed partial class P2PCoordinator : IDisposable
 {
+    public Func<IntPtr, bool>? IsRemoteClipboardWindow { get; set; }
+    public Func<Func<bool>, Task<bool>>? OnClipboardThread { get; set; }
+    public event Action<ClipboardUpdate>? HostClipboardChanged;
+
     private const string ApprovalTimeoutCode = "APPROVAL_TIMEOUT";
 
     private const int HostVideoStallTimeoutMs = 8000;
@@ -34,22 +39,22 @@ public sealed partial class P2PCoordinator : IDisposable
         if (args.SessionId.StartsWith(LanSessionPrefix, StringComparison.Ordinal)) return;
         string peerId = DeviceIdentity.NormalizeDeviceId(args.ClientDeviceId);
         using var lifetime = new CancellationTokenSource();
-        var pending = new PendingIncomingPeer(peerId, args.ExtendedDisplay, lifetime);
+        var pending = new PendingIncomingPeer(peerId, args.ExtendedDisplay, lifetime, args.FileTransferOnly);
         PendingIncomingPeer? previous = null;
         string? rejectionCode = null;
         string rejectionReason = string.Empty;
         lock (_clientLock)
         {
             if (_pendingIncomingPeers.ContainsKey(args.SessionId)) return;
-            if (IsControllingDeviceLocked(peerId))
+            if (!args.FileTransferOnly && IsControllingDeviceLocked(peerId))
             {
                 rejectionCode = OsmiumErrorCode.ReverseSession.ToString();
             }
-            else if (!args.ExtendedDisplay)
+            else if (!args.ExtendedDisplay && !args.FileTransferOnly)
             {
                 foreach (var other in _pendingIncomingPeers)
                 {
-                    if (other.Value.ExtendedDisplay) continue;
+                    if (other.Value.ExtendedDisplay || other.Value.FileTransferOnly) continue;
                     if (previous != null || other.Value.PeerId != peerId || !other.Value.HandshakeStarted)
                     {
                         rejectionCode = "HOST_BUSY";
@@ -71,7 +76,7 @@ public sealed partial class P2PCoordinator : IDisposable
 
         try
         {
-            if (args.ExtendedDisplay)
+            if (args.ExtendedDisplay && !args.FileTransferOnly)
             {
                 await HandleIncomingExtendedDisplayConnectAsync(args);
             }
@@ -97,14 +102,28 @@ public sealed partial class P2PCoordinator : IDisposable
         string peerId = pending.PeerId;
         try
         {
-            if (!EffectiveAllowRemoteControl)
+            if (args.FileTransferOnly && args.RelayOnly)
+            {
+                await _signaling.SendConnectRejectAsync(args.SessionId, args.ClientDeviceId, "FILE_TRANSFER_P2P_REQUIRED",
+                    "File transfer requires a direct P2P connection");
+                return;
+            }
+            if (args.FileTransferOnly && (!args.SameAccountVerified || string.IsNullOrWhiteSpace(args.SameAccountAuthSecret) ||
+                !args.EnableEncryption || args.WebRtcRequested || args.ViewOnlyRequested || args.ExtendedDisplay || !CanHostStandaloneFiles()))
+            {
+                await _signaling.SendConnectRejectAsync(args.SessionId, args.ClientDeviceId, "FILE_TRANSFER_NOT_ALLOWED",
+                    "Standalone file transfer is not authorized");
+                return;
+            }
+
+            if (!args.FileTransferOnly && !EffectiveAllowRemoteControl)
             {
                 await _signaling.SendConnectRejectAsync(args.SessionId, args.ClientDeviceId, "REMOTE_DISABLED",
                     "Host disabled remote control");
                 return;
             }
 
-            if (HasActiveHostPipeline)
+            if (!args.FileTransferOnly && HasActiveHostPipeline)
             {
                 bool sameController;
                 lock (_hostLock)
@@ -125,12 +144,12 @@ public sealed partial class P2PCoordinator : IDisposable
                 }
             }
 
-            bool relayOnly = _settings.Settings.RelayOnly || args.RelayOnly;
+            bool relayOnly = !args.FileTransferOnly && (_settings.Settings.RelayOnly || args.RelayOnly);
             // The host enforces its own connection method too: unless it allows the relay, it will
             // neither honour an explicit relay request nor bind a relay when the controller falls
             // back, so "direct only" really means no relay traffic on this machine.
             var hostMode = _settings.Settings.ConnectionMode;
-            bool hostRelayAllowed = hostMode is RemoteConnectionMode.Auto or RemoteConnectionMode.RelayOnly;
+            bool hostRelayAllowed = !args.FileTransferOnly && (hostMode is RemoteConnectionMode.Auto or RemoteConnectionMode.RelayOnly);
             if (args.RelayOnly && !hostRelayAllowed)
             {
                 await _signaling.SendConnectRejectAsync(args.SessionId, args.ClientDeviceId, "RELAY_NOT_ALLOWED",
@@ -138,7 +157,7 @@ public sealed partial class P2PCoordinator : IDisposable
                 return;
             }
 
-            bool hostEncrypt = args.EncryptionRequired || _settings.Settings.EnableEncryption;
+            bool hostEncrypt = args.FileTransferOnly || args.EncryptionRequired || _settings.Settings.EnableEncryption;
             if (args.EnableEncryption != hostEncrypt)
             {
                 await _signaling.SendConnectRejectAsync(
@@ -202,9 +221,10 @@ public sealed partial class P2PCoordinator : IDisposable
             string primaryCode = args.SameAccountVerified && !string.IsNullOrWhiteSpace(args.SameAccountAuthSecret)
                 ? args.SameAccountAuthSecret
                 : id.TemporaryAccessCode;
+            if (args.FileTransferOnly) primaryCode = FileWorkspaceSignaling.AccessCode(primaryCode);
             byte[] tempTag =
                 ComputeAccessAuthTag(primaryCode, sessionToken, challengeNonce, clientPubBytes, hostPubBytes);
-            bool hasFixed = id.UseFixedAccessCode && !string.IsNullOrWhiteSpace(id.FixedAccessCode);
+            bool hasFixed = !args.FileTransferOnly && id.UseFixedAccessCode && !string.IsNullOrWhiteSpace(id.FixedAccessCode);
             byte[] fixedTag = hasFixed
                 ? ComputeAccessAuthTag(id.FixedAccessCode, sessionToken, challengeNonce, clientPubBytes, hostPubBytes)
                 : new byte[32];
@@ -282,7 +302,7 @@ public sealed partial class P2PCoordinator : IDisposable
 
             _signaling.ConnectAuthReceived += OnAuth;
             _signaling.BridgeReady += OnBridgeReady;
-            _signaling.RelayFallbackReceived += OnRelayFallback;
+            if (!args.FileTransferOnly) _signaling.RelayFallbackReceived += OnRelayFallback;
             _signaling.WebRtcOfferReceived += OnWebRtcOffer;
             _signaling.WebRtcIceReceived += OnWebRtcIce;
 
@@ -297,7 +317,7 @@ public sealed partial class P2PCoordinator : IDisposable
                     args.SessionId,
                     args.ClientDeviceId,
                     Convert.ToBase64String(hostPubBytes),
-                    Convert.ToBase64String(challengeNonce),
+                    (args.FileTransferOnly ? FileWorkspaceSignaling.ChallengePrefix : "") + Convert.ToBase64String(challengeNonce),
                     hostEncrypt,
                     relayOnly: relayOnly);
 
@@ -309,9 +329,10 @@ public sealed partial class P2PCoordinator : IDisposable
                 }
 
                 preTransportTask = Task.Run(() => CreateSessionTransport(stunHost, stunPort));
-                preAudioTransportTask = preTransportTask.ContinueWith(
-                    _ => CreateSessionTransport(stunHost, stunPort),
-                    TaskScheduler.Default);
+                if (!args.FileTransferOnly)
+                    preAudioTransportTask = preTransportTask.ContinueWith(
+                        _ => CreateSessionTransport(stunHost, stunPort),
+                        TaskScheduler.Default);
 
                 ConnectAuthEventArgs authMsg;
                 using (var authTimeout = CancellationTokenSource.CreateLinkedTokenSource(lifetime))
@@ -343,7 +364,7 @@ public sealed partial class P2PCoordinator : IDisposable
 
                 byte[] expectedTemp = tempTag;
                 byte[] expectedFixed = fixedTag;
-                if (authMsg.BoundAuth)
+                if (authMsg.BoundAuth || args.FileTransferOnly)
                 {
                     aesKey = DeriveSessionAesKey(hostEcdh, clientPubBytes, sessionToken);
                     expectedTemp = BindSignalingAuthTag(aesKey, tempTag);
@@ -369,7 +390,7 @@ public sealed partial class P2PCoordinator : IDisposable
                     await previous.Released.Task.WaitAsync(lifetime);
                 }
 
-                if (HasActiveHostPipeline)
+                if (!args.FileTransferOnly && HasActiveHostPipeline)
                 {
                     string? staleSessionId;
                     bool sameController;
@@ -403,7 +424,7 @@ public sealed partial class P2PCoordinator : IDisposable
                 }
 
                 string localCandidatesJson;
-                string localAudioCandidatesJson;
+                string localAudioCandidatesJson = "[]";
                 using (var probeTimeout = new CancellationTokenSource(GetEffectiveProbeTimeout()))
                 {
                     var videoProbe = preTransportTask;
@@ -412,8 +433,9 @@ public sealed partial class P2PCoordinator : IDisposable
                         await CompleteTransportProbeAsync(videoProbe, relayOnly, probeTimeout.Token);
                     var audioProbe = preAudioTransportTask;
                     preAudioTransportTask = null;
-                    (audioTransport, localAudioCandidatesJson) =
-                        await CompleteTransportProbeAsync(audioProbe, relayOnly, probeTimeout.Token);
+                    if (audioProbe != null)
+                        (audioTransport, localAudioCandidatesJson) =
+                            await CompleteTransportProbeAsync(audioProbe, relayOnly, probeTimeout.Token);
                 }
 
                 if (transport == IntPtr.Zero)
@@ -429,10 +451,11 @@ public sealed partial class P2PCoordinator : IDisposable
                         args.ClientDeviceId,
                         AppVersionInfo.Current,
                         args.WebRtcRequested ? null : (relayOnly ? "[]" : localCandidatesJson),
-                        args.WebRtcRequested ? null : (relayOnly ? "[]" : localAudioCandidatesJson)))
+                        args.WebRtcRequested ? null : (relayOnly ? "[]" : localAudioCandidatesJson), fileWorkspace: args.FileTransferOnly))
                 {
                     return;
                 }
+
 
                 bool reliableUnderlying = false;
                 if (args.WebRtcRequested)
@@ -971,8 +994,14 @@ public sealed partial class P2PCoordinator : IDisposable
                         videoPunchDoneTcs.TrySetResult(punched);
                     }
 
-                    bool connected = punched || await SwitchHostToCloudRelayAsync();
+                    bool connected = punched || (!args.FileTransferOnly && await SwitchHostToCloudRelayAsync());
 
+                    if (args.FileTransferOnly && (!connected || !IsFileWorkspaceP2p(transport)))
+                    {
+                        await _signaling.SendConnectRejectAsync(args.SessionId, args.ClientDeviceId,
+                            "FILE_TRANSFER_P2P_REQUIRED", "File transfer requires a direct P2P connection");
+                        return;
+                    }
                     if (!connected)
                     {
                         _log.Warn(skipDirectVideo
@@ -981,7 +1010,7 @@ public sealed partial class P2PCoordinator : IDisposable
                         return;
                     }
 
-                    bool effectiveKcp = bridge.KcpEnabled && transportRoute != 4 && GetEffectiveKcpAllowed();
+                    bool effectiveKcp = !args.FileTransferOnly && bridge.KcpEnabled && transportRoute != 4 && GetEffectiveKcpAllowed();
                     NativeMethods.Osmium_SetTransportKcpEnabled(transport, effectiveKcp ? 1 : 0);
 
                     int hostAuthTimeoutMs = transportRoute == 4
@@ -995,7 +1024,7 @@ public sealed partial class P2PCoordinator : IDisposable
                         hostAuthTimeoutMs,
                         out negotiatedProfile);
 
-                    if (authOk == 0 && transportRoute is 2 or 3)
+                    if (!args.FileTransferOnly && authOk == 0 && transportRoute is 2 or 3)
                     {
                         if (await SwitchHostToCloudRelayAsync())
                         {
@@ -1028,15 +1057,30 @@ public sealed partial class P2PCoordinator : IDisposable
                 }
 
                 var s = _settings.Settings;
+                if (args.FileTransferOnly)
+                {
+                    bool Allowed() => CanHostStandaloneFiles();
+                    if (!IsFileWorkspaceP2p(transport)) return;
+                    using var files = CreateFileWorkspaceChannel(transport, controller: false);
+                    using var workspace = FileWorkspace.ForHost(files,
+                        Environment.GetFolderPath(Environment.SpecialFolder.UserProfile),
+                        () => true, Allowed, Allowed);
+                    bridgeReadyReached = false;
+                    try { await PumpFileWorkspaceAsync(transport, files, Allowed, lifetime); }
+                    finally
+                    {
+                        await _signaling.SendSessionEndAsync(args.SessionId, args.ClientDeviceId,
+                            "File transfer closed", role: "host");
+                    }
+                    return;
+                }
+
                 bool viewOnly = args.ViewOnlyRequested;
                 _hostViewOnlySession = viewOnly;
                 _hostRemoteSharedClipboardEnabled = false;
                 _hostRemoteFileTransferEnabled = false;
                 _hostRemoteFileTransferDirection = (int)FileTransferDirection.Bidirectional;
                 _hostRemoteMaxFileTransferMb = 256;
-                _hostRemoteMaxClipboardMb = 16;
-                Volatile.Write(ref _lastHostWrittenClipboardSeq, -1);
-                _lastHostSyncedClipboardHash = null;
 
                 _ = Task.Run(() => WindowsClipboardHelper.CleanupOldStagingDirs(TimeSpan.FromHours(6)));
 
@@ -1089,30 +1133,9 @@ public sealed partial class P2PCoordinator : IDisposable
                 auxChannel.GetHostAllowsFileTransfer = () =>
                     !_hostViewOnlySession && _settings.Settings.HostAllowFileTransfer;
 
-                int fileRoute = transportRoute;
-                bool WorkspaceAllowed() => !_hostViewOnlySession && _settings.Settings.HostAllowFileTransfer &&
-                                           _hostRemoteFileTransferEnabled;
-                if (hostEncrypt && !viewOnly)
-                {
-                    auxChannel.EnableFileWorkspaceHost(
-                        () => Volatile.Read(ref fileRoute) is >= 1 and <= 3,
-                        () => WorkspaceAllowed() && (FileTransferDirection)_hostRemoteFileTransferDirection !=
-                            FileTransferDirection.HostToControllerOnly,
-                        () => WorkspaceAllowed() && (FileTransferDirection)_hostRemoteFileTransferDirection !=
-                            FileTransferDirection.ControllerToHostOnly);
-                }
-
                 auxChannel.ValidateIncomingTransfer = (type, totalBytes) =>
                 {
                     if (_hostViewOnlySession) return AuxTransferRejectReason.Disabled;
-
-                    if (type is AuxTransferType.ClipboardText or AuxTransferType.ClipboardImage)
-                    {
-                        long maxClip = (long)Math.Clamp(_hostRemoteMaxClipboardMb, 1, 64) * 1024 * 1024 + 65536;
-                        return totalBytes <= maxClip
-                            ? AuxTransferRejectReason.None
-                            : AuxTransferRejectReason.TooLarge;
-                    }
 
                     if (type == AuxTransferType.FileBatch)
                     {
@@ -1133,54 +1156,36 @@ public sealed partial class P2PCoordinator : IDisposable
                     return AuxTransferRejectReason.Disabled;
                 };
 
+                var clipboard = new WindowsClipboardSync(auxChannel,
+                    isActive: () => !_hostViewOnlySession,
+                    canShare: () => _hostRemoteSharedClipboardEnabled,
+                    imagesEnabled: () => _settings.Settings.SharedClipboardSyncImages,
+                    maxBytes: () => (long)Math.Clamp(_settings.Settings.SharedClipboardMaxSizeMb, 0, 64) * 1024 * 1024,
+                    canWatch: () => IsRemoteClipboardWindow?.Invoke((IntPtr)PInvoke.GetForegroundWindow()) != true);
+                Volatile.Write(ref _hostClipboardSync, clipboard);
+                auxChannel.ClipboardChanged += update =>
+                {
+                    if (ReferenceEquals(Volatile.Read(ref _hostClipboardSync), clipboard))
+                        HostClipboardChanged?.Invoke(update);
+                };
+
                 auxChannel.RemoteFeatureConfigReceived += cfg =>
                 {
                     _hostRemoteSharedClipboardEnabled = cfg.SharedClipboardEnabled;
                     _hostRemoteFileTransferEnabled = cfg.FileTransferEnabled;
                     _hostRemoteFileTransferDirection = (int)cfg.FileTransferDirection;
                     _hostRemoteMaxFileTransferMb = Math.Clamp(cfg.MaxFileTransferMb, 1, 4096);
-                    _hostRemoteMaxClipboardMb = Math.Clamp(cfg.MaxClipboardMb, 1, 64);
                     if (!cfg.FileTransferEnabled)
                     {
                         auxChannel.CancelAllFileTransfers();
                     }
-                    _ = Task.Run(() => auxChannel.PublishWindowsFileClipboard());
+                    clipboard.Check(refreshFiles: true);
                 };
 
-                auxChannel.ClipboardTextReceived += (text, expectedSequence) =>
-                {
-                    if (_hostViewOnlySession) return;
-                    byte[] hash = SHA256.HashData(Encoding.UTF8.GetBytes(text));
-                    WindowsClipboardHelper.TrySetText(text, seq =>
-                    {
-                        _lastHostSyncedClipboardHash = hash;
-                        Volatile.Write(ref _lastHostWrittenClipboardSeq, seq);
-                    }, expectedSequence);
-                };
-
-                auxChannel.ClipboardImageReceived += (dibBytes, expectedSequence) =>
-                {
-                    if (_hostViewOnlySession) return;
-                    byte[] hash = SHA256.HashData(dibBytes);
-                    WindowsClipboardHelper.TrySetDib(dibBytes, seq =>
-                    {
-                        _lastHostSyncedClipboardHash = hash;
-                        Volatile.Write(ref _lastHostWrittenClipboardSeq, seq);
-                    }, expectedSequence);
-                };
-
-                auxChannel.AttachWindowsFileClipboard(
-                    () => !_hostViewOnlySession && _hostRemoteFileTransferEnabled &&
-                          _settings.Settings.HostAllowFileTransfer &&
-                          (FileTransferDirection)_hostRemoteFileTransferDirection is
-                              FileTransferDirection.Bidirectional or FileTransferDirection.HostToControllerOnly
-                        ? (long)Math.Clamp(_hostRemoteMaxFileTransferMb, 1, 4096) * 1024 * 1024
-                        : 0,
-                    seq => Volatile.Write(ref _lastHostWrittenClipboardSeq, seq));
+                clipboard.Bind(OnClipboardThread);
 
                 _hostStatsDelegate = (in OsmiumHostStats stats) =>
                 {
-                    if (stats.TransportRoute > 0) Volatile.Write(ref fileRoute, stats.TransportRoute);
                     RecordHostVideoStats(in stats);
                 };
                 _hostEndedDelegate = (code, msg) =>
@@ -1546,7 +1551,7 @@ public sealed partial class P2PCoordinator : IDisposable
 
                     if (transport != IntPtr.Zero)
                     {
-                        Interlocked.Exchange(ref _hostAuxChannel, null)?.Dispose();
+                        if (!args.FileTransferOnly) Interlocked.Exchange(ref _hostAuxChannel, null)?.Dispose();
                         hostRelay?.Dispose();
                         hostWebRtc?.Dispose();
                         NativeMethods.Osmium_DestroyTransport(transport);
@@ -1630,7 +1635,7 @@ public sealed partial class P2PCoordinator : IDisposable
 
             if (auxCh != null)
             {
-                StartHostClipboardWatcher(auxCh);
+                StartHostClipboardWatcher();
                 SendHostDesktopWallpaper(auxCh);
             }
 
@@ -1802,7 +1807,7 @@ public sealed partial class P2PCoordinator : IDisposable
         });
     }
 
-    private void StartHostClipboardWatcher(AuxTransferChannel channel)
+    private void StartHostClipboardWatcher()
     {
         StopHostClipboardWatcher();
         var cts = new CancellationTokenSource();
@@ -1811,7 +1816,7 @@ public sealed partial class P2PCoordinator : IDisposable
 
         _ = Task.Run(async () =>
         {
-            uint? lastSeq = null;
+            var clipboard = Volatile.Read(ref _hostClipboardSync);
             while (!ct.IsCancellationRequested)
             {
                 try
@@ -1823,59 +1828,7 @@ public sealed partial class P2PCoordinator : IDisposable
                     break;
                 }
 
-                uint curSeq = WindowsClipboardHelper.GetSequenceNumber();
-                if (curSeq == lastSeq) continue;
-                lastSeq = curSeq;
-
-                long writtenSeq = Volatile.Read(ref _lastHostWrittenClipboardSeq);
-                if (writtenSeq >= 0 && curSeq == (uint)writtenSeq) continue;
-
-                if (_hostViewOnlySession) continue;
-
-                if (channel.PublishWindowsFileClipboard()) continue;
-
-                if (!_hostRemoteSharedClipboardEnabled) continue;
-
-                try
-                {
-                    await Task.Delay(40, ct);
-                }
-                catch (OperationCanceledException)
-                {
-                    break;
-                }
-
-                long maxClipBytes = (long)Math.Clamp(_hostRemoteMaxClipboardMb, 1, 64) * 1024 * 1024;
-
-                if (WindowsClipboardHelper.HasUnicodeText() &&
-                    WindowsClipboardHelper.TryReadText(out string text) &&
-                    text.Length > 0)
-                {
-                    byte[] hash = SHA256.HashData(Encoding.UTF8.GetBytes(text));
-                    if (_lastHostSyncedClipboardHash != null &&
-                        hash.AsSpan().SequenceEqual(_lastHostSyncedClipboardHash))
-                    {
-                        continue;
-                    }
-
-                    _lastHostSyncedClipboardHash = hash;
-                    channel.SendClipboardText(text, maxClipBytes);
-                    continue;
-                }
-
-                if (WindowsClipboardHelper.HasDibImage() &&
-                    WindowsClipboardHelper.TryReadDib(64 * 1024 * 1024, out byte[] dibBytes))
-                {
-                    byte[] hash = SHA256.HashData(dibBytes);
-                    if (_lastHostSyncedClipboardHash != null &&
-                        hash.AsSpan().SequenceEqual(_lastHostSyncedClipboardHash))
-                    {
-                        continue;
-                    }
-
-                    _lastHostSyncedClipboardHash = hash;
-                    channel.SendClipboardImageDib(dibBytes, maxClipBytes);
-                }
+                clipboard?.Check();
             }
         }, ct);
     }
@@ -2068,6 +2021,7 @@ public sealed partial class P2PCoordinator : IDisposable
         }
 
         StopHostClipboardWatcher();
+        Interlocked.Exchange(ref _hostClipboardSync, null)?.Stop();
         Interlocked.Exchange(ref _hostAuxChannel, null)?.Dispose();
 
         void ReleaseSessionResources()

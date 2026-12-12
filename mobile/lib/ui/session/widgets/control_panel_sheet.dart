@@ -7,7 +7,6 @@ import 'package:flutter/material.dart';
 import 'package:flutter/physics.dart';
 import 'package:flutter_miuix/miuix.dart';
 
-import 'package:osmium_mobile/core/constants/osmium_constants.dart';
 import 'package:osmium_mobile/core/constants/osmium_strings.dart';
 import 'package:osmium_mobile/core/i18n/osmium_l10n.dart';
 import 'package:osmium_mobile/core/models/host_status.dart';
@@ -364,15 +363,13 @@ class _ControlPanelSheetState extends State<ControlPanelSheet>
             _buildVolumeGroup(),
           ],
           SessionSectionTitle(context.l10n.controls),
-          if (Platform.isAndroid) ...[
-            SessionGroupButton(
-              icon: Icons.keyboard_alt_outlined,
-              label: context.l10n.floatingKeyboard,
-              onTap: () =>
-                  widget.onOpenKeyboard(KeyboardOverlayMode.floatingIme),
-            ),
-            const SizedBox(height: 12),
-          ],
+          SessionGroupButton(
+            icon: Icons.keyboard_alt_outlined,
+            label: context.l10n.floatingKeyboard,
+            onTap: () =>
+                widget.onOpenKeyboard(KeyboardOverlayMode.floatingIme),
+          ),
+          const SizedBox(height: 12),
           _buildKeyMappingCard(isZh),
           const SizedBox(height: 12),
           _buildControlModeCard(isZh),
@@ -751,6 +748,14 @@ class _ControlPanelSheetState extends State<ControlPanelSheet>
                     ),
                   ),
                   _panelDivider(),
+                  SessionToggleRow(
+                    label: context.l10n.precisionMouseAcceleration,
+                    value: s.precisionMouseAccelerationEnabled,
+                    onChanged: (v) => widget.onSettingsChanged(
+                      s.copyWith(precisionMouseAccelerationEnabled: v),
+                    ),
+                  ),
+                  _panelDivider(),
                   SessionSliderRow(
                     label: context.l10n.pointerSpeed,
                     valueText: '${s.cursorSensitivity.toStringAsFixed(2)}x',
@@ -777,9 +782,8 @@ class _ControlPanelSheetState extends State<ControlPanelSheet>
                         ),
                       ),
                     ),
-                  if (!Platform.isAndroid ||
-                      (ctrl.canChooseCursorSize &&
-                          s.cursorSizeMode == CursorSizeMode.controller))
+                  if (ctrl.canChooseCursorSize &&
+                      s.cursorSizeMode == CursorSizeMode.controller)
                     SessionSliderRow(
                       label: context.l10n.pointerSize,
                       valueText: '${(s.cursorScale * 100).round()}%',
@@ -809,6 +813,17 @@ class _ControlPanelSheetState extends State<ControlPanelSheet>
                       ),
                     ),
                 ],
+                _panelDivider(),
+                SessionSliderRow(
+                  label: context.l10n.externalScrollSensitivity,
+                  valueText: '${(s.externalScrollSensitivity * 100).round()}%',
+                  value: s.externalScrollSensitivity,
+                  min: OsmiumSettings.minExternalScrollSensitivity,
+                  max: OsmiumSettings.maxExternalScrollSensitivity,
+                  onChanged: (v) => widget.onSettingsChanged(
+                    s.copyWith(externalScrollSensitivity: v),
+                  ),
+                ),
                 _panelDivider(),
                 SessionSliderRow(
                   label: OsmiumStrings.lookSpeed,
@@ -862,16 +877,6 @@ class _ControlPanelSheetState extends State<ControlPanelSheet>
     final s = widget.settings;
     final ctrl = widget.controller;
     final displays = ctrl.hostStatus.displays;
-    const resolutions = [
-      (1280, 720, '720P'),
-      (1920, 1080, '1080P'),
-      (2560, 1440, '2K'),
-      (3840, 2160, '4K'),
-      (5120, 2880, '5K'),
-      (7680, 4320, '8K'),
-    ];
-    const fps = OsmiumConstants.fpsPresets;
-
     final applyVideo = widget.onSettingsChanged;
 
     return SessionGroup(
@@ -916,70 +921,43 @@ class _ControlPanelSheetState extends State<ControlPanelSheet>
             ),
           ),
         ),
-        if (Platform.isAndroid) ...[
-          if (widget.onChangeExtendedDisplayResolution case final change?) ...[
-            _LabeledRow(
-              label: context.l10n.extendedDisplayResolution,
-              child: TextButton(
-                onPressed: ctrl.phase == SessionPhase.streaming ? change : null,
-                child: Text(
-                  ctrl.phase == SessionPhase.streaming
-                      ? '${ctrl.hostStatus.nativeWidth}×${ctrl.hostStatus.nativeHeight}'
-                      : context.l10n.extendedDisplayChange,
-                ),
-              ),
-            ),
-            if (widget.onToggleExtendedDisplayOrientation case final rotate?)
-              _LabeledRow(
-                label: context.l10n.extDisplayOrientationLabel,
-                child: TextButton.icon(
-                  onPressed:
-                      ctrl.phase == SessionPhase.streaming ? rotate : null,
-                  icon: const Icon(Icons.screen_rotation_rounded, size: 16),
-                  label: Text(context.l10n.extDisplayRotate),
-                ),
-              ),
-          ] else ...[
-            _streamDisplayRow(
-              label: context.l10n.streamResolution,
-              options: s.streamResolutionOptions,
-              fixedLabel: streamResolutionLabel,
-              onSelect: (option) =>
-                  applyVideo(widget.settings.withStreamResolution(option)),
-            ),
-            _streamDisplayRow(
-              label: context.l10n.frameRate,
-              options: s.streamFrameRateOptions,
-              fixedLabel: streamFrameRateLabel,
-              onSelect: (option) =>
-                  applyVideo(widget.settings.withStreamFrameRate(option)),
-            ),
-          ],
-        ] else ...[
+        if (widget.onChangeExtendedDisplayResolution case final change?) ...[
           _LabeledRow(
-            label: context.l10n.streamResolution,
-            child: SessionSegmented(
-              mono: true,
-              labels: [for (final r in resolutions) r.$3],
-              selected: resolutions.indexWhere(
-                (r) => s.desiredWidth == r.$1 && s.desiredHeight == r.$2,
-              ),
-              onSelect: (i) => applyVideo(
-                s.copyWith(
-                  desiredWidth: resolutions[i].$1,
-                  desiredHeight: resolutions[i].$2,
-                ),
+            label: context.l10n.extendedDisplayResolution,
+            child: TextButton(
+              onPressed: ctrl.phase == SessionPhase.streaming ? change : null,
+              child: Text(
+                ctrl.phase == SessionPhase.streaming
+                    ? '${ctrl.hostStatus.nativeWidth}×${ctrl.hostStatus.nativeHeight}'
+                    : context.l10n.extendedDisplayChange,
               ),
             ),
           ),
-          _LabeledRow(
-            label: context.l10n.frameRate,
-            child: SessionSegmented(
-              mono: true,
-              labels: [for (final f in fps) '$f'],
-              selected: fps.indexOf(s.desiredFps),
-              onSelect: (i) => applyVideo(s.copyWith(desiredFps: fps[i])),
+          if (widget.onToggleExtendedDisplayOrientation case final rotate?)
+            _LabeledRow(
+              label: context.l10n.extDisplayOrientationLabel,
+              child: TextButton.icon(
+                onPressed:
+                    ctrl.phase == SessionPhase.streaming ? rotate : null,
+                icon: const Icon(Icons.screen_rotation_rounded, size: 16),
+                label: Text(context.l10n.extDisplayRotate),
+              ),
             ),
+        ]
+        else ...[
+          _streamDisplayRow(
+            label: context.l10n.streamResolution,
+            options: s.streamResolutionOptions,
+            fixedLabel: streamResolutionLabel,
+            onSelect: (option) =>
+                applyVideo(widget.settings.withStreamResolution(option)),
+          ),
+          _streamDisplayRow(
+            label: context.l10n.frameRate,
+            options: s.streamFrameRateOptions,
+            fixedLabel: streamFrameRateLabel,
+            onSelect: (option) =>
+                applyVideo(widget.settings.withStreamFrameRate(option)),
           ),
         ],
         _panelDivider(),
@@ -1185,7 +1163,8 @@ class _ControlPanelSheetState extends State<ControlPanelSheet>
             ),
           ),
           const SizedBox(height: 10),
-          if (Platform.isAndroid && ctrl.settings.connectionMode == RemoteConnectionMode.auto)
+          if (ctrl.engine.supportsDirectRecovery &&
+              ctrl.settings.connectionMode == RemoteConnectionMode.auto)
             ListenableBuilder(
               listenable: ctrl,
               builder: (context, _) => Padding(

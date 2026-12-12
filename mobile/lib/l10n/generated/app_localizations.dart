@@ -218,6 +218,8 @@ abstract class AppLocalizations {
   /// **'Show buttons'**
   String get showButtons;
 
+  String get hideButtons;
+
   /// No description provided for @gameMode.
   ///
   /// In en, this message translates to:
@@ -560,6 +562,8 @@ abstract class AppLocalizations {
   /// **'Combo'**
   String get comboKey;
 
+  String get touchComboHint;
+
   /// No description provided for @mouse.
   ///
   /// In en, this message translates to:
@@ -589,6 +593,12 @@ abstract class AppLocalizations {
   /// In en, this message translates to:
   /// **'Right button'**
   String get mouseRight;
+
+  String get touchWheelUp;
+
+  String get touchWheelDown;
+
+  String get touchToggleButtons;
 
   /// No description provided for @shortMouseLeft.
   ///
@@ -1309,6 +1319,7 @@ abstract class AppLocalizations {
   String get autoShowKeyboard;
   String get physicalKeyboardShortcuts;
   String get physicalKeyboardShortcutsHint;
+  String get iosPhysicalKeyboardShortcutsHint;
   String get physicalKeyboardShortcutsEnabled;
   String get physicalKeyboardAccessibilityUnavailable;
 
@@ -1323,6 +1334,8 @@ abstract class AppLocalizations {
   /// In en, this message translates to:
   /// **'External mouse sensitivity'**
   String get externalMouseSensitivity;
+
+  String get externalScrollSensitivity;
 
   /// No description provided for @ime.
   ///
@@ -1422,6 +1435,7 @@ abstract class AppLocalizations {
 
   String get androidHdrToneMapping;
   String get yuv420DecodeFallback;
+  String windowsFpsLimitNotice(int requested, int limit);
 
   /// No description provided for @unlock500MbpsCap.
   ///
@@ -2701,6 +2715,10 @@ abstract class AppLocalizations {
   /// **'Precision mouse'**
   String get precisionMouse;
 
+  String get precisionMouseAcceleration;
+
+  String get defaultPrecisionMouseAcceleration;
+
   /// No description provided for @precisionMagnifier.
   ///
   /// In en, this message translates to:
@@ -3431,16 +3449,8 @@ abstract class AppLocalizations {
   /// **'{seconds} s'**
   String durationSeconds(Object seconds);
 
-  /// No description provided for @nameChangeCooldownWait.
-  ///
-  /// In en, this message translates to:
-  /// **'Display name can be changed once an hour. Try again in {wait}.'**
   String nameChangeCooldownWait(Object wait);
 
-  /// No description provided for @avatarChangeCooldownWait.
-  ///
-  /// In en, this message translates to:
-  /// **'Avatar can be changed once an hour. Try again in {wait}.'**
   String avatarChangeCooldownWait(Object wait);
 
   /// No description provided for @emailChangeCooldownWait.
@@ -3485,17 +3495,9 @@ abstract class AppLocalizations {
   /// **'Daily sign-up limit reached'**
   String get dailySignUpLimitReached;
 
-  /// No description provided for @displayNameCanBeChangedOnceAnHourTryAgainLater.
-  ///
-  /// In en, this message translates to:
-  /// **'Display name can be changed once an hour. Try again later.'**
-  String get displayNameCanBeChangedOnceAnHourTryAgainLater;
+  String get displayNameChangeCooldown;
 
-  /// No description provided for @avatarCanBeChangedOnceAnHourTryAgainLater.
-  ///
-  /// In en, this message translates to:
-  /// **'Avatar can be changed once an hour. Try again later.'**
-  String get avatarCanBeChangedOnceAnHourTryAgainLater;
+  String get avatarChangeCooldown;
 
   /// No description provided for @emailCanBeChangedOnceEvery24HoursTryAgainLater.
   ///
@@ -4187,12 +4189,6 @@ abstract class AppLocalizations {
   /// **'Security check cancelled'**
   String get securityCheckCancelled;
 
-  /// No description provided for @remoteClipboardSynced.
-  ///
-  /// In en, this message translates to:
-  /// **'Remote clipboard synced'**
-  String get remoteClipboardSynced;
-
   /// No description provided for @theHostCouldnTToggleMutePleaseTryAgain.
   ///
   /// In en, this message translates to:
@@ -4264,12 +4260,6 @@ abstract class AppLocalizations {
   /// In en, this message translates to:
   /// **'Clipboard is empty'**
   String get clipboardIsEmpty;
-
-  /// No description provided for @sentToTheRemoteClipboard.
-  ///
-  /// In en, this message translates to:
-  /// **'Sent to the remote clipboard'**
-  String get sentToTheRemoteClipboard;
 
   /// No description provided for @theRemoteSessionEnded.
   ///
@@ -5142,6 +5132,69 @@ abstract class AppLocalizations {
   String get layoutWorkshopRemoveFromCloud;
   String get layoutWorkshopRemoveFromCloudHint;
   String get layoutWorkshopRemovedFromCloud;
+  String get clipboardInlineLimit;
+  String get clipboardInlineLimitDetails;
+  String clipboardSettingRange(int maximum);
+  String get clipboardSyncing;
+  String get clipboardSynced;
+  String get clipboardTooLargeToPaste;
+  String get clipboardTransferFailed;
+  String get clipboardTransferDisabled;
+  String get themeColor;
+  String get themeColorCustom;
+  String get themeColorReset;
+  String get themeColorHexHint;
+  String get themeColorInvalidHex;
+  String get themeColorPreview;
+  String get themeColorMint;
+  String get themeColorSkyBlue;
+  String get themeColorIndigo;
+  String get themeColorViolet;
+  String get themeColorSakura;
+  String get themeColorCoral;
+  String get themeColorAmber;
+  String get themeColorEmerald;
+  String get themeColorSlate;
+  String get cropAvatarTitle;
+  String get cropAvatarHint;
+  String get cropAvatarRotate;
+  String get cropAvatarReset;
+  String get cropAvatarCancel;
+  String get cropAvatarConfirm;
+
+  String get editDeviceAnnotations;
+
+  String get deviceNote;
+
+  String get deviceTagColor;
+
+  String get deviceAnnotationsSaveFailed;
+
+  String get deviceTagNone;
+
+  String get deviceTagBlue;
+
+  String get deviceTagGreen;
+
+  String get deviceTagOrange;
+
+  String get deviceTagRed;
+
+  String get deviceTagPurple;
+
+  String deviceNoteLimit(int limit);
+
+  String get messageCenter;
+
+  String get messageCenterUnread;
+
+  String get messageCenterEmpty;
+
+  String get messageCenterLoadFailed;
+
+  String get messageCenterMore;
+
+  String get messageCenterMarkAllRead;
 }
 
 class _AppLocalizationsDelegate

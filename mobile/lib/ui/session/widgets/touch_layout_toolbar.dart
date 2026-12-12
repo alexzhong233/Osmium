@@ -241,7 +241,7 @@ class _TouchLayoutToolbarState extends State<TouchLayoutToolbar> {
             }),
             onPanEnd: (_) => dock(),
             onPanCancel: dock,
-            child: const Icon(
+            child: Icon(
               Icons.tune_rounded,
               color: OsmiumColors.accentOnGlass,
               size: 22,
@@ -361,6 +361,7 @@ class _TouchLayoutToolbarState extends State<TouchLayoutToolbar> {
       return Center(child: Text(context.l10n.touchLayoutButtonLimit));
     }
     return TouchBindingPalette(
+      initialButton: selection,
       onSelected: (binding) {
         if (selection == null) {
           _add(binding);
@@ -410,13 +411,13 @@ class _TouchLayoutToolbarState extends State<TouchLayoutToolbar> {
             value: button.stickAsWheel,
             onChanged: (value) => _update(button.copyWith(stickAsWheel: value)),
           ),
-        ] else
+        ] else if (button.action.canHold)
           SessionToggleRow(
             label: l10n.touchLayoutToggle,
             value: button.toggle,
             onChanged: (value) => _update(button.copyWith(toggle: value)),
           ),
-        if (button.action != TouchButtonAction.joystick)
+        if (button.canAimDrag)
           SessionToggleRow(
             label: l10n.touchLayoutAimDrag,
             value: button.aimDrag,

@@ -480,6 +480,7 @@ public sealed partial class SettingsPage : Page
         HostRequireDriverConfirmSwitch.IsOn = s.HostRequireDriverConfirm;
         HostRequireDriverConfirmSwitch.IsEnabled = !locked && s.HostAllowRemoteDriverMgmt;
         HostAllowFileTransferSwitch.IsOn = s.HostAllowFileTransfer;
+        AllowStandaloneFileTransferSwitch.IsOn = s.StandaloneFileTransferEnabled;
         HostAllowQuickLaunchSwitch.IsOn = s.HostAllowQuickLaunch;
         HostAllowRemotePowerSwitch.IsOn = s.HostAllowRemotePower;
         HostNotifyOnConnectSwitch.IsOn = s.HostNotifyOnConnect;
@@ -545,11 +546,12 @@ public sealed partial class SettingsPage : Page
         BackgroundGamepadSwitch.IsOn = s.BackgroundGamepad;
         KeepAwakeSwitch.IsOn = s.KeepAwake;
         CloseToTraySwitch.IsOn = s.CloseToTray;
+        ConfirmRemoteWindowCloseSwitch.IsOn = s.ConfirmRemoteWindowClose;
         HideToTrayOnMinimizeSwitch.IsOn = s.HideToTrayOnMinimize;
         ShowLaunchAnimationSwitch.IsOn = s.ShowLaunchAnimation;
         SharedClipboardDefaultSwitch.IsOn = s.EnableSharedClipboard;
         SharedClipboardImagesSwitch.IsOn = s.SharedClipboardSyncImages;
-        SelectByTag(SharedClipboardMaxSizeCombo, Math.Clamp(s.SharedClipboardMaxSizeMb, 2, 32).ToString());
+        SharedClipboardMaxSizeBox.Value = Math.Clamp(s.SharedClipboardMaxSizeMb, 1, 64);
         FileTransferDefaultSwitch.IsOn = s.EnableFileTransfer;
         SelectByTag(FileTransferDirectionCombo, ((int)s.FileTransferDirection).ToString());
         ShowSidebarDevicesSwitch.IsOn = s.ShowSameAccountDevicesInSidebar;
@@ -591,6 +593,7 @@ public sealed partial class SettingsPage : Page
         RowKeepAwake.Title = LocalizationService.GetString("Set_KeepAwake");
         RowKeepAwake.Description = LocalizationService.GetString("Set_KeepAwakeDesc");
         RowCloseToTray.Title = LocalizationService.GetString("Set_CloseToTray");
+        RowConfirmRemoteWindowClose.Title = LocalizationService.GetString("Set_ConfirmRemoteWindowClose");
         RowHideToTrayOnMinimize.Title = LocalizationService.GetString("Set_HideToTrayOnMinimize");
         RowShowLaunchAnimation.Title = LocalizationService.GetString("Set_ShowLaunchAnimation");
         AutomationProperties.SetName(ShowLaunchAnimationSwitch, RowShowLaunchAnimation.Title);
@@ -605,8 +608,8 @@ public sealed partial class SettingsPage : Page
         RowSharedClipboardImages.Title = LocalizationService.GetString("Set_SharedClipboardImages");
         RowSharedClipboardImages.Description = LocalizationService.GetString("Set_SharedClipboardImagesDesc");
         RowSharedClipboardMaxSize.Title = LocalizationService.GetString("Set_SharedClipboardMaxSize");
-        foreach (ComboBoxItem item in SharedClipboardMaxSizeCombo.Items)
-            item.Content = LocalizationService.Format("Settings_MegabytesFmt", item.Tag);
+        RowSharedClipboardMaxSize.Description = LocalizationService.GetString("Set_SharedClipboardMaxSizeDesc");
+        AutomationProperties.SetName(SharedClipboardMaxSizeBox, RowSharedClipboardMaxSize.Title);
         RowFileTransferDefault.Title = LocalizationService.GetString("Set_FileTransferDefault");
         RowFileTransferDefault.Description = LocalizationService.GetString("Set_FileTransferDefaultDesc");
         RowFileTransferDirection.Title = LocalizationService.GetString("Set_FileTransferDirection");
@@ -696,6 +699,9 @@ public sealed partial class SettingsPage : Page
         RowHostAllowVirtualKeyboard.Description = LocalizationService.GetString("Host_RowAllowVirtualKeyboardDesc");
         RowHostRequireDriverConfirm.Title = LocalizationService.GetString("Host_RowRequireDriverConfirm");
         RowHostRequireDriverConfirm.Description = LocalizationService.GetString("Host_RowRequireDriverConfirmDesc");
+        SecStandaloneFileTransferTitle.Text = LocalizationService.GetString("FileTransfer_Title");
+        RowAllowStandaloneFileTransfer.Title = LocalizationService.GetString("Host_StandaloneFileTransfer");
+        RowAllowStandaloneFileTransfer.Description = LocalizationService.GetString("Host_StandaloneFileTransferDescription");
         RowHostAllowFileTransfer.Title = LocalizationService.GetString("Host_RowAllowFileTransfer");
         RowHostAllowFileTransfer.Description = LocalizationService.GetString("Host_RowAllowFileTransferDesc");
         RowHostAllowQuickLaunch.Title = LocalizationService.GetString("Host_RowAllowQuickLaunch");
@@ -857,7 +863,9 @@ public sealed partial class SettingsPage : Page
         AboutPlatformWindowsText.Text = LocalizationService.GetString("About_PlatformWindows");
         AboutPlatformAndroidText.Text = LocalizationService.GetString("About_PlatformAndroid");
         AboutPlatformMacText.Text = LocalizationService.GetString("About_PlatformMac");
-        AboutPlatformIosText.Text = LocalizationService.GetString("About_PlatformIos");
+        var iosLabel = LocalizationService.GetString("About_PlatformIos");
+        Microsoft.UI.Xaml.Automation.AutomationProperties.SetName(AboutPlatformIosLogo, iosLabel);
+        ToolTipService.SetToolTip(AboutPlatformIosLogo, iosLabel);
         AboutFooterCopyrightText.Text = LocalizationService.GetString("About_Copyright");
         AboutVersionText.Text = LocalizationService.Format("About_VersionFmt", AppVersionInfo.Current);
         RowAboutVersion.Title = LocalizationService.GetString("About_RowVersion");
@@ -972,6 +980,14 @@ public sealed partial class SettingsPage : Page
         if (_loading || App.Engine.Coordinator.IsHostStreaming) return;
         App.Engine.SettingsService.Identity.FixedAccessCode = FixedCodeBox.Password.Trim();
         App.Engine.SettingsService.SaveIdentity();
+    }
+
+    private async void StandaloneFileTransfer_Toggled(object sender, RoutedEventArgs e)
+    {
+        if (_loading) return;
+        App.Engine.SettingsService.Settings.StandaloneFileTransferEnabled = AllowStandaloneFileTransferSwitch.IsOn;
+        App.Engine.SettingsService.SaveSettings();
+        await App.Engine.SyncSignalingStatusAsync();
     }
 
     private void HostPermissionSwitch_Toggled(object sender, RoutedEventArgs e)

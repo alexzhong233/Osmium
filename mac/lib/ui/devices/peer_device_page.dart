@@ -3,6 +3,7 @@ import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:macos_ui/macos_ui.dart';
 
+import '../theme/osmium_typography.dart';
 import '../../core/models/account_models.dart';
 import '../../core/models/device_identity.dart';
 import '../../services/session/remote_session_controller.dart';
@@ -13,6 +14,7 @@ import '../widgets/osmium_card.dart';
 import '../widgets/osmium_dialogs.dart';
 import '../widgets/osmium_page.dart';
 import 'device_hero.dart';
+import 'device_annotations.dart';
 
 /// Mirrors the Windows PeerDevicePage: header, active-session banner,
 /// wallpaper hero with action dock, and the OS / IP / last-active strip.
@@ -155,6 +157,15 @@ class _PeerDevicePageState extends ConsumerState<PeerDevicePage> {
         viewOnly: viewOnly,
       ),
     );
+    Future<void> openFiles() => ShellScope.of(context).openSession(
+      SessionConnectRequest(
+        targetDeviceId: deviceId,
+        targetDeviceName: d.displayName,
+        targetOsVersion: d.osVersion,
+        sameAccount: true,
+        fileTransferOnly: true,
+      ),
+    );
     final remoteControl = DockAction(
       CupertinoIcons.desktopcomputer,
       '远程控制',
@@ -175,17 +186,6 @@ class _PeerDevicePageState extends ConsumerState<PeerDevicePage> {
         ),
       );
     }
-    Future<void> disconnect() async {
-      app.forceDisconnectDevice(deviceId);
-      await app.refreshAccountDevices();
-    }
-
-    Future<void> blacklist() async {
-      if (selfController) return;
-      app.signaling.sendBlacklistUser(deviceId);
-      await app.refreshAccountDevices();
-    }
-
     Future<void> rename() async {
       final name = await showOsmiumTextInput(
         context,
@@ -231,23 +231,23 @@ class _PeerDevicePageState extends ConsumerState<PeerDevicePage> {
           controlled: controlled,
           menu: [
             MacosPulldownMenuItem(
-              title: Text(remoteControl.label),
+              title: OsmiumText(remoteControl.label),
               enabled: canConnect,
               onTap: remoteControl.onPressed,
             ),
             MacosPulldownMenuItem(
-              title: const Text('仅观看'),
+              title: const OsmiumText('仅观看'),
               enabled: canConnect,
               onTap: () => connect(true),
             ),
             if (canConnectAsExtDisplay)
               MacosPulldownMenuItem(
-                title: const Text('作为扩展显示器'),
+                title: const OsmiumText('作为扩展显示器'),
                 onTap: connectAsExtendedDisplay,
               ),
             if (canInviteExtClient && (extDisplayActive || d.isOnline))
               MacosPulldownMenuItem(
-                title: Text(extDisplayActive ? '断开扩展屏' : '作为本机扩展屏'),
+                title: OsmiumText(extDisplayActive ? '断开扩展屏' : '作为本机扩展屏'),
                 enabled: extDisplayActive ||
                     (app.host.isVirtualDisplaySupported &&
                         !_invitingExtDisplay),
@@ -257,65 +257,28 @@ class _PeerDevicePageState extends ConsumerState<PeerDevicePage> {
               ),
             if (canUpdate)
               MacosPulldownMenuItem(
-                title: const Text('远程更新'),
+                title: const OsmiumText('远程更新'),
                 enabled: !_requestingRemoteUpdate,
                 onTap: () => _remoteUpdate(app, d),
               ),
             const MacosPulldownMenuDivider(),
             MacosPulldownMenuItem(
-              title: const Text('重命名设备'),
+              title: const OsmiumText('重命名设备'),
               enabled: !hostStreaming,
               onTap: rename,
             ),
-            MacosPulldownMenuItem(title: const Text('复制识别码'), onTap: copyId),
             MacosPulldownMenuItem(
-              title: const Text('刷新'),
+              title: const OsmiumText('备注和颜色标签'),
+              enabled: !hostStreaming && app.account?.locked == false,
+              onTap: () => editDeviceAnnotations(context, app, d),
+            ),
+            MacosPulldownMenuItem(title: const OsmiumText('复制识别码'), onTap: copyId),
+            MacosPulldownMenuItem(
+              title: const OsmiumText('刷新'),
               onTap: app.refreshAccountDevices,
             ),
           ],
         ),
-        if (title != null)
-          OsmiumCard(
-            padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 12),
-            child: Row(
-              spacing: 8,
-              children: [
-                Expanded(
-                  child: Column(
-                    crossAxisAlignment: CrossAxisAlignment.start,
-                    spacing: 2,
-                    children: [
-                      Text(
-                        title,
-                        maxLines: 1,
-                        overflow: TextOverflow.ellipsis,
-                        style: const TextStyle(fontWeight: FontWeight.w600),
-                      ),
-                      if (d.controllerDeviceId?.isNotEmpty == true)
-                        Text(
-                          DeviceIdentity.formatDeviceId(d.controllerDeviceId!),
-                          style: TextStyle(
-                            fontSize: 13,
-                            color: OsmiumMacTheme.secondaryText(context),
-                          ),
-                        ),
-                    ],
-                  ),
-                ),
-                OsmiumButton(
-                  secondary: true,
-                  onPressed: disconnect,
-                  child: const Text('立即断开'),
-                ),
-                if (!selfController)
-                  OsmiumButton(
-                    secondary: true,
-                    onPressed: blacklist,
-                    child: const Text('拉黑控制方'),
-                  ),
-              ],
-            ),
-          ),
         DeviceHero(
           wallpaper: app.wallpaperPathFor(deviceId),
           wallpaperAction: DockAction(
@@ -329,6 +292,12 @@ class _PeerDevicePageState extends ConsumerState<PeerDevicePage> {
               : null,
           actions: [
             remoteControl,
+            if (app.isLoggedIn)
+              DockAction(
+                CupertinoIcons.folder,
+                '文件传输',
+                d.isOnline ? openFiles : null,
+              ),
             DockAction(
               CupertinoIcons.eye,
               '仅观看',
@@ -381,37 +350,28 @@ class _PeerDevicePageState extends ConsumerState<PeerDevicePage> {
                 danger: true,
               ),
             ],
-            DockAction(
-              CupertinoIcons.xmark_circle,
-              '立即断开',
-              controlled ? disconnect : null,
-            ),
-            if (!(controlled && selfController))
-              DockAction(
-                CupertinoIcons.nosign,
-                '拉黑控制方',
-                controlled ? blacklist : null,
-              ),
           ],
           more: [
             MacosPulldownMenuItem(
-              title: const Text('重命名设备'),
+              title: const OsmiumText('重命名设备'),
               enabled: !hostStreaming,
               onTap: rename,
             ),
-            MacosPulldownMenuItem(title: const Text('复制识别码'), onTap: copyId),
+            MacosPulldownMenuItem(title: const OsmiumText('复制识别码'), onTap: copyId),
             MacosPulldownMenuItem(
-              title: const Text('刷新'),
+              title: const OsmiumText('刷新'),
               onTap: app.refreshAccountDevices,
             ),
             const MacosPulldownMenuDivider(),
             MacosPulldownMenuItem(
-              title: const Text('已登录设备'),
+              title: const OsmiumText('已登录设备'),
               onTap: () =>
                   ShellScope.of(context).navigate(ShellDestination.account),
             ),
           ],
         ),
+        if (d.note case final note? when note.isNotEmpty)
+          OsmiumText(note, style: TextStyle(color: OsmiumMacTheme.secondaryText(context))),
         OsmiumCard(
           child: Row(
             children: [
@@ -450,14 +410,14 @@ class _Meta extends StatelessWidget {
         crossAxisAlignment: CrossAxisAlignment.start,
         spacing: 4,
         children: [
-          Text(
+          OsmiumText(
             label,
             style: TextStyle(
               fontSize: 12,
               color: OsmiumMacTheme.secondaryText(context),
             ),
           ),
-          Text(
+          OsmiumText(
             value,
             maxLines: 1,
             overflow: TextOverflow.ellipsis,

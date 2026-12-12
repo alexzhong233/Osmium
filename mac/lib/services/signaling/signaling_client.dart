@@ -53,40 +53,6 @@ class ConnectChallengeEvent {
   final int stunPort;
 }
 
-class ServerAnnouncement {
-  const ServerAnnouncement({
-    required this.id,
-    required this.title,
-    required this.content,
-    required this.important,
-    required this.closeDelaySec,
-    this.createdAt = 0,
-    this.updatedAt = 0,
-  });
-
-  final String id;
-  final String title;
-  final String content;
-  final bool important;
-  final int closeDelaySec;
-  final int createdAt;
-  final int updatedAt;
-
-  factory ServerAnnouncement.fromJson(Map<String, dynamic> json) {
-    final important = json['important'] == true;
-    final rawDelay = (json['closeDelaySec'] as num?)?.toInt() ?? 0;
-    return ServerAnnouncement(
-      id: (json['id'] ?? '').toString(),
-      title: (json['title'] ?? '').toString(),
-      content: (json['content'] ?? '').toString(),
-      important: important,
-      closeDelaySec: important ? rawDelay.clamp(1, 60) : 0,
-      createdAt: (json['createdAt'] as num?)?.toInt() ?? 0,
-      updatedAt: (json['updatedAt'] as num?)?.toInt() ?? 0,
-    );
-  }
-}
-
 class BridgeReadyEvent {
   const BridgeReadyEvent({
     required this.sessionId,
@@ -305,6 +271,16 @@ class QuickLaunchStartResponseEvent {
   final int pid;
 }
 
+// The existing signaling protocol forwards the peer profile and challenge.
+const fileWorkspacePurpose = 'file-workspace-v1';
+const fileWorkspaceChallengePrefix = '$fileWorkspacePurpose:';
+const fileWorkspaceP2pFailure = '无法建立 P2P 直连。文件传输仅支持 P2P。';
+
+bool isFileWorkspaceRequest(Map<String, dynamic> message) {
+  final profile = message['requestedProfile'];
+  return profile is Map && profile['purpose'] == fileWorkspacePurpose;
+}
+
 class IncomingConnectEvent {
   IncomingConnectEvent(Map<String, dynamic> json)
     : sessionId = (json['sessionId'] as String? ?? '').toUpperCase(),
@@ -319,7 +295,9 @@ class IncomingConnectEvent {
       observedClientIp = json['observedClientIp'] as String? ?? '',
       sameAccountVerified = json['sameAccountVerified'] == true,
       clientPublicKey = json['clientPublicKey'] as String? ?? '',
-      encrypted = json['enableEncryption'] != false,
+      fileTransferOnly = isFileWorkspaceRequest(json),
+      encrypted = isFileWorkspaceRequest(json)
+          ? json['enableEncryption'] == true : json['enableEncryption'] != false,
       encryptionRequired = json['encryptionRequired'] == true,
       sameAccountSecret = json['sameAccountVerified'] == true
           ? json['sameAccountAuthSecret'] as String?
@@ -340,6 +318,7 @@ class IncomingConnectEvent {
   final String observedClientIp;
   final bool encryptionRequired;
   final bool encrypted, viewOnly, webRtc, sameAccountVerified;
+  final bool fileTransferOnly;
   final bool relayOnly;
   final bool extendedDisplay;
   final ExtendedDisplaySpec? extendedDisplaySpec;
@@ -349,6 +328,47 @@ class IncomingConnectEvent {
 }
 
 class SignalingClient {
+  SignalingClient() : _windowSend = null, _windowEnsure = null;
+
+  /// A macOS session window uses the main window's registered socket.
+  SignalingClient.sessionWindow({
+    required bool Function(Map<String, dynamic>) send,
+    required Future<bool> Function(Duration) ensureConnected,
+  }) : _windowSend = send, _windowEnsure = ensureConnected;
+
+  final bool Function(Map<String, dynamic>)? _windowSend;
+  final Future<bool> Function(Duration)? _windowEnsure;
+  bool Function(String sessionId, String message)? forwardSessionWindowMessage;
+  bool Function(String sessionId, String message)? forwardFileWindowMessage;
+
+  Map<String, Object> get sessionWindowState => {
+    'state': _state.index,
+    'deviceName': _deviceName,
+    'serverUrl': _serverUrl,
+    'encryptionRequired': encryptionRequired,
+    'accountAuthenticated': isAccountAuthenticated,
+    'stunHost': advertisedStunHost,
+    'stunPort': advertisedStunPort,
+  };
+
+  void updateSessionWindowState(Map<String, dynamic> state) {
+    _serverUrl = state['serverUrl'] as String;
+    _deviceName = state['deviceName'] as String;
+    encryptionRequired = state['encryptionRequired'] as bool;
+    advertisedStunHost = state['stunHost'] as String;
+    advertisedStunPort = state['stunPort'] as int;
+    final connection = SignalingConnectionState.values[state['state'] as int];
+    _registered = connection == SignalingConnectionState.connected;
+    final authenticated = state['accountAuthenticated'] == true;
+    if (_accountAuthenticated != authenticated) {
+      _accountAuthenticated = authenticated;
+      _accountAuthCtrl.add(authenticated);
+    }
+    _setState(connection);
+  }
+
+  void receiveSessionWindowMessage(String message) => _onMessage(message);
+
   static const _relayTransportCaps = [
     'kcp-v1',
     'community-relay-v2',
@@ -439,8 +459,7 @@ class SignalingClient {
   final _challengeCtrl = StreamController<ConnectChallengeEvent>.broadcast();
   final _authVerifiedCtrl = StreamController<String>.broadcast();
   final _bridgeReadyCtrl = StreamController<BridgeReadyEvent>.broadcast();
-  final _announcementsCtrl =
-      StreamController<List<ServerAnnouncement>>.broadcast();
+  final _messageCenterChanges = StreamController<void>.broadcast();
   final _relayBitrateCtrl = StreamController<String>.broadcast();
   Stream<String> get relayBitrateStream => _relayBitrateCtrl.stream;
   bool _guestControllerPolicy = false;
@@ -492,8 +511,7 @@ class SignalingClient {
   Stream<ConnectChallengeEvent> get challengeStream => _challengeCtrl.stream;
   Stream<String> get authVerifiedStream => _authVerifiedCtrl.stream;
   Stream<BridgeReadyEvent> get bridgeReadyStream => _bridgeReadyCtrl.stream;
-  Stream<List<ServerAnnouncement>> get announcementsStream =>
-      _announcementsCtrl.stream;
+  Stream<void> get messageCenterChanges => _messageCenterChanges.stream;
   Stream<RelayFallbackEvent> get relayFallbackStream =>
       _relayFallbackCtrl.stream;
   Stream<ConnectRejectEvent> get rejectStream => _rejectCtrl.stream;
@@ -715,6 +733,7 @@ class SignalingClient {
   Future<bool> ensureConnectedAndResponsive({
     Duration timeout = const Duration(seconds: 7),
   }) async {
+    if (_windowEnsure case final ensure?) return ensure(timeout);
     if (!_running) return false;
     final deadline = DateTime.now().add(timeout);
     final ws = _ws;
@@ -832,6 +851,7 @@ class SignalingClient {
     _allowRemote = enabled;
     _publishHostStatus();
   }
+
 
   void setHostAccountActions({
     required bool quickLaunch,
@@ -1107,6 +1127,7 @@ class SignalingClient {
   }
 
   bool sendJson(Map<String, dynamic> payload) {
+    if (_windowSend case final send?) return send(payload);
     final ws = _ws;
     if (ws == null || ws.readyState != WebSocket.open) return false;
     try {
@@ -1134,6 +1155,15 @@ class SignalingClient {
     }
 
     final type = (root['type'] ?? '').toString();
+    final sid = root['sessionId'];
+    if (sid is String &&
+        (forwardFileWindowMessage?.call(sid, raw) == true ||
+            forwardSessionWindowMessage?.call(sid, raw) == true) &&
+        type != 'session_end' &&
+        type != 'session_end_ack' &&
+        type != 'session_established') {
+      return;
+    }
     switch (type) {
       case 'pong':
         if (state == SignalingConnectionState.connected) _requestRelayPathProbe();
@@ -1144,16 +1174,8 @@ class SignalingClient {
         }
         break;
 
-      case 'announcement_push':
-        final rawList = root['announcements'];
-        if (rawList is List) {
-          final parsed = rawList
-              .whereType<Map<String, dynamic>>()
-              .map(ServerAnnouncement.fromJson)
-              .where((a) => a.id.isNotEmpty && a.title.isNotEmpty)
-              .toList();
-          if (parsed.isNotEmpty) _announcementsCtrl.add(parsed);
-        }
+      case 'message_center_changed':
+        _messageCenterChanges.add(null);
         break;
 
       case 'service_policy':
@@ -1574,8 +1596,14 @@ class SignalingClient {
     required bool viewOnly,
     bool relayOnly = false,
     bool extendedDisplay = false,
+    bool fileTransferOnly = false,
     Map<String, dynamic>? extendedDisplaySpec,
   }) {
+    if (fileTransferOnly &&
+        (!isAccountAuthenticated || relayOnly ||
+            !sameAccountConnect || !enableEncryption || viewOnly || extendedDisplay)) {
+      return false;
+    }
     final payload = <String, dynamic>{
       'type': 'connect_request',
       'sessionId': sessionId,
@@ -1583,6 +1611,7 @@ class SignalingClient {
       'clientName': _deviceName,
       'clientPublicKey': clientPublicKeyBase64,
       'boundAuth': true,
+      if (fileTransferOnly) 'requestedProfile': {'purpose': fileWorkspacePurpose},
       'enableEncryption': enableEncryption,
       if (relayOnly) 'relayOnly': true,
       'ltoken': ltoken.isNotEmpty ? ltoken : _ltoken,
@@ -1638,6 +1667,7 @@ class SignalingClient {
     required String authTagBase64,
     String? candidatesJson,
     String? audioCandidatesJson,
+    bool fileWorkspace = false,
   }) {
     final payload = <String, dynamic>{
       'type': 'connect_auth',
@@ -1656,7 +1686,7 @@ class SignalingClient {
       } catch (_) {}
       payload['candidates'] = parsed;
       payload['audioCandidates'] = parsedAudio;
-      payload['transportCaps'] = _relayTransportCaps;
+      payload['transportCaps'] = fileWorkspace ? const <String>[] : _relayTransportCaps;
     }
     return sendJson(payload);
   }
@@ -1666,6 +1696,7 @@ class SignalingClient {
     required String targetClientDeviceId,
     String? candidatesJson,
     String? audioCandidatesJson,
+    bool fileWorkspace = false,
     bool independentAudio = true,
   }) {
     final payload = <String, dynamic>{
@@ -1685,7 +1716,9 @@ class SignalingClient {
       } catch (_) {}
       payload['candidates'] = parsed;
       payload['audioCandidates'] = parsedAudio;
-      payload['transportCaps'] = [..._relayTransportCaps, if (independentAudio) 'audio-sep-v2'];
+      payload['transportCaps'] = fileWorkspace
+          ? const <String>[]
+          : [..._relayTransportCaps, if (independentAudio) 'audio-sep-v2'];
     }
     return sendJson(payload);
   }
@@ -1694,6 +1727,7 @@ class SignalingClient {
     required String sessionId,
     required String candidatesJson,
     String audioCandidatesJson = '[]',
+    bool fileWorkspace = false,
     bool independentAudio = true,
   }) {
     dynamic parsed = const <dynamic>[];
@@ -1709,7 +1743,9 @@ class SignalingClient {
       'sessionId': sessionId,
       'candidates': parsed,
       'audioCandidates': parsedAudio,
-      'transportCaps': [..._relayTransportCaps, if (independentAudio) 'audio-sep-v2'],
+      'transportCaps': fileWorkspace
+          ? const <String>[]
+          : [..._relayTransportCaps, if (independentAudio) 'audio-sep-v2'],
     });
   }
 
@@ -1927,6 +1963,10 @@ class SignalingClient {
 
   void sendSessionConfirm({required String sessionId}) {
     if (sessionId.isEmpty || _pendingSessionEnds.containsKey(sessionId)) return;
+    if (_windowSend != null) {
+      sendJson({'type': 'session_confirm', 'sessionId': sessionId});
+      return;
+    }
     _liveSessions[sessionId] = (_serverUrl, _deviceId);
     if (!_registered) return;
     sendJson({'type': 'session_confirm', 'sessionId': sessionId});
@@ -1941,6 +1981,10 @@ class SignalingClient {
   }) {
     if (sessionId.isEmpty) return;
     _releaseRelayChannel(sessionId);
+    if (_windowSend != null) {
+      sendJson({'type': 'session_end', 'sessionId': sessionId, 'reason': reason, 'failed': failed});
+      return;
+    }
     _liveSessions.remove(sessionId);
     if (_pendingSessionEnds.length >= 128 &&
         !_pendingSessionEnds.containsKey(sessionId)) {
@@ -2080,7 +2124,7 @@ class SignalingClient {
     _challengeCtrl.close();
     _authVerifiedCtrl.close();
     _bridgeReadyCtrl.close();
-    _announcementsCtrl.close();
+    _messageCenterChanges.close();
     _relayFallbackCtrl.close();
     _relayQueueCtrl.close();
     _relayBitrateCtrl.close();

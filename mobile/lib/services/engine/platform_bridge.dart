@@ -42,6 +42,12 @@ sealed class NativeInputEvent {
   const NativeInputEvent();
 }
 
+class NativeRemoteDisconnectRequestedEvent extends NativeInputEvent {
+  const NativeRemoteDisconnectRequestedEvent(this.sessionId);
+
+  final String sessionId;
+}
+
 class NativeSurfaceChangedEvent extends NativeInputEvent {
   const NativeSurfaceChangedEvent(this.surfaceHandleId);
   final int surfaceHandleId;
@@ -66,8 +72,8 @@ class NativePointerButtonEvent extends NativeInputEvent {
 
 class NativePointerWheelEvent extends NativeInputEvent {
   const NativePointerWheelEvent(this.dx, this.dy);
-  final int dx;
-  final int dy;
+  final double dx;
+  final double dy;
 }
 
 class NativePhysicalKeyEvent extends NativeInputEvent {
@@ -81,6 +87,19 @@ class NativePhysicalKeyEvent extends NativeInputEvent {
   final int deviceId;
   final int scanCode;
   final int keyCode;
+  final bool isDown;
+}
+
+class NativeKeyboardCaptureEvent extends NativeInputEvent {
+  const NativeKeyboardCaptureEvent(this.active);
+
+  final bool active;
+}
+
+class NativePhysicalHidKeyEvent extends NativeInputEvent {
+  const NativePhysicalHidKeyEvent(this.usage, this.isDown);
+
+  final int usage;
   final bool isDown;
 }
 
@@ -110,6 +129,11 @@ class NativeGamepadEvent extends NativeInputEvent {
 
 class PlatformBridge {
   static const _methodChannel = MethodChannel('com.osmium.mobile/native');
+
+  Future<void> postMessageNotification(int id, String title, String preview, String channelName) =>
+      _methodChannel.invokeMethod<void>('postMessageNotification', {
+        'id': id, 'title': title, 'preview': preview, 'channelName': channelName,
+      });
   static const _eventChannel = EventChannel('com.osmium.mobile/input_events');
   static const _deepLinkChannel = EventChannel('com.osmium.mobile/deep_links');
   static bool get _hasMobileBridge => Platform.isAndroid || Platform.isIOS;
@@ -123,6 +147,20 @@ class PlatformBridge {
       await _methodChannel.invokeMethod<bool>('setConnectionPresence', {
         'enabled': enabled,
         'sessionActive': sessionActive,
+      });
+    } on PlatformException {
+      return;
+    } on MissingPluginException {
+      return;
+    }
+  }
+
+  Future<void> setRemotePlayback(String sessionId, {required bool active}) async {
+    if (!Platform.isAndroid || sessionId.isEmpty) return;
+    try {
+      await _methodChannel.invokeMethod<void>('setRemotePlayback', {
+        'sessionId': sessionId,
+        'active': active,
       });
     } on PlatformException {
       return;
@@ -153,6 +191,69 @@ class PlatformBridge {
     } on MissingPluginException {
       return;
     }
+  }
+
+  Future<void> cancelPendingClipboardWrite() async {
+    if (!_hasMobileBridge) return;
+    try {
+      await _methodChannel.invokeMethod<void>('cancelPendingClipboardWrite');
+    } on Exception {
+      return;
+    }
+  }
+
+  Future<int?> clipboardRevision() async {
+    if (!_hasMobileBridge) return null;
+    return _methodChannel.invokeMethod<int>('clipboardRevision');
+  }
+
+  Future<Map<String, Object?>?> readLocalClipboardContent({
+    required int maxBytes,
+  }) async {
+    if (!_hasMobileBridge) return null;
+    return _methodChannel.invokeMapMethod<String, Object?>(
+      'readLocalClipboardContent',
+      {'maxBytes': maxBytes},
+    );
+  }
+
+  Future<void> clipboardSourceConnected(Uint8List sourceUuid) =>
+      _notifyClipboardSource('clipboardSourceConnected', sourceUuid);
+
+  Future<void> clearSessionClipboard(Uint8List sourceUuid) =>
+      _notifyClipboardSource('clearSessionClipboard', sourceUuid);
+
+  Future<void> _notifyClipboardSource(
+    String method,
+    Uint8List sourceUuid,
+  ) async {
+    if (!_hasMobileBridge) return;
+    try {
+      await _methodChannel.invokeMethod<void>(method, {
+        'sourceUuid': sourceUuid,
+      });
+    } on Exception {
+      return;
+    }
+  }
+
+  Future<bool> writeRemoteClipboardContent({
+    required Map<String, Uint8List> formats,
+    required Uint8List stamp,
+    required int expectedRevision,
+    required int maxBytes,
+  }) async {
+    if (!_hasMobileBridge) return false;
+    return await _methodChannel.invokeMethod<bool>(
+          'writeRemoteClipboardContent',
+          {
+            'formats': formats,
+            'stamp': stamp,
+            'expectedRevision': expectedRevision,
+            'maxBytes': maxBytes,
+          },
+        ) ??
+        false;
   }
 
   Stream<NativeInputEvent>? _events;
@@ -214,7 +315,7 @@ class PlatformBridge {
   }
 
   Future<({String version, String gitCommitHash})?> getAppBuildInfo() async {
-    if (!Platform.isAndroid) return null;
+    if (!_hasMobileBridge) return null;
     try {
       final info = await _methodChannel.invokeMapMethod<String, String>(
         'getAppBuildInfo',
@@ -239,7 +340,7 @@ class PlatformBridge {
   }
 
   Future<({int width, int height})?> getDisplayPixelSize() async {
-    if (!Platform.isAndroid) return null;
+    if (!_hasMobileBridge) return null;
     try {
       final size = await _methodChannel.invokeMapMethod<String, int>(
         'getDisplayPixelSize',
@@ -252,7 +353,7 @@ class PlatformBridge {
   }
 
   Future<NativeDisplayMetrics?> getDisplayMetrics() async {
-    if (!Platform.isAndroid) return null;
+    if (!_hasMobileBridge) return null;
     try {
       final res = await _methodChannel.invokeMapMethod<String, dynamic>(
         'getDisplayMetrics',
@@ -311,6 +412,11 @@ class PlatformBridge {
     if (raw is! Map) return null;
     final kind = raw['kind']?.toString() ?? '';
     switch (kind) {
+      case 'remote_disconnect_requested':
+        final sessionId = raw['sessionId'];
+        return sessionId is String && sessionId.isNotEmpty
+            ? NativeRemoteDisconnectRequestedEvent(sessionId)
+            : null;
       case 'surface_changed':
         return NativeSurfaceChangedEvent(
           (raw['surfaceHandleId'] as num?)?.toInt() ?? 0,
@@ -329,9 +435,18 @@ class PlatformBridge {
         );
       case 'pointer_wheel':
         return NativePointerWheelEvent(
-          (raw['dx'] as num?)?.toInt() ?? 0,
-          (raw['dy'] as num?)?.toInt() ?? 0,
+          (raw['dx'] as num?)?.toDouble() ?? 0,
+          (raw['dy'] as num?)?.toDouble() ?? 0,
         );
+      case 'keyboard_capture':
+        return NativeKeyboardCaptureEvent(raw['active'] == true);
+      case 'physical_hid_key':
+        final usage = raw['usage'];
+        final isDown = raw['isDown'];
+        if (usage is! int || usage <= 0 || usage > 0xffff || isDown is! bool) {
+          return null;
+        }
+        return NativePhysicalHidKeyEvent(usage, isDown);
       case 'physical_key':
         final deviceId = raw['deviceId'];
         final scanCode = raw['scanCode'];
@@ -441,12 +556,14 @@ class PlatformBridge {
   }
 
   Future<void> setPhysicalKeyboardCapture({
+    required bool enabled,
     required List<int> scanCodes,
     required List<int> keyCodes,
   }) async {
-    if (!Platform.isAndroid) return;
+    if (!_hasMobileBridge) return;
     try {
       await _methodChannel.invokeMethod<void>('setPhysicalKeyboardCapture', {
+        'enabled': enabled,
         'scanCodes': scanCodes,
         'keyCodes': keyCodes,
       });

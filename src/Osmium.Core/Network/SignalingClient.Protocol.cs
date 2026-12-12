@@ -104,19 +104,9 @@ public sealed partial class SignalingClient : IDisposable
                     if (State == SignalingConnectionState.Connected) RequestRelayPathProbe();
                     break;
                 }
-                case "announcement_push":
-                {
-                    if (root.TryGetProperty("announcements", out var annEl) && annEl.ValueKind == JsonValueKind.Array)
-                    {
-                        var list = annEl.Deserialize<List<ServerAnnouncement>>(JsonOpts) ?? [];
-                        if (list.Count > 0)
-                        {
-                            AnnouncementsPushed?.Invoke(list);
-                        }
-                    }
-
+                case "message_center_changed":
+                    MessageCenterChanged?.Invoke();
                     break;
-                }
                 case "service_policy":
                     SetGuestControllerPolicy(root.TryGetProperty("guestControllerEnabled", out var guestEnabled) &&
                                              guestEnabled.ValueKind == JsonValueKind.True);
@@ -587,6 +577,7 @@ public sealed partial class SignalingClient : IDisposable
                             sas.ValueKind == JsonValueKind.String
                                 ? sas.GetString()
                                 : null,
+                        FileTransferOnly = FileWorkspaceSignaling.IsRequested(root),
                         ViewOnlyRequested = root.TryGetProperty("viewOnlyRequested", out var vor) &&
                                             vor.ValueKind == JsonValueKind.True,
                         WebRtcRequested = root.TryGetProperty("webrtcRequested", out var wr) &&

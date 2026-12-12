@@ -326,25 +326,10 @@ public sealed partial class MainWindow : Window
         }
     }
 
-    private static int GetNavPageIndex(string tag) => tag switch
-    {
-        "DeviceOverview" => 0,
-        var t when t.StartsWith("PeerDevice:", StringComparison.Ordinal) => 1,
-        "RemoteConnect" => 2,
-        "QuickLaunch" => 3,
-        "GamepadMapper" => 4,
-        "PortMapping" => 5,
-        "LanDevices" => 6,
-        var t when t.StartsWith("LanDevice:", StringComparison.Ordinal) => 7,
-        "Account" => 8,
-        "Settings" => 9,
-        _ => -1
-    };
-
     private void NavView_SelectionChanged(NavigationView sender, NavigationViewSelectionChangedEventArgs args)
     {
         var selectedContainer = args.SelectedItemContainer ?? args.SelectedItem as NavigationViewItemBase;
-        if (selectedContainer?.Tag is not string tag) return;
+        if (selectedContainer is not { Tag: string tag }) return;
 
         Type? pageType = tag switch
         {
@@ -356,6 +341,7 @@ public sealed partial class MainWindow : Window
             "PortMapping" => typeof(PortMappingPage),
             "LanDevices" => typeof(LanDevicesPage),
             var t when t.StartsWith("LanDevice:", StringComparison.Ordinal) => typeof(LanDevicesPage),
+            "MessageCenter" => typeof(MessageCenterPage),
             "Account" => typeof(AccountPage),
             "Settings" => typeof(SettingsPage),
             _ => null
@@ -382,65 +368,7 @@ public sealed partial class MainWindow : Window
             parameter = tag["LanDevice:".Length..];
         }
 
-        int targetIndex = GetNavPageIndex(tag);
-        int previousIndex = _currentNavIndex;
-        _currentNavIndex = targetIndex;
-
-        if (previousIndex < 0 || targetIndex == previousIndex)
-        {
-            ContentFrame.Opacity = 1.0;
-            ContentFrameTranslate.Y = 0;
-            ContentFrame.Navigate(pageType, parameter, new SuppressNavigationTransitionInfo());
-            return;
-        }
-
-        _navTransitionStoryboard?.Stop();
-
-        int direction = targetIndex > previousIndex ? 1 : -1;
-        double height = ContentViewport?.ActualHeight ?? 0;
-        double slideOffset = Math.Min(96.0, Math.Max(height * 0.14, 56.0)) * direction;
-
-        ContentFrame.Opacity = 0;
-        ContentFrameTranslate.Y = slideOffset;
-        ContentFrame.Navigate(pageType, parameter, new SuppressNavigationTransitionInfo());
-
-        var storyboard = new Storyboard();
-        var slideDuration = new Duration(TimeSpan.FromMilliseconds(280));
-        var fadeDuration = new Duration(TimeSpan.FromMilliseconds(200));
-        var slideEasing = new ExponentialEase { Exponent = 5, EasingMode = EasingMode.EaseOut };
-        var fadeEasing = new CubicEase { EasingMode = EasingMode.EaseOut };
-
-        var slideAnim = new DoubleAnimation
-        {
-            To = 0,
-            Duration = slideDuration,
-            EasingFunction = slideEasing,
-            EnableDependentAnimation = false
-        };
-        Storyboard.SetTarget(slideAnim, ContentFrameTranslate);
-        Storyboard.SetTargetProperty(slideAnim, "Y");
-
-        var fadeAnim = new DoubleAnimation
-        {
-            To = 1.0,
-            Duration = fadeDuration,
-            EasingFunction = fadeEasing
-        };
-        Storyboard.SetTarget(fadeAnim, ContentFrame);
-        Storyboard.SetTargetProperty(fadeAnim, "Opacity");
-
-        storyboard.Children.Add(slideAnim);
-        storyboard.Children.Add(fadeAnim);
-
-        _navTransitionStoryboard = storyboard;
-        storyboard.Completed += (_, _) =>
-        {
-            if (!ReferenceEquals(_navTransitionStoryboard, storyboard)) return;
-            ContentFrameTranslate.Y = 0;
-            ContentFrame.Opacity = 1.0;
-            _navTransitionStoryboard = null;
-        };
-        storyboard.Begin();
+        NavigateSidebarPage(selectedContainer, pageType, parameter);
     }
 
     public void NavigateToLocalHome()
@@ -453,18 +381,15 @@ public sealed partial class MainWindow : Window
             }
             else if (ContentFrame.Content is not RemoteHomePage)
             {
-                ContentFrame.Navigate(typeof(RemoteHomePage), null, new SuppressNavigationTransitionInfo());
+                NavigateSidebarPage(NavOverviewItem, typeof(RemoteHomePage), null);
             }
             return;
         }
 
         NavView.SelectedItem = null;
-        _currentNavIndex = 0;
         if (ContentFrame.Content is not RemoteHomePage)
         {
-            ContentFrame.Opacity = 1.0;
-            ContentFrameTranslate.Y = 0;
-            ContentFrame.Navigate(typeof(RemoteHomePage), null, new SuppressNavigationTransitionInfo());
+            NavigateSidebarPage(NavOverviewItem, typeof(RemoteHomePage), null);
         }
     }
 
@@ -474,16 +399,26 @@ public sealed partial class MainWindow : Window
         NavigateToSettings("CaptureSecurity");
     }
 
+    private readonly Dictionary<string, Window> _fileTransferWindows = new(StringComparer.Ordinal);
+
     internal void NavigateToFileTransfer(string deviceId)
     {
-        _navTransitionStoryboard?.Stop();
-        ContentFrame.Opacity = 1;
-        ContentFrameTranslate.Y = 0;
-        ContentFrame.Navigate(typeof(FileTransferPage), deviceId, new SuppressNavigationTransitionInfo());
-    }
+        if (_fileTransferWindows.TryGetValue(deviceId, out var opened))
+        {
+            opened.Activate();
+            return;
+        }
 
-    internal void NavigateToPeerFromFileTransfer(string deviceId) =>
-        ContentFrame.Navigate(typeof(PeerDevicePage), deviceId, new SuppressNavigationTransitionInfo());
+        var window = new Window { Title = LocalizationService.GetString("FileTransfer_Title") };
+        _fileTransferWindows.Add(deviceId, window);
+        window.Closed += (_, _) => _fileTransferWindows.Remove(deviceId);
+        var frame = new Frame();
+        window.Content = frame;
+        WindowManagerHelper.ResizeWithDpi(window.AppWindow, window, 1100, 720);
+        frame.Navigate(typeof(FileTransferPage), new FileTransferLaunch(window, deviceId),
+            new SuppressNavigationTransitionInfo());
+        window.Activate();
+    }
 
     public void NavigateToRemoteConnect()
     {

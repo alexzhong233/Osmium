@@ -44,6 +44,13 @@ import kotlin.math.roundToInt
 class SessionDebugLogProvider : FileProvider()
 
 class MainActivity : FlutterActivity() {
+    private val sessionClipboard = SessionClipboard(this)
+    private val messageNotifications = MessageNotifications(this)
+
+    override fun onRequestPermissionsResult(requestCode: Int, permissions: Array<out String>, grantResults: IntArray) {
+        super.onRequestPermissionsResult(requestCode, permissions, grantResults)
+        messageNotifications.onPermissionResult(requestCode)
+    }
     private var surfaceBridge: VideoSurfaceBridge? = null
     private val sessionRefreshRate by lazy { SessionRefreshRate(window) }
     private val inputBridge = InputCaptureBridge()
@@ -81,6 +88,7 @@ class MainActivity : FlutterActivity() {
         super.onResume()
         keyboardCaptureResumed = true
         inputBridge.setPhysicalKeyboardFocused(hasWindowFocus())
+        sessionClipboard.clearWhenForeground()
         if (sessionFps > 0) applySessionFrameRate(sessionFps)
     }
 
@@ -89,6 +97,8 @@ class MainActivity : FlutterActivity() {
         inputBridge.setPhysicalKeyboardFocused(false)
         super.onPause()
     }
+
+    fun canAccessSessionClipboard(): Boolean = keyboardCaptureResumed && hasWindowFocus()
 
     /** 进入串流会话时调用：按设置的目标帧率投票；页面上没有 Surface 时会每秒重试。 */
     private fun applySessionFrameRate(fps: Int) {
@@ -311,8 +321,27 @@ class MainActivity : FlutterActivity() {
             "com.osmium.mobile/native"
         ).setMethodCallHandler { call, result ->
             when (call.method) {
+                "clipboardRevision" -> result.success(sessionClipboard.revision())
+                "readLocalClipboardContent" -> sessionClipboard.read(call, result)
+                "writeRemoteClipboardContent" -> sessionClipboard.write(call, result)
+                "clearSessionClipboard" -> result.success(sessionClipboard.clearSource(call))
+                "clipboardSourceConnected" -> result.success(sessionClipboard.sourceConnected(call))
+                "cancelPendingClipboardWrite" -> {
+                    sessionClipboard.cancelPendingWrite()
+                    result.success(null)
+                }
                 "shareSessionDebugLog" -> {
                     result.success(shareSessionDebugLog(call.argument<String>("name")))
+                }
+                "postMessageNotification" -> {
+                    val id = call.argument<Number>("id")?.toLong()
+                    val title = call.argument<String>("title")
+                    val preview = call.argument<String>("preview")
+                    val channelName = call.argument<String>("channelName")
+                    if (id != null && title != null && preview != null && channelName != null) {
+                        messageNotifications.post(id, title, preview, channelName)
+                    }
+                    result.success(null)
                 }
                 "getAppVersionCode" -> {
                     @Suppress("DEPRECATION")
@@ -344,6 +373,17 @@ class MainActivity : FlutterActivity() {
                     val enabled = call.argument<Boolean>("enabled") == true
                     val sessionActive = call.argument<Boolean>("sessionActive") == true
                     result.success(ConnectionService.update(this, enabled, sessionActive))
+                }
+                "setRemotePlayback" -> {
+                    val sessionId = call.argument<String>("sessionId")
+                    if (!sessionId.isNullOrEmpty()) {
+                        ConnectionService.setRemotePlayback(
+                            sessionId,
+                            call.argument<Boolean>("active") == true,
+                            inputBridge::emitRemoteDisconnectRequested
+                        )
+                    }
+                    result.success(null)
                 }
                 "getInitialDeepLink" -> {
                     val link = initialDeepLink
@@ -554,7 +594,9 @@ class MainActivity : FlutterActivity() {
 
     override fun onWindowFocusChanged(hasFocus: Boolean) {
         super.onWindowFocusChanged(hasFocus)
+        if (hasFocus) messageNotifications.requestWhenVisible()
         inputBridge.setPhysicalKeyboardFocused(hasFocus && keyboardCaptureResumed)
+        if (hasFocus) sessionClipboard.clearWhenForeground()
         if (!hasFocus) inputBridge.setGamepadRumble(0, 0)
         if (hasFocus && pointerCaptureDesired) {
             applyPointerCaptureOnTarget()
@@ -725,11 +767,13 @@ class MainActivity : FlutterActivity() {
 
     override fun onStart() {
         super.onStart()
+        ConnectionService.setActivityVisible(true)
         surfaceBridge?.setRendering(true)
     }
 
     override fun onStop() {
         surfaceBridge?.setRendering(false)
+        ConnectionService.setActivityVisible(false)
         super.onStop()
     }
 
@@ -739,6 +783,7 @@ class MainActivity : FlutterActivity() {
         setLowLatencyWifiLock(false)
         lowLatencyWifiLock = null
         avatarExecutor.shutdownNow()
+        sessionClipboard.close()
         surfaceBridge?.destroySurface()
         sessionRefreshRate.attachSurface(null)
         super.onDestroy()

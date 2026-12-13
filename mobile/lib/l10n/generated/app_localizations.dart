@@ -564,6 +564,32 @@ abstract class AppLocalizations {
 
   String get touchComboHint;
 
+  String get touchKeysAll;
+
+  String get touchKeysMain;
+
+  String get touchKeysModifiers;
+
+  String get touchKeysSymbols;
+
+  String get touchKeysNavigation;
+
+  String get touchKeysFunction;
+
+  String get touchKeysNumpad;
+
+  String get touchKeysMedia;
+
+  String get touchKeysBrowser;
+
+  String get touchKeysInputMethod;
+
+  String get touchKeysExtra;
+
+  String get mouseX1;
+
+  String get mouseX2;
+
   /// No description provided for @mouse.
   ///
   /// In en, this message translates to:
@@ -713,6 +739,18 @@ abstract class AppLocalizations {
   /// In en, this message translates to:
   /// **'View only'**
   String get viewOnly;
+
+  /// No description provided for @startViewing.
+  ///
+  /// In en, this message translates to:
+  /// **'Start viewing'**
+  String get startViewing;
+
+  /// No description provided for @hostInputNotAllowed.
+  ///
+  /// In en, this message translates to:
+  /// **'The target device hasn’t allowed keyboard and mouse control.'**
+  String get hostInputNotAllowed;
 
   /// No description provided for @deleteRecord.
   ///
@@ -1479,11 +1517,28 @@ abstract class AppLocalizations {
   /// **'Microphone'**
   String get microphone;
 
+  /// No description provided for @micPlaybackHint.
+  ///
+  /// In en, this message translates to:
+  /// **'Your voice may play on the remote device.'**
+  String get micPlaybackHint;
+
   /// No description provided for @virtualAudioDevice.
   ///
   /// In en, this message translates to:
   /// **'Virtual audio device'**
   String get virtualAudioDevice;
+  String get inputBackend;
+  String get inputSystem;
+  String get inputDriver;
+  String get inputHidMaestro;
+  String get inputHidMaestroDisabled;
+  String get inputHidMaestroFallback;
+  String get inputDriverNotAllowed;
+  String get inputDriverRestricted;
+  String get inputDriverMissing;
+  String get inputDriverPreparing;
+  String get inputDriverUnavailable;
 
   /// No description provided for @sendClipboard.
   ///
@@ -1520,6 +1575,17 @@ abstract class AppLocalizations {
   /// In en, this message translates to:
   /// **'Lock'**
   String get lock;
+  String get lockPin;
+  String get lockPinHint;
+  String get lockPinEnabled;
+  String get lockPinPaused;
+  String get lockPinDigits;
+  String get lockPinSave;
+  String get lockPinManual;
+  String get lockPinNotReady;
+  String get lockPinStorageError;
+  String get lockPinSaved;
+  String get lockPinRemoved;
 
   /// No description provided for @restartHost.
   ///
@@ -5146,6 +5212,7 @@ abstract class AppLocalizations {
   String get themeColorHexHint;
   String get themeColorInvalidHex;
   String get themeColorPreview;
+  String get themeColorTiffanyCream;
   String get themeColorMint;
   String get themeColorSkyBlue;
   String get themeColorIndigo;
@@ -5195,6 +5262,28 @@ abstract class AppLocalizations {
   String get messageCenterMore;
 
   String get messageCenterMarkAllRead;
+
+  String get appBackground;
+
+  String get appBackgroundHint;
+
+  String get appBackgroundFile;
+
+  String get appBackgroundUrl;
+
+  String get appBackgroundUrlHint;
+
+  String get appBackgroundImportError;
+
+  String get appBackgroundRemoveError;
+
+  String get appBackgroundAccent;
+
+  String get appBackgroundAccentHint;
+
+  String get appBackgroundNeutral;
+
+  String get vpnConnectionWarning;
 }
 
 class _AppLocalizationsDelegate

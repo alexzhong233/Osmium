@@ -57,12 +57,14 @@
   <data name="Nav_Settings" xml:space="preserve"><value>Settings</value></data>
   <data name="Title_HostStreaming" xml:space="preserve"><value>Remote Session Active</value></data>
   <data name="Nav_LocalDeviceBadge" xml:space="preserve"><value>This device</value></data>
+  <data name="Nav_LocalControlledBadge" xml:space="preserve"><value>Sharing this PC</value></data>
+  <data name="Nav_ControlledDeviceBadge" xml:space="preserve"><value>Controlled</value></data>
   <data name="Status_Online" xml:space="preserve"><value>Online</value></data>
   <data name="Status_Offline" xml:space="preserve"><value>Offline</value></data>
   <data name="Status_Streaming" xml:space="preserve"><value>Streaming</value></data>
   <data name="Home_MenuGoAssist" xml:space="preserve"><value>Open Remote Assist</value></data>
   <data name="Home_MenuReconnect" xml:space="preserve"><value>Reconnect Device</value></data>
-  <data name="Home_DisconnectBtn" xml:space="preserve"><value>Disconnect</value></data>
+  <data name="Home_DisconnectBtn" xml:space="preserve"><value>Disconnect remote control</value></data>
   <data name="Dock_ViewOnlyOn" xml:space="preserve"><value>View Only</value></data>
   <data name="Dock_InteractiveOn" xml:space="preserve"><value>Full Control</value></data>
   <data name="Dock_AudioOn" xml:space="preserve"><value>Audio On</value></data>
@@ -104,7 +106,7 @@
   <data name="Host_SecVideo" xml:space="preserve"><value>Capture &amp; Encoding</value></data>
   <data name="Host_SecSecurity" xml:space="preserve"><value>Access &amp; Security</value></data>
   <data name="Host_SecPermissions" xml:space="preserve"><value>Audio &amp; Permissions</value></data>
-  <data name="Host_RowDisplay" xml:space="preserve"><value>Captured Display</value></data>
+  <data name="Host_RowDisplay" xml:space="preserve"><value>Preferred Display</value></data>
   <data name="Host_RowMaxRes" xml:space="preserve"><value>Max Output Resolution</value></data>
   <data name="Host_RowMaxResDesc" xml:space="preserve"><value>Caps the stream encoding size (scales down proportionally; does not change display resolution)</value></data>
   <data name="Host_ResNative" xml:space="preserve"><value>Native Display Resolution</value></data>
@@ -161,6 +163,24 @@
   <data name="Set_ThemeLight" xml:space="preserve"><value>Light</value></data>
   <data name="Set_ThemeDark" xml:space="preserve"><value>Dark</value></data>
   <data name="Set_ThemeSystem" xml:space="preserve"><value>System Default</value></data>
+  <data name="Set_MainBackground" xml:space="preserve"><value>Main window background</value></data>
+  <data name="Set_MainBackgroundHint" xml:space="preserve"><value>Osmium saves a local copy. Removing the background deletes only that copy.</value></data>
+  <data name="Set_ChooseBackground" xml:space="preserve"><value>Choose image</value></data>
+  <data name="Set_ChangeBackground" xml:space="preserve"><value>Change image</value></data>
+  <data name="Set_BackgroundFile" xml:space="preserve"><value>Choose a local image</value></data>
+  <data name="Set_BackgroundUrl" xml:space="preserve"><value>Use an image URL</value></data>
+  <data name="Set_BackgroundUrlHint" xml:space="preserve"><value>Enter a direct image URL starting with https:// or http://</value></data>
+  <data name="Set_BackgroundRemove" xml:space="preserve"><value>Remove</value></data>
+  <data name="Set_BackgroundError" xml:space="preserve"><value>Couldn’t load the background. Check the file or link and use an image no larger than 64 MB.</value></data>
+  <data name="Set_BackgroundDeleteError" xml:space="preserve"><value>Couldn’t delete the background copy. Check file permissions and try again.</value></data>
+  <data name="Set_BackgroundAccent" xml:space="preserve"><value>Match the background color</value></data>
+  <data name="Set_BackgroundAccentHint" xml:space="preserve"><value>Update the accent color when the background changes.</value></data>
+  <data name="Set_BackgroundAccentNeutral" xml:space="preserve"><value>No distinct color found. Your previous accent is still in use.</value></data>
+  <data name="Set_AccentColor" xml:space="preserve"><value>Accent color</value></data>
+  <data name="Set_AccentReset" xml:space="preserve"><value>Reset</value></data>
+  <data name="Set_AccentPresets" xml:space="preserve"><value>Presets</value></data>
+  <data name="Set_AccentHex" xml:space="preserve"><value>Hex color</value></data>
+  <data name="Set_AccentRgbFmt" xml:space="preserve"><value>RGB({0}, {1}, {2})</value></data>
   <data name="Set_UiMode" xml:space="preserve"><value>Startup Window Mode</value></data>
   <data name="Set_UiWindowed" xml:space="preserve"><value>Windowed</value></data>
   <data name="Set_UiMaximized" xml:space="preserve"><value>Maximized</value></data>
@@ -180,13 +200,12 @@
   <data name="Tray_TooltipControlling" xml:space="preserve"><value>Osmium - Remote Control Active</value></data>
   <data name="Set_ResTitle" xml:space="preserve"><value>Resolution</value></data>
   <data name="Set_ResDesc" xml:space="preserve"><value>Stream encoding size cap; scales down proportionally without changing the remote display mode</value></data>
-  <data name="Set_ResAutoHost" xml:space="preserve"><value>Follow Host Native Resolution</value></data>
+  <data name="Set_ResAutoHost" xml:space="preserve"><value>Follow host resolution</value></data>
   <data name="Set_ResNativeLabel" xml:space="preserve"><value>Display {0} - {1}×{2}</value></data>
   <data name="Set_ResCustomLabel" xml:space="preserve"><value>Custom - {0}×{1}</value></data>
   <data name="Set_FpsTitle" xml:space="preserve"><value>Frame Rate Limit</value></data>
   <data name="Set_FpsNativeLabel" xml:space="preserve"><value>{0} FPS - Native</value></data>
   <data name="Set_FpsFollowHost" xml:space="preserve"><value>Follow host refresh rate</value></data>
-  <data name="Set_FpsLocalDisplay" xml:space="preserve"><value>Cap at local display refresh rate</value></data>
   <data name="Session_TitlePacketLossFmt" xml:space="preserve"><value>{0:F2}% loss</value></data>
   <data name="Session_WeakNetworkNotice" xml:space="preserve"><value>Poor network connection. Audio and video may stutter, and input may be delayed.</value></data>
   <data name="Session_AutomaticRelayFallback" xml:space="preserve"><value>Switch to relay during a session</value></data>
@@ -290,6 +309,9 @@
   <data name="Gamepad_ApplyBtn" xml:space="preserve"><value>Apply</value></data>
   <data name="Gamepad_ApplyOk" xml:space="preserve"><value>Mapping applied</value></data>
   <data name="Gamepad_ApplyFail" xml:space="preserve"><value>Invalid SDL mapping string</value></data>
+  <data name="Dialog_IncomingViewTitle" xml:space="preserve"><value>Incoming View-Only Request</value></data>
+  <data name="Dialog_IncomingViewBody" xml:space="preserve"><value>Device &quot;{0}&quot; ({1}) wants to view this screen. It cannot control this PC.&#x0a;Source IP: {2}&#x0a;&#x0a;Allow viewing?</value></data>
+  <data name="Lan_ViewPromptFmt" xml:space="preserve"><value>Allow the paired device {0} ({1}) to view this screen without controlling this PC over the local network?</value></data>
   <data name="Dialog_IncomingTitle" xml:space="preserve"><value>Incoming Remote Control Request</value></data>
   <data name="Dialog_IncomingBody" xml:space="preserve"><value>Device &quot;{0}&quot; - {1} wants to control this PC.&#x0a;Source IP: {2}&#x0a;&#x0a;Allow connection?</value></data>
   <data name="Dialog_Allow" xml:space="preserve"><value>Allow</value></data>
@@ -328,6 +350,7 @@
   <data name="Conn_InvalidId" xml:space="preserve"><value>Please enter a valid target Device ID</value></data>
   <data name="Conn_EmptyCode" xml:space="preserve"><value>Please enter an access code</value></data>
   <data name="Conn_Offline" xml:space="preserve"><value>Device is offline; please check network or server URL</value></data>
+  <data name="Conn_UpdateInProgress" xml:space="preserve"><value>Osmium is updating. Try again after the update.</value></data>
   <data name="Conn_CooldownWait" xml:space="preserve"><value>Please wait {0}s before connecting again</value></data>
   <data name="Conn_Probing" xml:space="preserve"><value>Detecting network path...</value></data>
   <data name="Conn_EstablishingBridge" xml:space="preserve"><value>Coordinating connection with the remote device…</value></data>
@@ -391,7 +414,7 @@
   <data name="Gamepad_Part_Left" xml:space="preserve"><value>D-Pad Left</value></data>
   <data name="Gamepad_Part_Right" xml:space="preserve"><value>D-Pad Right</value></data>
   <data name="Host_RowDrivers" xml:space="preserve"><value>Virtual Peripheral Drivers</value></data>
-  <data name="Host_DriversReady" xml:space="preserve"><value>USB/IP virtual mouse and audio drivers ready</value></data>
+  <data name="Host_DriversReady" xml:space="preserve"><value>USB/IP virtual keyboard, mouse, audio and gamepad driver ready</value></data>
   <data name="Host_DriversMissing" xml:space="preserve"><value>USB/IP virtual peripheral driver not installed</value></data>
   <data name="Host_DriversInstallBtn" xml:space="preserve"><value>Install Driver</value></data>
   <data name="Host_DriversReinstallBtn" xml:space="preserve"><value>Repair / Reinstall</value></data>
@@ -410,8 +433,17 @@
   <data name="Home_SystemServiceEnableBtn" xml:space="preserve"><value>Enable Now</value></data>
   <data name="Host_RowAllowDriverMgmt" xml:space="preserve"><value>Allow remote virtual driver install / uninstall</value></data>
   <data name="Host_RowAllowDriverMgmtDesc" xml:space="preserve"><value>Allow connected controller to deploy or remove virtual drivers on this host</value></data>
-  <data name="Host_RowAllowVirtualKeyboard" xml:space="preserve"><value>Allow virtual keyboard</value></data>
-  <data name="Host_RowAllowVirtualKeyboardDesc" xml:space="preserve"><value>Allow new remote control sessions to use the virtual keyboard when its driver is installed</value></data>
+  <data name="Host_RowAllowVirtualKeyboard" xml:space="preserve"><value>Allow the virtual keyboard and mouse driver</value></data>
+  <data name="Host_RowAllowVirtualKeyboardDesc" xml:space="preserve"><value>New sessions prefer HIDMaestro when enabled, then USBIP-WIN2, then Windows user mode. The controller can switch manually.</value></data>
+  <data name="Host_HidMaestro" xml:space="preserve"><value>Enable HIDMaestro</value></data>
+  <data name="Host_HidMaestroDesc" xml:space="preserve"><value>Allow remote use of HIDMaestro virtual input. Turning this off keeps the installed driver and certificates.</value></data>
+  <data name="Host_HidMaestroPlatform" xml:space="preserve"><value>Requires Windows x64. USBIP-WIN2 and user mode remain available.</value></data>
+  <data name="Host_HidMaestroAdmin" xml:space="preserve"><value>Run Osmium as administrator on the host to use HIDMaestro.</value></data>
+  <data name="Host_HidMaestroPreparing" xml:space="preserve"><value>Preparing HIDMaestro…</value></data>
+  <data name="Host_HidMaestroConfirmTitle" xml:space="preserve"><value>Enable HIDMaestro on this PC?</value></data>
+  <data name="Host_HidMaestroConfirm" xml:space="preserve"><value>HIDMaestro will install or update its virtual device driver and create a local signing certificate in the Windows Trusted Root Certification Authorities and Trusted Publishers stores. This affects the entire PC. Turning the setting off does not remove the driver or certificates. Continue only if you trust this driver.</value></data>
+  <data name="Host_HidMaestroEnable" xml:space="preserve"><value>Install and enable</value></data>
+  <data name="Host_HidMaestroFailed" xml:space="preserve"><value>HIDMaestro setup failed. Check Windows compatibility and administrator privileges, then try again.</value></data>
   <data name="Host_RowRequireDriverConfirm" xml:space="preserve"><value>Require local confirmation before remote driver change</value></data>
   <data name="Host_RowRequireDriverConfirmDesc" xml:space="preserve"><value>Show an explicit confirmation dialog on this PC before approving remote driver install/uninstall</value></data>
   <data name="Dialog_DriverConfirmTitle" xml:space="preserve"><value>Remote Driver Security Prompt</value></data>
@@ -422,6 +454,7 @@
   <data name="Common_On" xml:space="preserve"><value>On</value></data>
   <data name="Common_Off" xml:space="preserve"><value>Off</value></data>
   <data name="Startup_ErrorCaption" xml:space="preserve"><value>Osmium Startup Error</value></data>
+  <data name="Startup_UpdateRecoveryFailed" xml:space="preserve"><value>The updater could not start to recover an interrupted update. Keep the original installation folder intact. Extract the full portable package to a new folder and run Osmium.exe there.</value></data>
   <data name="Startup_ErrorTitleFmt" xml:space="preserve"><value>Osmium failed to start - {0}</value></data>
   <data name="Startup_CrashLogSavedFmt" xml:space="preserve"><value>Crash log saved to:</value></data>
   <data name="Crash_ErrorCaption" xml:space="preserve"><value>Osmium Error</value></data>
@@ -436,12 +469,13 @@
   <data name="Session_DefaultHostTitle" xml:space="preserve"><value>Remote Device</value></data>
   <data name="Session_WaitingVideo" xml:space="preserve"><value>Starting remote desktop stream...</value></data>
   <data name="Session_PipelineInitFailed" xml:space="preserve"><value>Failed to initialize WinUI 3 D3D11 video pipeline</value></data>
+  <data name="Session_ViewOnlyUnavailable" xml:space="preserve"><value>Unable to start a view-only session. Check your client version.</value></data>
   <data name="Session_MenuTooltip" xml:space="preserve"><value>Control Menu</value></data>
   <data name="Session_MenuTitle" xml:space="preserve"><value>Remote Control &amp; Session</value></data>
   <data name="Session_ViewResTitle" xml:space="preserve"><value>View Resolution</value></data>
   <data name="Session_NativeResUnknown" xml:space="preserve"><value>Host native resolution: --</value></data>
   <data name="Session_NativeResFmt" xml:space="preserve"><value>Host native resolution: {0} × {1}</value></data>
-  <data name="Session_ScaleNativeFmt" xml:space="preserve"><value>100% Native Quality - {0}×{1}</value></data>
+  <data name="Session_ScaleFixedFmt" xml:space="preserve"><value>Fixed resolution limit - {0}×{1}</value></data>
   <data name="Session_ScalePercentFmt" xml:space="preserve"><value>{0}% Downscale - {1}×{2}</value></data>
   <data name="Session_ScaleBoxFmt" xml:space="preserve"><value>≤ {0}×{1} Aspect Fit - {2}×{3}</value></data>
   <data name="Session_FpsColorTitle" xml:space="preserve"><value>Frame Rate &amp; Color</value></data>
@@ -454,7 +488,7 @@
   <data name="Session_MouseVirtual" xml:space="preserve"><value>Host Mouse</value></data>
   <data name="Session_MouseSmart" xml:space="preserve"><value>Smart Mouse</value></data>
   <data name="Session_MouseSmartLocked" xml:space="preserve"><value>Smart - Locked</value></data>
-  <data name="Session_MouseVirtualPaused" xml:space="preserve"><value>Virtual - Click to Lock</value></data>
+  <data name="Session_MouseVirtualPaused" xml:space="preserve"><value>Host Mouse - Click to Lock</value></data>
   <data name="Session_UseControllerMouse" xml:space="preserve"><value>Use Controller Mouse</value></data>
   <data name="Session_UseVirtualMouse" xml:space="preserve"><value>Use Host Mouse</value></data>
   <data name="Session_SmartMode" xml:space="preserve"><value>Smart Mode</value></data>
@@ -462,6 +496,7 @@
   <data name="Session_AudioTitle" xml:space="preserve"><value>Virtual Audio Peripherals</value></data>
   <data name="Session_VirtualSpeaker" xml:space="preserve"><value>Virtual Speaker</value></data>
   <data name="Session_VirtualMic" xml:space="preserve"><value>Virtual Microphone</value></data>
+  <data name="Session_CancelVirtualMicRequest" xml:space="preserve"><value>Cancel Microphone Request</value></data>
   <data name="Session_OutputVolume" xml:space="preserve"><value>Output volume</value></data>
   <data name="Session_OutputVolumePercentFmt" xml:space="preserve"><value>{0}%</value></data>
   <data name="Session_MuteOutput" xml:space="preserve"><value>Mute remote audio (local only)</value></data>
@@ -493,6 +528,18 @@
   <data name="Session_OsdDetailed" xml:space="preserve"><value>Detailed</value></data>
   <data name="Session_SysControlTitle" xml:space="preserve"><value>System Control</value></data>
   <data name="Session_ScreenLocked" xml:space="preserve"><value>Screen Locked</value></data>
+  <data name="Session_LockPin" xml:space="preserve"><value>Automatic PIN unlock</value></data>
+  <data name="Session_LockPinHint" xml:space="preserve"><value>Store this PC’s numeric Windows Hello PIN encrypted on this device only. On future connections, fill it once if the PC is locked and PIN sign-in is selected.</value></data>
+  <data name="Session_LockPinEnabled" xml:space="preserve"><value>Enabled. The PIN is encrypted on this device only. Enter a new PIN to replace it or delete it to turn off automatic unlock.</value></data>
+  <data name="Session_LockPinPaused" xml:space="preserve"><value>The last unlock was not confirmed. Autofill is paused. Check and save the PIN again, or delete it from this device.</value></data>
+  <data name="Session_LockPinDigits" xml:space="preserve"><value>Enter a 4–127 digit PIN</value></data>
+  <data name="Session_LockPinSave" xml:space="preserve"><value>Save and enable</value></data>
+  <data name="Session_LockPinDelete" xml:space="preserve"><value>Delete</value></data>
+  <data name="Session_LockPinManual" xml:space="preserve"><value>Automatic unlock was not confirmed. Sign in manually and check your PIN settings.</value></data>
+  <data name="Session_LockPinNotReady" xml:space="preserve"><value>No PIN field detected. Check that the PC’s system input service is running and PIN sign-in is selected.</value></data>
+  <data name="Session_LockPinStorageError" xml:space="preserve"><value>Could not access secure storage on this device. Check your PIN settings.</value></data>
+  <data name="Session_LockPinSaved" xml:space="preserve"><value>PIN saved securely on this device for future connections.</value></data>
+  <data name="Session_LockPinRemoved" xml:space="preserve"><value>PIN removed from this device.</value></data>
   <data name="Session_SecureDesktop" xml:space="preserve"><value>Secure desktop</value></data>
   <data name="Session_TaskManagerBtn" xml:space="preserve"><value>Task Manager</value></data>
   <data name="Session_WindowControlTitle" xml:space="preserve"><value>Session Window</value></data>
@@ -501,6 +548,7 @@
   <data name="Session_FullscreenExit" xml:space="preserve"><value>Exit Fullscreen</value></data>
   <data name="Session_ImmersiveFullscreen" xml:space="preserve"><value>Immersive fullscreen</value></data>
   <data name="Session_ImmersiveFullscreenShortcut" xml:space="preserve"><value>Ctrl+Alt+Shift+I</value></data>
+  <data name="Session_DesktopPairUnavailable" xml:space="preserve"><value>Could not determine the dual-monitor layout. Continuing in immersive fullscreen on one display.</value></data>
   <data name="Set_BossKey" xml:space="preserve"><value>Quick hide shortcut</value></data>
   <data name="Set_BossKeyPrompt" xml:space="preserve"><value>Hold a modifier and press a letter, number, or function key</value></data>
   <data name="Set_BossKeyInvalid" xml:space="preserve"><value>Choose a key combination that is available for this shortcut.</value></data>
@@ -530,7 +578,7 @@
   <data name="Session_ToastLinkRestored" xml:space="preserve"><value>Connection restored</value></data>
   <data name="Session_ToastWindowsFpsLimitFmt" xml:space="preserve"><value>The requested frame rate of {0} FPS exceeds the Windows host limit of {1} FPS.</value></data>
   <data name="Session_LinkLostReason" xml:space="preserve"><value>connection did not recover within {0} seconds</value></data>
-  <data name="Session_ToastCursorCaptured" xml:space="preserve"><value>Cursor locked to host virtual mouse - Press Ctrl+Alt+Shift+M to release</value></data>
+  <data name="Session_ToastCursorCaptured" xml:space="preserve"><value>Cursor locked to host - Press Ctrl+Alt+Shift+M to release</value></data>
   <data name="Session_ToastSmartCursorCaptured" xml:space="preserve"><value>Relative mouse active. Press Ctrl+Alt+Shift+M to release.</value></data>
   <data name="Session_ToastDriverInstallSent" xml:space="preserve"><value>Requested remote virtual driver install...</value></data>
   <data name="Session_ToastDriverUninstallSent" xml:space="preserve"><value>Requested remote virtual driver uninstall...</value></data>
@@ -547,6 +595,7 @@
   <data name="Session_NoticeDriverMgmtDenied" xml:space="preserve"><value>Host user declined remote driver operation</value></data>
   <data name="Session_NoticeAudioDriverUnavailable" xml:space="preserve"><value>Host virtual audio driver is unavailable</value></data>
   <data name="Session_NoticeVirtualAudioAttachFailed" xml:space="preserve"><value>Could not attach the host virtual audio device. Please retry</value></data>
+  <data name="Session_NoticeVirtualMicOff" xml:space="preserve"><value>Virtual microphone is off. Check your microphone and make sure the host is online and supports this feature.</value></data>
   <data name="Session_NoticeVirtualSpeakerFailed" xml:space="preserve"><value>Failed to mute host speakers via virtual audio. Please retry</value></data>
   <data name="Session_RouteLan" xml:space="preserve"><value>LAN Direct</value></data>
   <data name="Session_RouteIpv6" xml:space="preserve"><value>IPv6 Direct</value></data>
@@ -562,7 +611,7 @@
   <data name="Session_OsdPacketLossDetailedFmt" xml:space="preserve"><value>Loss: {0}% - {1}/{2} - Drops {3}</value></data>
   <data name="Session_OsdDecodeFmt" xml:space="preserve"><value>Decode: {0} ms</value></data>
   <data name="Session_OsdCodecFmt" xml:space="preserve"><value>Codec: {0} / {1} - {2} {3}</value></data>
-  <data name="Session_OsdMouseVirtual" xml:space="preserve"><value>Host Virtual Mouse</value></data>
+  <data name="Session_OsdMouseVirtual" xml:space="preserve"><value>Host Mouse</value></data>
   <data name="Session_OsdMouseSmartVirtual" xml:space="preserve"><value>Smart Virtual</value></data>
   <data name="Session_OsdMouseSmartRelative" xml:space="preserve"><value>Smart (relative)</value></data>
   <data name="Session_OsdMouseSmartConfined" xml:space="preserve"><value>Smart (confined pointer)</value></data>
@@ -589,15 +638,24 @@
   <data name="Session_DbgLinePeripheralFmt" xml:space="preserve"><value>Input/Audio: Mode {0} - Locked={1} - VirtualSpk={2} - VirtualMic={3}</value></data>
   <data name="Nav_Account" xml:space="preserve"><value>Account</value></data>
   <data name="Session_WhoControllingWhomFmt" xml:space="preserve"><value>{0} is controlling {1}</value></data>
+  <data name="Session_ControllingOverlayFmt" xml:space="preserve"><value>{0}&#x0a;is controlling {1}</value></data>
   <data name="Conn_AccountRequired" xml:space="preserve"><value>Only signed-in unlocked accounts can initiate remote control; being controlled does not require signing in</value></data>
   <data name="Conn_BlacklistedByHost" xml:space="preserve"><value>The host account has blacklisted your account; connection refused</value></data>
   <data name="Conn_CaptchaRequired" xml:space="preserve"><value>Please complete the security verification to continue</value></data>
   <data name="Conn_CaptchaCancelled" xml:space="preserve"><value>Security verification cancelled</value></data>
   <data name="Peer_ConnectAction" xml:space="preserve"><value>Remote Control</value></data>
   <data name="Peer_StartControlAction" xml:space="preserve"><value>Start remote control</value></data>
+  <data name="Peer_StartViewingAction" xml:space="preserve"><value>Start viewing</value></data>
+  <data name="Peer_InputUnavailableHint" xml:space="preserve"><value>The target device has not allowed keyboard and mouse control.</value></data>
   <data name="Peer_ViewOnlyAction" xml:space="preserve"><value>View Only</value></data>
   <data name="Peer_CopyIdAction" xml:space="preserve"><value>Copy Device ID</value></data>
   <data name="Peer_BlacklistControllerBtn" xml:space="preserve"><value>Blacklist Controller</value></data>
+  <data name="Peer_BlockControllerMenu" xml:space="preserve"><value>Block controller…</value></data>
+  <data name="Peer_BlockControllerTitle" xml:space="preserve"><value>Block the current controller?</value></data>
+  <data name="Peer_BlockControllerExplanation" xml:space="preserve"><value>This ends the remote-control session and blocks this account from controlling devices under your account.</value></data>
+  <data name="Peer_ActionFailed" xml:space="preserve"><value>The action failed. Refresh the device list and try again.</value></data>
+  <data name="Peer_ActionUnconfirmed" xml:space="preserve"><value>No response received. Check the current session status.</value></data>
+  <data name="Peer_ControllerChanged" xml:space="preserve"><value>The session has ended or the controller has changed. Check the current session.</value></data>
   <data name="Peer_MetaOs" xml:space="preserve"><value>Operating System</value></data>
   <data name="Peer_MetaIp" xml:space="preserve"><value>Last Login IP</value></data>
   <data name="Peer_MetaLastActive" xml:space="preserve"><value>Last Active Time</value></data>
@@ -744,10 +802,10 @@
   <data name="Host_AlertConnectedBodyFmt" xml:space="preserve"><value>{0} is now remotely controlling this computer</value></data>
   <data name="Session_ClipboardTransferTitle" xml:space="preserve"><value>Clipboard</value></data>
   <data name="Session_SharedClipboardHeader" xml:space="preserve"><value>Shared clipboard</value></data>
-  <data name="Session_FileTransferHeader" xml:space="preserve"><value>File transfer</value></data>
-  <data name="Session_ToastFileTransferOn" xml:space="preserve"><value>File transfer enabled</value></data>
-  <data name="Session_ToastFileTransferOff" xml:space="preserve"><value>File transfer disabled</value></data>
-  <data name="Session_ToastHostFileTransferDisabled" xml:space="preserve"><value>File transfer is disabled in Host settings</value></data>
+  <data name="Session_FileTransferHeader" xml:space="preserve"><value>Clipboard file pasting</value></data>
+  <data name="Session_ToastFileTransferOn" xml:space="preserve"><value>Clipboard file pasting enabled</value></data>
+  <data name="Session_ToastFileTransferOff" xml:space="preserve"><value>Clipboard file pasting disabled</value></data>
+  <data name="Session_ToastHostFileTransferDisabled" xml:space="preserve"><value>The host does not allow clipboard file pasting</value></data>
   <data name="Session_FileSendingFmt" xml:space="preserve"><value>Sending to host: {0} ({1}%)</value></data>
   <data name="Session_FileReceivingFmt" xml:space="preserve"><value>Receiving from host: {0} ({1}%)</value></data>
   <data name="Session_FileSentFmt" xml:space="preserve"><value>Sent {0} item(s) to host</value></data>
@@ -783,9 +841,9 @@
   <data name="Session_ClipboardFileSynced" xml:space="preserve"><value>Clipboard files pasted</value></data>
   <data name="Session_ClipboardFileSyncFailed" xml:space="preserve"><value>Clipboard file transfer failed</value></data>
   <data name="Set_SharedClipboardMaxSizeDesc" xml:space="preserve"><value>Applies to text, rich text, and images. Content over the limit cannot be pasted.</value></data>
-  <data name="Set_FileTransferDefault" xml:space="preserve"><value>Enable file transfer by default</value></data>
-  <data name="Set_FileTransferDefaultDesc" xml:space="preserve"><value>Send and receive files from the File Transfer page. Change this for a session in its menu.</value></data>
-  <data name="Set_FileTransferDirection" xml:space="preserve"><value>File transfer direction</value></data>
+  <data name="Set_FileTransferDefault" xml:space="preserve"><value>Enable clipboard file pasting by default</value></data>
+  <data name="Set_FileTransferDefaultDesc" xml:space="preserve"><value>Requires shared clipboard. Change this in the session’s Clipboard menu. Standalone file transfer has its own setting.</value></data>
+  <data name="Set_FileTransferDirection" xml:space="preserve"><value>File paste direction</value></data>
   <data name="Set_FileDirBidirectional" xml:space="preserve"><value>Bidirectional</value></data>
   <data name="Set_FileDirCtrlToHost" xml:space="preserve"><value>Controller → Host only</value></data>
   <data name="Set_FileDirHostToCtrl" xml:space="preserve"><value>Host → Controller only</value></data>
@@ -803,7 +861,7 @@
   <data name="Set_ClearLogsBtn" xml:space="preserve"><value>Clear Logs</value></data>
   <data name="Set_LocalLogsClearedFmt" xml:space="preserve"><value>Cleared {0} local log file(s) ({1} freed)</value></data>
   <data name="Set_LocalLogsEmpty" xml:space="preserve"><value>No local log files to clear</value></data>
-  <data name="Host_RowAllowFileTransfer" xml:space="preserve"><value>Allow controller file transfer</value></data>
+  <data name="Host_RowAllowFileTransfer" xml:space="preserve"><value>Allow clipboard file pasting during sessions</value></data>
   <data name="Host_RowAllowFileTransferDesc" xml:space="preserve"><value>Allow sending, receiving, and pasting files during remote sessions.</value></data>
   <data name="Host_SecAlerts" xml:space="preserve"><value>Host Connection Alerts</value></data>
   <data name="Host_RowNotifyOnConnect" xml:space="preserve"><value>Show Windows notification on remote connect</value></data>
@@ -886,6 +944,16 @@
   <data name="Session_HdrUnavailableShort" xml:space="preserve"><value>Unavailable</value></data>
   <data name="Session_MenuMouse" xml:space="preserve"><value>Mouse &amp; Input</value></data>
   <data name="Session_MenuKeyboard" xml:space="preserve"><value>Keyboard</value></data>
+  <data name="Session_InputBackend" xml:space="preserve"><value>Keyboard and mouse input</value></data>
+  <data name="Session_InputSystem" xml:space="preserve"><value>User mode (Windows)</value></data>
+  <data name="Session_HidMaestro" xml:space="preserve"><value>HIDMaestro</value></data>
+  <data name="Session_UsbIp" xml:space="preserve"><value>USBIP-WIN2</value></data>
+  <data name="Session_HidMaestroDisabled" xml:space="preserve"><value>{0} (disabled or missing host privileges)</value></data>
+  <data name="Session_InputDriverNotAllowed" xml:space="preserve"><value>{0} (not allowed by host)</value></data>
+  <data name="Session_InputDriverRestricted" xml:space="preserve"><value>{0} (unavailable on this desktop)</value></data>
+  <data name="Session_InputDriverMissing" xml:space="preserve"><value>{0} (not installed on host)</value></data>
+  <data name="Session_InputDriverPreparing" xml:space="preserve"><value>{0} (connecting devices)</value></data>
+  <data name="Session_InputDriverUnavailable" xml:space="preserve"><value>{0} (failed, select to retry)</value></data>
   <data name="Session_KeyboardPhysical" xml:space="preserve"><value>Physical key positions</value></data>
   <data name="Session_KeyboardLayout" xml:space="preserve"><value>Key symbols with host layout</value></data>
   <data name="Session_KeyboardSendText" xml:space="preserve"><value>Send text</value></data>
@@ -1071,7 +1139,7 @@
   <data name="QL_NoEligibleHostDesc" xml:space="preserve"><value>No online same-account computers have Quick Launch enabled yet. Enable "Allow Quick Launch" above or in Settings on your target PC first.</value></data>
   <data name="QL_SelectHostLabel" xml:space="preserve"><value>Target Computer (online same-account PCs with Quick Launch enabled)</value></data>
   <data name="QL_SelectDirLabel" xml:space="preserve"><value>Select Directory or Executable on Target PC</value></data>
-  <data name="QL_PathPlaceholder" xml:space="preserve"><value>Browse or enter a folder or .exe path</value></data>
+  <data name="QL_PathPlaceholder" xml:space="preserve"><value>Enter a folder or application path (.exe, .app)</value></data>
   <data name="QL_DrivesBtn" xml:space="preserve"><value>Drives</value></data>
   <data name="QL_UpBtn" xml:space="preserve"><value>Up</value></data>
   <data name="QL_BrowseBtn" xml:space="preserve"><value>Open</value></data>
@@ -1095,7 +1163,7 @@
   <data name="QL_ErrRemoteDisabled" xml:space="preserve"><value>Remote control is disabled on the target computer.</value></data>
   <data name="QL_ErrHostBusy" xml:space="preserve"><value>Target computer is currently in another remote session.</value></data>
   <data name="QL_ErrDirNotFound" xml:space="preserve"><value>The specified directory does not exist on the target computer.</value></data>
-  <data name="QL_ErrBinaryNotFound" xml:space="preserve"><value>No valid executable binary (.exe) was found at the target path.</value></data>
+  <data name="QL_ErrBinaryNotFound" xml:space="preserve"><value>No valid application was found at the target path.</value></data>
   <data name="QL_ErrExitedEarly" xml:space="preserve"><value>The program exited before its window reached the foreground.</value></data>
   <data name="QL_ErrForegroundTimeout" xml:space="preserve"><value>Timed out waiting for the program window to reach the foreground.</value></data>
   <data name="QL_ErrAccessDenied" xml:space="preserve"><value>Access denied while reading the target folder.</value></data>
@@ -1240,6 +1308,9 @@
   <data name="Host_VddDriverUninstallTitle" xml:space="preserve"><value>Uninstall Virtual Display Driver</value></data>
   <data name="Host_VddDriverUninstallConfirm" xml:space="preserve"><value>Uninstall the Osmium virtual extended display driver? Active wireless extended displays will be disconnected first.</value></data>
   <data name="Tab_Advanced" xml:space="preserve"><value>Advanced</value></data>
+  <data name="Adv_AllowCaptureSettings" xml:space="preserve"><value>Allow capture settings to be changed during remote control</value></data>
+  <data name="Adv_AllowCaptureSettingsDesc" xml:space="preserve"><value>Changes to image quality, frame rate and encoding take effect on the next connection. Disconnect before changing access permissions or security settings.</value></data>
+  <data name="Host_VideoNextConnection" xml:space="preserve"><value>Capture settings take effect on the next connection.</value></data>
   <data name="Adv_EnableTitle" xml:space="preserve"><value>Enable Advanced Settings</value></data>
   <data name="Adv_ResetTitle" xml:space="preserve"><value>Reset Parameters</value></data>
   <data name="Adv_ResetBtn" xml:space="preserve"><value>Reset</value></data>
@@ -1336,13 +1407,12 @@
   <data name="Lan_ErrorTimeout" xml:space="preserve"><value>The local network request timed out</value></data>
   <data name="Lan_ErrorTrustFull" xml:space="preserve"><value>The pairing list is full. Remove an unused device to continue.</value></data>
   <data name="Lan_ErrorUnavailable" xml:space="preserve"><value>Connection failed. Check that both PCs are on the same local network and local access is enabled on the host.</value></data>
-  <data name="Peer_UploadFilesAction" xml:space="preserve"><value>Upload files</value></data>
   <data name="FileTransfer_Connect" xml:space="preserve"><value>Connect for file transfer</value></data>
   <data name="FileTransfer_ConnectedFmt" xml:space="preserve"><value>Connected to {0}</value></data>
   <data name="FileTransfer_StandaloneDenied" xml:space="preserve"><value>The other device has not authorized standalone file transfer.</value></data>
   <data name="FileTransfer_ChannelUnavailable" xml:space="preserve"><value>Unable to open the file channel.</value></data>
   <data name="Host_StandaloneFileTransfer" xml:space="preserve"><value>Allow standalone file transfer</value></data>
-  <data name="Host_StandaloneFileTransferDescription" xml:space="preserve"><value>Allow devices on this account to browse, upload and download files in your home folder using a separate connection.</value></data>
+  <data name="Host_StandaloneFileTransferDescription" xml:space="preserve"><value>By default, file access requires both remote assistance and keyboard and mouse control. If you turn file access on manually, devices on this account can browse, upload and download files even in view-only mode or with remote assistance off. Access starts in your user folder and covers all ready drives, including newly connected and mapped network drives, subject to system permissions. Turning file access off ends standalone file sessions and blocks new ones.</value></data>
   <data name="FileTransfer_Title" xml:space="preserve"><value>File transfer</value></data>
   <data name="FileTransfer_LocalComputer" xml:space="preserve"><value>This computer</value></data>
   <data name="FileTransfer_Enable" xml:space="preserve"><value>Enable transfer</value></data>
@@ -1389,6 +1459,9 @@
   <data name="FileTransfer_UploadToFmt" xml:space="preserve"><value>Upload to {0}</value></data>
   <data name="FileTransfer_DroppedFilesReadFailed" xml:space="preserve"><value>Unable to read the dropped files.</value></data>
   <data name="FileTransfer_FilePickerFailed" xml:space="preserve"><value>Unable to open the file picker.</value></data>
+  <data name="FileTransfer_InvalidName" xml:space="preserve"><value>Skipped because the name is too long or contains unsupported characters.</value></data>
+  <data name="FileTransfer_UnsupportedItem" xml:space="preserve"><value>Links and device files cannot be uploaded.</value></data>
+  <data name="FileTransfer_EmptyFolderSkipped" xml:space="preserve"><value>Empty folder not uploaded.</value></data>
   <data name="FileTransfer_NoTransferableFiles" xml:space="preserve"><value>No transferable files were selected.</value></data>
   <data name="FileTransfer_SelectedFilesReadFailed" xml:space="preserve"><value>Unable to read the selected files or folders.</value></data>
   <data name="FileTransfer_CompletedCountFmt" xml:space="preserve"><value>{0}/{1} completed</value></data>
@@ -1400,11 +1473,15 @@
   <data name="FileTransfer_Transferring" xml:space="preserve"><value>Transferring</value></data>
   <data name="FileTransfer_Saved" xml:space="preserve"><value>Saved</value></data>
   <data name="FileTransfer_Cancelled" xml:space="preserve"><value>Cancelled</value></data>
+  <data name="FileTransfer_RemotePermissionRequired" xml:space="preserve"><value>This server requires the target device to allow remote control even for standalone file transfers.</value></data>
   <data name="FileTransfer_P2pRequired" xml:space="preserve"><value>Could not establish a direct P2P connection. File transfer requires P2P.</value></data>
   <data name="FileTransfer_DirectDisconnected" xml:space="preserve"><value>The direct P2P link disconnected.</value></data>
   <data name="FileTransfer_UpdateRemote" xml:space="preserve"><value>Update Osmium on the remote device to use this page.</value></data>
   <data name="FileTransfer_TransferDenied" xml:space="preserve"><value>The file transfer permission or direction is restricted.</value></data>
   <data name="FileTransfer_DestinationUnavailable" xml:space="preserve"><value>Unable to access the destination path.</value></data>
+  <data name="FileTransfer_DirectoryChanged" xml:space="preserve"><value>The directory changed or the listing expired. Refresh to continue.</value></data>
+  <data name="FileTransfer_DirectoryLimited" xml:space="preserve"><value>This directory is too large to show all entries. Up to 24,000 items are listed.</value></data>
+  <data name="FileTransfer_UnsupportedVolume" xml:space="preserve"><value>The destination volume cannot safely save files without overwriting them. Choose another volume.</value></data>
   <data name="FileTransfer_SourceUnavailable" xml:space="preserve"><value>The source file changed or could not be read.</value></data>
   <data name="FileTransfer_SizeRejected" xml:space="preserve"><value>The remote device rejected this file size.</value></data>
   <data name="FileTransfer_RemoteQueueFull" xml:space="preserve"><value>The remote transfer queue is full.</value></data>
@@ -1550,8 +1627,10 @@
   <data name="FastUpdate_Installing" xml:space="preserve"><value>Installing the update</value></data>
   <data name="FastUpdate_Waiting" xml:space="preserve"><value>Waiting for Osmium to become idle</value></data>
   <data name="FastUpdate_Cancel" xml:space="preserve"><value>Cancel and exit</value></data>
+  <data name="FastUpdate_Skip" xml:space="preserve"><value>Skip this update</value></data>
   <data name="FastUpdate_Cancelling" xml:space="preserve"><value>Exiting safely</value></data>
   <data name="FastUpdate_Retry" xml:space="preserve"><value>Retry</value></data>
+  <data name="FastUpdate_ServiceRestartFailed" xml:space="preserve"><value>Could not start the service. Retry or repair with the full installer.</value></data>
   <data name="FastUpdate_Failed" xml:space="preserve"><value>Update incomplete. Error code {0}</value></data>
   <data name="Peer_RemoteUpdate" xml:space="preserve"><value>Update remotely</value></data>
   <data name="Peer_RemoteUpdateConfirm" xml:space="preserve"><value>Check for and install the latest available version on {0}? The device will go offline during the update.</value></data>
@@ -1566,6 +1645,8 @@
   <data name="Host_DisplayBehaviorExtend" xml:space="preserve"><value>Activate this display</value></data>
   <data name="Host_DisplayBehaviorPrimary" xml:space="preserve"><value>Make this the primary display</value></data>
   <data name="Host_DisplayBehaviorOnly" xml:space="preserve"><value>Use only this display</value></data>
+  <data name="Host_DisplayBehaviorMirrored" xml:space="preserve"><value>High-res, high-refresh local mirror</value></data>
+  <data name="Host_DisplayBehaviorMirroredDesc" xml:space="preserve"><value>When a device on your account or a paired LAN device requests a higher resolution or frame rate, mirror a virtual primary display to the original capture screen. Requires the virtual display driver. Click the local preview to exit. Disconnecting restores the original layout.</value></data>
   <data name="FileTransfer_StandaloneDeniedWindows" xml:space="preserve"><value>On the target Windows device, enable standalone file transfer in Settings → General → File Transfer.</value></data>
   <data name="FileTransfer_StandaloneDeniedMac" xml:space="preserve"><value>On the target Mac, grant folder access from the local device page or enable file transfer in Settings.</value></data>
   <data name="FileTransfer_EditPath" xml:space="preserve"><value>Enter a path and press Enter</value></data>

@@ -11,6 +11,7 @@ import 'package:osmium_mobile/core/models/account_models.dart';
 import 'package:osmium_mobile/core/models/device_identity.dart';
 import 'package:osmium_mobile/core/theme/osmium_motion.dart';
 import 'package:osmium_mobile/core/theme/osmium_theme.dart';
+import 'package:osmium_mobile/ui/shared/app_background.dart';
 import 'package:osmium_mobile/services/session/remote_session_controller.dart';
 import 'package:osmium_mobile/state/app_controller.dart';
 import 'package:osmium_mobile/ui/devices/device_annotations.dart';
@@ -63,15 +64,13 @@ class _DeviceDetailPageState extends ConsumerState<DeviceDetailPage> {
   }
 
   void _connectDesktop(AccountDeviceDto device, {bool viewOnly = false}) {
-    if (!device.isOnline || !device.supportsRemoteHost || !device.allowRemote) {
-      return;
-    }
+    if (!device.canViewDesktop) return;
     widget.onConnect(
       SessionConnectRequest(
         targetDeviceId: device.deviceId,
         targetDeviceName: device.displayName,
         sameAccount: true,
-        viewOnly: viewOnly,
+        viewOnly: viewOnly || !device.allowInput,
       ),
       sourceKey: _previewKey,
     );
@@ -279,15 +278,10 @@ class _DeviceDetailPageState extends ConsumerState<DeviceDetailPage> {
 
     setState(() => _launchDialogVisible = false);
     OsmiumHaptics.confirm();
-    widget.onConnect(
-      SessionConnectRequest(
-        targetDeviceId: item.deviceId,
-        targetDeviceName: result.deviceName,
-        sameAccount: true,
-        viewOnly: false,
-      ),
-      sourceKey: _previewKey,
-    );
+    final device = ref
+        .read(appControllerProvider)
+        .findAccountDevice(item.deviceId);
+    if (device != null) _connectDesktop(device);
   }
 
   @override
@@ -299,7 +293,7 @@ class _DeviceDetailPageState extends ConsumerState<DeviceDetailPage> {
     final bottomPad = MediaQuery.paddingOf(context).bottom;
 
     if (device == null) {
-      return Scaffold(
+      return AppBackgroundScaffold(
         backgroundColor: OsmiumColors.pageBg(isDark),
         body: Column(
           children: [
@@ -322,8 +316,10 @@ class _DeviceDetailPageState extends ConsumerState<DeviceDetailPage> {
 
     final wallpaperPath = app.wallpaperPathFor(device.deviceId);
     final hasWallpaper = wallpaperPath != null && wallpaperPath.isNotEmpty;
-    final controllable =
-        device.isOnline && device.supportsRemoteHost && device.allowRemote;
+    final canView = device.canViewDesktop;
+    final desktopLabel = device.allowInput
+        ? (isZh ? '进入桌面' : context.l10n.remoteControl)
+        : context.l10n.startViewing;
     final supportsExtended =
         device.isComputerDevice &&
         (device.osVersion.toLowerCase().contains('windows') ||
@@ -349,6 +345,9 @@ class _DeviceDetailPageState extends ConsumerState<DeviceDetailPage> {
       alertBody = isZh
           ? '当前设备类型为移动端或网页端，仅电脑端设备支持远程控制。'
           : 'Only desktop hosts can accept incoming remote control sessions.';
+    } else if (!device.allowInput) {
+      alertTitle = context.l10n.viewOnly;
+      alertBody = context.l10n.hostInputNotAllowed;
     } else {
       alertTitle = null;
       alertBody = null;
@@ -369,7 +368,7 @@ class _DeviceDetailPageState extends ConsumerState<DeviceDetailPage> {
           )
         : defaultWallpaper;
 
-    if (!controllable) {
+    if (!canView) {
       previewImage = Stack(
         fit: StackFit.expand,
         children: [
@@ -389,7 +388,7 @@ class _DeviceDetailPageState extends ConsumerState<DeviceDetailPage> {
       );
     }
 
-    return Scaffold(
+    return AppBackgroundScaffold(
       backgroundColor: OsmiumColors.pageBg(isDark),
       body: Stack(
         children: [
@@ -497,7 +496,7 @@ class _DeviceDetailPageState extends ConsumerState<DeviceDetailPage> {
                               children: [
                                 GestureDetector(
                                   behavior: HitTestBehavior.opaque,
-                                  onTap: controllable
+                                  onTap: canView
                                       ? () => _connectDesktop(device)
                                       : null,
                                   child: AspectRatio(
@@ -506,7 +505,7 @@ class _DeviceDetailPageState extends ConsumerState<DeviceDetailPage> {
                                       fit: StackFit.expand,
                                       children: [
                                         previewImage,
-                                        if (controllable)
+                                        if (canView)
                                           Positioned(
                                             left: 0,
                                             right: 0,
@@ -531,11 +530,7 @@ class _DeviceDetailPageState extends ConsumerState<DeviceDetailPage> {
                                                       MainAxisSize.min,
                                                   children: [
                                                     Text(
-                                                      isZh
-                                                          ? '进入桌面'
-                                                          : context
-                                                                .l10n
-                                                                .remoteControl,
+                                                      desktopLabel,
                                                       style: const TextStyle(
                                                         fontFamily: OsmiumTheme
                                                             .fontFamily,
@@ -574,7 +569,7 @@ class _DeviceDetailPageState extends ConsumerState<DeviceDetailPage> {
                                             ? (isZh ? '扩展屏' : 'Extend')
                                             : (isZh ? '设备码' : 'Copy ID'),
                                         enabled: supportsExtended
-                                            ? controllable
+                                            ? canView
                                             : true,
                                         onTap: () {
                                           if (supportsExtended) {
@@ -597,7 +592,7 @@ class _DeviceDetailPageState extends ConsumerState<DeviceDetailPage> {
                                         label: isZh
                                             ? '观看模式'
                                             : context.l10n.viewOnly,
-                                        enabled: controllable,
+                                        enabled: canView,
                                         onTap: () => _connectDesktop(
                                           device,
                                           viewOnly: true,

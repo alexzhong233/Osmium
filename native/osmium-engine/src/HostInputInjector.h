@@ -20,8 +20,16 @@ namespace osmium
         None = 0,
         Local = 1,
         Agent = 2,
-        VirtualHid = 3
+        VirtualHid = 3,
+        HidMaestro = 4
     };
+
+    enum class HidMaestroOp : int32_t
+    {
+        Start = 0, Status = 1, Stop = 2, Key = 3, Button = 4, Move = 5, Wheel = 6
+    };
+
+    enum class HidMaestroState : int32_t { Detached = -2, Failed = -1, Preparing = 0, Ready = 1 };
 
     class HostInputInjector
     {
@@ -36,8 +44,10 @@ namespace osmium
         RECT GetTargetDisplayRect();
         void SetEnabled(bool enabled) { m_Enabled = enabled; }
         void SetVirtualDevices(UsbIpVirtualDevices* virtualDevices) { m_VirtualDevices = virtualDevices; }
-        void SetVirtualMousePreferred(bool preferred) { m_UseVirtualMouse.store(preferred); }
-        void SetVirtualKeyboardPreferred(bool preferred) { m_UseVirtualKeyboard.store(preferred); }
+        void SetInputBackend(proto::InputBackend backend);
+        void SetHidMaestroCallback(OsmiumHidMaestroCallback callback) { m_HidMaestro.store(callback); }
+        bool HasHidMaestro() const { return m_HidMaestro.load() != nullptr; }
+        int32_t HidMaestro(HidMaestroOp op, int32_t first = 0, int32_t second = 0);
 
         void InjectPacket(const uint8_t* data, size_t len);
         void ReleaseAllInputs();
@@ -59,6 +69,9 @@ namespace osmium
         };
 
         bool WillUseVirtualMouse(const uint8_t* data, size_t len) const;
+        HeldInputRoute VirtualMouseRoute() const;
+        HeldInputRoute TryPressVirtualKey(uint16_t scan);
+        void ReleaseVirtualKey(HeldInputRoute route, uint16_t scan);
         bool EnsureAgentConnectedLocked();
         void CloseAgentPipeLocked();
         bool SendAgentMessageLocked(AgentInputOp op, const void* payload, size_t payloadLen);
@@ -66,6 +79,7 @@ namespace osmium
         bool TryForwardReleaseAllToAgent();
 
         void InjectKey(const proto::InputKeyPayload& pkt);
+        void AlignNumLock(const proto::InputKeyboardKeyPayload& key);
         void InjectKeyboardKey(const proto::InputKeyboardKeyPayload& pkt);
         void InjectMouseButton(const proto::InputMouseButtonPayload& pkt);
         void InjectMouseClick(const proto::InputMouseClickPayload& pkt);
@@ -92,8 +106,8 @@ namespace osmium
         std::optional<uint16_t> m_LastSecureTouchEdge;
         std::mutex m_RectMutex;
         std::atomic<bool> m_Enabled{true};
-        std::atomic<bool> m_UseVirtualMouse{false};
-        std::atomic<bool> m_UseVirtualKeyboard{false};
+        std::atomic<proto::InputBackend> m_InputBackend{proto::InputBackend::UserMode};
+        std::atomic<OsmiumHidMaestroCallback> m_HidMaestro{nullptr};
         UsbIpVirtualDevices* m_VirtualDevices = nullptr;
         HDESK m_LastInputDesk = nullptr;
         int32_t m_WheelAccumX = 0;
@@ -125,6 +139,8 @@ namespace osmium
             proto::InputKeyboardKeyPayload key;
             HeldInputRoute route;
         };
+        std::optional<bool> m_PendingNumLock;
+        uint64_t m_NumLockDeadline = 0;
 
         mutable std::mutex m_HeldMutex;
         HeldMouseButton m_HeldButtons[proto::kMouseButtonCount]{};

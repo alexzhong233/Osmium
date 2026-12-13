@@ -2019,6 +2019,7 @@ class AccountService {
       final resp = await _sendAuthed(
         'POST',
         '/api/account/devices/rename',
+        expectedUserId: _session?.userId,
         body: {'device_id': normalizedId, 'custom_name': customName.trim()},
       );
       final parsed = _parseEnvelope<List<AccountDeviceDto>>(resp, (m) {
@@ -2048,6 +2049,7 @@ class AccountService {
       final resp = await _sendAuthed(
         'POST',
         '/api/account/devices/remove',
+        expectedUserId: _session?.userId,
         body: {'device_id': normalizedId},
       );
       final parsed = _parseEnvelope<List<AccountDeviceDto>>(resp, (m) {
@@ -2453,8 +2455,8 @@ class AccountService {
 
   Future<void> clearSession() async {
     _session = null;
-    await _secureStorage.clearAccountSession();
     _sessionController.add(null);
+    await _secureStorage.clearAccountSession();
   }
 
   Future<AccountApiResult<Map<String, dynamic>>> _accountOperation(

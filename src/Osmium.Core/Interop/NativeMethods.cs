@@ -290,6 +290,13 @@ public struct OsmiumHostStats
     public string PeerEndpoint;
 }
 
+public enum OsmiumMicState
+{
+    Off,
+    Pending,
+    Capturing
+}
+
 internal enum OsmiumHostAudioMode
 {
     Disabled = 0,
@@ -523,6 +530,11 @@ public static partial class NativeMethods
     public static partial int Osmium_EndHostDisplayBehavior(uint slotId);
 
     [LibraryImport(DllName)]
+    [DefaultDllImportSearchPaths(DllImportSearchPath.AssemblyDirectory | DllImportSearchPath.System32)]
+    [UnmanagedCallConv(CallConvs = [typeof(CallConvCdecl)])]
+    public static partial int Osmium_RunDisplayRecovery(nuint pipe, nuint ready, nuint owner);
+
+    [LibraryImport(DllName)]
     [UnmanagedCallConv(CallConvs = [typeof(CallConvCdecl)])]
     public static partial int Osmium_RunSystemService();
 
@@ -727,9 +739,11 @@ public static partial class NativeMethods
         in OsmiumClientConfig negotiatedClientProfile,
         in OsmiumHostCallbacks callbacks,
         out IntPtr outHostHandle,
-        bool fixedFrameRate = false)
+        bool fixedFrameRate = false,
+        bool mirrorPhysicalDisplay = false)
     {
-        int result = StartHostSessionBinding.Value(transport, in config, in negotiatedClientProfile, in callbacks, out outHostHandle);
+        var start = mirrorPhysicalDisplay ? StartMirroredHostSessionBinding.Value : StartHostSessionBinding.Value;
+        int result = start(transport, in config, in negotiatedClientProfile, in callbacks, out outHostHandle);
         if (result != 0 && outHostHandle != IntPtr.Zero && fixedFrameRate)
         {
             try { Osmium_HostSetFixedFrameRate(outHostHandle, 1); }
@@ -760,6 +774,10 @@ public static partial class NativeMethods
 
     [LibraryImport(DllName)]
     [UnmanagedCallConv(CallConvs = [typeof(CallConvCdecl)])]
+    internal static partial void Osmium_HostConfigureInputDrivers(IntPtr hostHandle, IntPtr callback);
+
+    [LibraryImport(DllName)]
+    [UnmanagedCallConv(CallConvs = [typeof(CallConvCdecl)])]
     public static partial int Osmium_HostSendAuxData(IntPtr hostHandle, byte[] data, int length);
 
     public static int Osmium_StartClientEmbedded(
@@ -770,8 +788,15 @@ public static partial class NativeMethods
         float dpiScale,
         in OsmiumClientConfig config,
         in OsmiumClientCallbacks callbacks,
-        out IntPtr outClientHandle) =>
-        StartClientEmbeddedBinding.Value(transport, swapChainPanelIUnknown, initialWidth, initialHeight, dpiScale, in config, in callbacks, out outClientHandle);
+        out IntPtr outClientHandle,
+        bool viewOnly = false)
+    {
+        var start = viewOnly ? StartViewerEmbeddedBinding.Value : StartClientEmbeddedBinding.Value;
+        outClientHandle = IntPtr.Zero;
+        if (start == null) return 0;
+        return start(transport, swapChainPanelIUnknown, initialWidth, initialHeight, dpiScale,
+            in config, in callbacks, out outClientHandle);
+    }
 
     [LibraryImport(DllName)]
     [UnmanagedCallConv(CallConvs = [typeof(CallConvCdecl)])]
@@ -796,6 +821,10 @@ public static partial class NativeMethods
     [LibraryImport(DllName)]
     [UnmanagedCallConv(CallConvs = [typeof(CallConvCdecl)])]
     public static partial void Osmium_ClientSetViewRotation(IntPtr clientHandle, int quarterTurns);
+
+    [LibraryImport(DllName)]
+    [UnmanagedCallConv(CallConvs = [typeof(CallConvCdecl)])]
+    public static partial uint Osmium_ClientPresentedFrameId(IntPtr clientHandle);
 
     [LibraryImport(DllName)]
     [UnmanagedCallConv(CallConvs = [typeof(CallConvCdecl)])]
@@ -861,7 +890,15 @@ public static partial class NativeMethods
 
     [LibraryImport(DllName)]
     [UnmanagedCallConv(CallConvs = [typeof(CallConvCdecl)])]
+    public static partial OsmiumMicState Osmium_ClientGetMicState(IntPtr clientHandle);
+
+    [LibraryImport(DllName)]
+    [UnmanagedCallConv(CallConvs = [typeof(CallConvCdecl)])]
     public static partial void Osmium_ClientSendSystemAction(IntPtr clientHandle, int action);
+
+    [LibraryImport(DllName)]
+    [UnmanagedCallConv(CallConvs = [typeof(CallConvCdecl)])]
+    public static partial int Osmium_ClientSendLockPin(IntPtr clientHandle, ulong readyAtMs, [In] byte[] digits, int length);
 
     [LibraryImport(DllName)]
     [UnmanagedCallConv(CallConvs = [typeof(CallConvCdecl)])]
@@ -880,6 +917,24 @@ public static partial class NativeMethods
     [LibraryImport(DllName)]
     [UnmanagedCallConv(CallConvs = [typeof(CallConvCdecl)])]
     public static partial void Osmium_ClientPreferVirtualKeyboard(IntPtr clientHandle, int preferred);
+
+    [LibraryImport(DllName)]
+    [UnmanagedCallConv(CallConvs = [typeof(CallConvCdecl)])]
+    public static partial void Osmium_ClientSetInputBackend(IntPtr clientHandle, int useDriver);
+
+    [LibraryImport(DllName)]
+    [UnmanagedCallConv(CallConvs = [typeof(CallConvCdecl)])]
+    public static partial void Osmium_ClientSelectInputBackend(IntPtr clientHandle, int backend);
+
+    public static bool SupportsHidMaestroSelection => HidMaestroSelectionAvailable.Value;
+
+    private static readonly Lazy<bool> HidMaestroSelectionAvailable =
+        new(() => NativeLibrary.TryGetExport(EngineModule.Value, nameof(Osmium_ClientSelectInputBackend), out _));
+
+    public static bool SupportsInputBackendSelection => InputBackendAvailable.Value;
+
+    private static readonly Lazy<bool> InputBackendAvailable =
+        new(() => NativeLibrary.TryGetExport(EngineModule.Value, nameof(Osmium_ClientSetInputBackend), out _));
 
     [LibraryImport(DllName)]
     [UnmanagedCallConv(CallConvs = [typeof(CallConvCdecl)])]
@@ -1052,6 +1107,11 @@ public static partial class NativeMethods
     private static readonly Lazy<StartHostSessionExport> StartHostSessionBinding =
         new(() => GetEngineExport<StartHostSessionExport>(nameof(Osmium_StartHostSession)));
 
+    private static readonly Lazy<StartHostSessionExport> StartMirroredHostSessionBinding =
+        new(() => NativeLibrary.TryGetExport(EngineModule.Value, "Osmium_StartMirroredHostSession", out var address)
+            ? Marshal.GetDelegateForFunctionPointer<StartHostSessionExport>(address)
+            : StartHostSessionBinding.Value);
+
     [UnmanagedFunctionPointer(CallingConvention.Cdecl)]
     private delegate int StartClientEmbeddedExport(
         IntPtr transport,
@@ -1065,6 +1125,10 @@ public static partial class NativeMethods
 
     private static readonly Lazy<StartClientEmbeddedExport> StartClientEmbeddedBinding =
         new(() => GetEngineExport<StartClientEmbeddedExport>(nameof(Osmium_StartClientEmbedded)));
+
+    private static readonly Lazy<StartClientEmbeddedExport?> StartViewerEmbeddedBinding =
+        new(() => NativeLibrary.TryGetExport(EngineModule.Value, "Osmium_StartViewerEmbedded", out var address)
+            ? Marshal.GetDelegateForFunctionPointer<StartClientEmbeddedExport>(address) : null);
 
     [UnmanagedFunctionPointer(CallingConvention.Cdecl)]
     private delegate void ClientSetCursorShapeCallbackExport(IntPtr clientHandle,

@@ -13,6 +13,7 @@ import 'package:osmium_mobile/ui/shared/osmium_ui_kit.dart';
 String _presetLabel(BuildContext context, String id) {
   final l10n = context.l10n;
   return switch (id) {
+    'tiffanyCream' => l10n.themeColorTiffanyCream,
     'mint' => l10n.themeColorMint,
     'skyBlue' => l10n.themeColorSkyBlue,
     'indigo' => l10n.themeColorIndigo,
@@ -62,10 +63,12 @@ class ThemeColorCard extends StatelessWidget {
     final matched = _matchedPreset;
     final isCustom = matched == null;
     final isDefault = selectedArgb == OsmiumColors.defaultBrandArgb;
+    final isTiffany = selectedArgb == OsmiumAccentPalette.tiffanyArgb;
     final hex = OsmiumColors.formatHex(selectedArgb);
-    final summary = matched != null
-        ? '${_presetLabel(context, matched.id)} · $hex'
-        : '${context.l10n.themeColorCustom} · $hex';
+    final label = matched == null
+        ? context.l10n.themeColorCustom
+        : _presetLabel(context, matched.id);
+    final summary = isDefault ? label : '$label - $hex';
 
     return MobileCard(
       padding: const EdgeInsets.fromLTRB(16, 16, 16, 18),
@@ -96,6 +99,7 @@ class ThemeColorCard extends StatelessWidget {
                           height: 10,
                           decoration: BoxDecoration(
                             color: Color(selectedArgb),
+                            gradient: isTiffany ? OsmiumAccentPalette.swatch : null,
                             shape: BoxShape.circle,
                             border: Border.all(
                               color: isDark
@@ -146,6 +150,11 @@ class ThemeColorCard extends StatelessWidget {
             ],
           ),
           const SizedBox(height: 16),
+          _TiffanyCreamTile(
+            selected: isTiffany,
+            onTap: () => onChanged(OsmiumAccentPalette.tiffanyArgb),
+          ),
+          const SizedBox(height: 14),
           LayoutBuilder(
             builder: (context, constraints) {
               final cols = constraints.maxWidth >= 520 ? 10 : 5;
@@ -155,7 +164,9 @@ class ThemeColorCard extends StatelessWidget {
                   (constraints.maxWidth - hGap * (cols - 1)) / cols;
 
               final items = <Widget>[
-                for (final preset in OsmiumColors.themePresets)
+                for (final preset in OsmiumColors.themePresets.where(
+                  (preset) => preset.argb != OsmiumAccentPalette.tiffanyArgb,
+                ))
                   SizedBox(
                     width: tileWidth,
                     child: _PresetColorTile(
@@ -183,6 +194,70 @@ class ThemeColorCard extends StatelessWidget {
             },
           ),
         ],
+      ),
+    );
+  }
+}
+
+class _TiffanyCreamTile extends StatelessWidget {
+  const _TiffanyCreamTile({required this.selected, required this.onTap});
+
+  final bool selected;
+  final VoidCallback onTap;
+
+  @override
+  Widget build(BuildContext context) {
+    const palette = OsmiumAccentPalette.tiffanyCream;
+    const cream = OsmiumAccentPalette.cream;
+    final isDark = Theme.of(context).brightness == Brightness.dark;
+    return Semantics(
+      label: context.l10n.themeColorTiffanyCream,
+      button: true,
+      selected: selected,
+      child: GestureDetector(
+        onTap: onTap,
+        child: AnimatedContainer(
+          duration: OsmiumMotion.durationOr(context, OsmiumMotion.quick),
+          padding: const EdgeInsets.symmetric(vertical: 14),
+          decoration: BoxDecoration(
+            borderRadius: BorderRadius.circular(16),
+            gradient: OsmiumAccentPalette.swatch,
+            border: Border.all(
+              color: selected
+                  ? (isDark ? palette.brandDark : palette.brandTextLight)
+                  : OsmiumColors.cardBorder(isDark),
+              width: 1.5,
+            ),
+          ),
+          child: Stack(
+            alignment: Alignment.center,
+            children: [
+              Row(
+                children: [
+                  for (final color in [palette.brandLight, cream])
+                    Expanded(
+                      child: Padding(
+                        padding: const EdgeInsets.symmetric(horizontal: 16),
+                        child: FittedBox(
+                          fit: BoxFit.scaleDown,
+                          child: Text(
+                            OsmiumColors.formatHex(color.toARGB32()),
+                            style: OsmiumTheme.monoStyle(
+                              fontSize: 14,
+                              fontWeight: FontWeight.w600,
+                              color: palette.onBrand,
+                            ),
+                          ),
+                        ),
+                      ),
+                    ),
+                ],
+              ),
+              if (selected)
+                Icon(Icons.check_circle_rounded, size: 20, color: palette.onBrand),
+            ],
+          ),
+        ),
       ),
     );
   }
@@ -617,7 +692,9 @@ class _CustomThemeColorDialogBodyState
                     counterText: '',
                     border: InputBorder.none,
                     isDense: true,
-                    hintText: '3FDEB8',
+                    hintText: OsmiumColors.formatHex(
+                      OsmiumColors.defaultBrandArgb,
+                    ).substring(1),
                     hintStyle: OsmiumTheme.monoStyle(
                       fontSize: 15,
                       color: OsmiumColors.textMuted(isDark),

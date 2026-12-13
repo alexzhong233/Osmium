@@ -11,7 +11,7 @@ internal sealed record FileJobSnapshot(long Id, long Batch, string Name, bool Up
     public bool Active => State is FileJobState.Transferring or FileJobState.Queued;
 }
 
-internal sealed class FileWorkspaceQueue(FileWorkspace workspace, int initialParallelism) : IDisposable
+internal sealed class FileWorkspaceQueue(FileWorkspace workspace, int initialParallelism) : IAsyncDisposable
 {
     private sealed class Job(long id, long batch, bool upload, string name, string source, string target, string displayTarget,
         long size)
@@ -24,6 +24,7 @@ internal sealed class FileWorkspaceQueue(FileWorkspace workspace, int initialPar
         public readonly string Target = target;
         public readonly long Size = size;
         public readonly TransferRate Rate = new();
+        public IDisposable? DownloadFolder;
         public string Destination = displayTarget;
         public long Bytes;
         public FileJobState State;
@@ -39,6 +40,7 @@ internal sealed class FileWorkspaceQueue(FileWorkspace workspace, int initialPar
     private long _batch;
     private int _running;
     private bool _closed;
+    private readonly TaskCompletionSource _drained = new(TaskCreationOptions.RunContinuationsAsynchronously);
 
     public void SetParallelism(int value)
     {
@@ -50,15 +52,22 @@ internal sealed class FileWorkspaceQueue(FileWorkspace workspace, int initialPar
     }
 
     public void Enqueue(bool upload, IEnumerable<(string Name, string Source, string Target, string DisplayTarget,
-        long Size)> files)
+        long Size)> files, List<(string Source, string Reason)>? skipped = null)
     {
         lock (_sync)
         {
             if (_closed) return;
             if (!_jobs.Any(job => job.State is FileJobState.Queued or FileJobState.Transferring)) _batch++;
+            if (skipped != null)
+            {
+                foreach (var (source, reason) in skipped)
+                    _jobs.Add(new Job(++_nextId, _batch, upload, Path.GetFileName(source), source, "", "", 0)
+                        { State = FileJobState.Failed, Error = reason });
+            }
             foreach (var file in files)
             {
                 var job = new Job(++_nextId, _batch, upload, file.Name, file.Source, file.Target, file.DisplayTarget, file.Size);
+                if (!upload) job.DownloadFolder = FileWorkspace.DeferFolderReveal(file.Target);
                 _jobs.Add(job);
                 _pending.Enqueue(job);
             }
@@ -87,7 +96,11 @@ internal sealed class FileWorkspaceQueue(FileWorkspace workspace, int initialPar
             foreach (var job in _jobs)
             {
                 if (id != null && job.Id != id) continue;
-                if (job.State == FileJobState.Queued) job.State = FileJobState.Cancelled;
+                if (job.State == FileJobState.Queued)
+                {
+                    job.State = FileJobState.Cancelled;
+                    job.DownloadFolder?.Dispose();
+                }
                 if (job.State == FileJobState.Transferring) job.Stop?.Cancel();
             }
         }
@@ -139,19 +152,23 @@ internal sealed class FileWorkspaceQueue(FileWorkspace workspace, int initialPar
                 job.State = state;
                 job.Error = error;
                 job.Stop = null;
+                job.DownloadFolder?.Dispose();
                 stop.Dispose();
                 _running--;
+                if (_closed && _running == 0) _drained.TrySetResult();
                 StartAvailableLocked();
             }
         }
     }
 
-    public void Dispose()
+    public ValueTask DisposeAsync()
     {
         lock (_sync)
         {
             _closed = true;
             Cancel();
+            if (_running == 0) _drained.TrySetResult();
+            return new ValueTask(_drained.Task);
         }
     }
 

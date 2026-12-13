@@ -11,6 +11,19 @@ namespace osmium
 
     namespace
     {
+        ComPtr<IMMDeviceEnumerator> CreateMicDeviceEnumerator()
+        {
+            ComPtr<IMMDeviceEnumerator> enumerator;
+            const HRESULT hr = CoCreateInstance(__uuidof(MMDeviceEnumerator), nullptr, CLSCTX_ALL,
+                                                IID_PPV_ARGS(&enumerator));
+            if (FAILED(hr))
+            {
+                OSM_LOG_WARN("Client microphone enumerator creation failed (hr=0x%08X)", static_cast<uint32_t>(hr));
+                return {};
+            }
+            return enumerator;
+        }
+
         std::string WideToUtf8(const wchar_t* wide)
         {
             if (!wide || !*wide) return {};
@@ -43,8 +56,8 @@ namespace osmium
         HRESULT hrCom = CoInitializeEx(nullptr, COINIT_MULTITHREADED);
 
         {
-            ComPtr<IMMDeviceEnumerator> en;
-            if (SUCCEEDED(CoCreateInstance(__uuidof(IMMDeviceEnumerator), nullptr, CLSCTX_ALL, IID_PPV_ARGS(&en))))
+            auto en = CreateMicDeviceEnumerator();
+            if (en)
             {
                 std::wstring defaultId;
                 ComPtr<IMMDevice> defDev;
@@ -59,10 +72,15 @@ namespace osmium
                 }
 
                 ComPtr<IMMDeviceCollection> col;
-                if (SUCCEEDED(en->EnumAudioEndpoints(eCapture, DEVICE_STATE_ACTIVE, &col)))
+                UINT count = 0;
+                HRESULT hr = en->EnumAudioEndpoints(eCapture, DEVICE_STATE_ACTIVE, &col);
+                if (SUCCEEDED(hr)) hr = col->GetCount(&count);
+                if (FAILED(hr))
                 {
-                    UINT count = 0;
-                    col->GetCount(&count);
+                    OSM_LOG_WARN("Client microphone enumeration failed (hr=0x%08X)", static_cast<uint32_t>(hr));
+                }
+                else
+                {
                     for (UINT i = 0; i < count; ++i)
                     {
                         ComPtr<IMMDevice> dev;
@@ -131,7 +149,7 @@ namespace osmium
         SetThreadPriority(GetCurrentThread(), THREAD_PRIORITY_ABOVE_NORMAL);
         HRESULT hrCom = CoInitializeEx(nullptr, COINIT_MULTITHREADED);
 
-        ComPtr<IMMDeviceEnumerator> en;
+        auto en = CreateMicDeviceEnumerator();
         ComPtr<IMMDevice> device;
         ComPtr<IAudioClient> client;
         ComPtr<IAudioCaptureClient> capture;
@@ -143,6 +161,7 @@ namespace osmium
 
         auto cleanup = [&]()
         {
+            m_StopFlag.store(true);
             m_Running.store(false);
             if (mixFmt)
             {
@@ -175,29 +194,28 @@ namespace osmium
             if (SUCCEEDED(hrCom)) CoUninitialize();
         };
 
-        if (FAILED(CoCreateInstance(__uuidof(IMMDeviceEnumerator), nullptr, CLSCTX_ALL, IID_PPV_ARGS(&en))))
+        if (!en)
         {
             cleanup();
             return;
         }
 
-        HRESULT hrDev = E_FAIL;
-        if (!deviceIdUtf8.empty())
-        {
-            std::wstring wid = Utf8ToWideLocal(deviceIdUtf8);
-            hrDev = en->GetDevice(wid.c_str(), &device);
-        }
+        const HRESULT hrDev = deviceIdUtf8.empty()
+            ? en->GetDefaultAudioEndpoint(eCapture, eConsole, &device)
+            : en->GetDevice(Utf8ToWideLocal(deviceIdUtf8).c_str(), &device);
         if (FAILED(hrDev) || !device)
         {
-            hrDev = en->GetDefaultAudioEndpoint(eCapture, eConsole, &device);
+            OSM_LOG_WARN("Client microphone lookup failed (hr=0x%08X)", static_cast<uint32_t>(hrDev));
+            cleanup();
+            return;
         }
-        if (FAILED(hrDev) || !device ||
-            FAILED(
-                device->Activate(__uuidof(IAudioClient), CLSCTX_ALL, nullptr, reinterpret_cast<void**>(client.
-                    GetAddressOf()))) ||
-            FAILED(client->GetMixFormat(&mixFmt)) || !mixFmt)
+
+        HRESULT hrAudio = device->Activate(__uuidof(IAudioClient), CLSCTX_ALL, nullptr,
+                                           reinterpret_cast<void**>(client.GetAddressOf()));
+        if (SUCCEEDED(hrAudio) && client) hrAudio = client->GetMixFormat(&mixFmt);
+        if (FAILED(hrAudio) || !mixFmt)
         {
-            OSM_LOG_WARN("Client microphone unavailable; virtual mic uplink idle");
+            OSM_LOG_WARN("Client microphone open failed (hr=0x%08X)", static_cast<uint32_t>(hrAudio));
             cleanup();
             return;
         }
@@ -255,7 +273,7 @@ namespace osmium
             return;
         }
 
-        if (FAILED(client->Start()))
+        if (m_StopFlag.load() || FAILED(client->Start()))
         {
             cleanup();
             return;
@@ -325,11 +343,11 @@ namespace osmium
 
                 capture->ReleaseBuffer(numFrames);
 
-                while (fifo.size() - fifoReadPos >= kFrameFloats)
+                while (!m_StopFlag.load() && fifo.size() - fifoReadPos >= kFrameFloats)
                 {
                     int encoded = opus_encode_float(opus, fifo.data() + fifoReadPos, kFrameSamples, opusBuf,
                                                     sizeof(opusBuf));
-                    if (encoded > 0 && m_Callback)
+                    if (encoded > 0 && m_Callback && !m_StopFlag.load())
                     {
                         m_Callback(opusBuf, encoded, kFrameSamples);
                     }

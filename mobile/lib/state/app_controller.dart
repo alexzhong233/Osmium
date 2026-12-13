@@ -106,6 +106,16 @@ class AppController extends ChangeNotifier {
   List<QuickLaunchAppDto> _quickLaunchApps = const [];
   List<QuickLaunchAppDto> get quickLaunchApps => _quickLaunchApps;
 
+  int _accountGeneration = 0;
+
+  DeviceListOwner? get _deviceListOwner {
+    final userId = accountService.session?.userId;
+    if (!isLoggedIn || userId == null || userId.isEmpty || userId != _account?.userId) {
+      return null;
+    }
+    return (userId: userId, generation: _accountGeneration);
+  }
+
   bool _refreshingQuickLaunch = false;
   bool get refreshingQuickLaunch => _refreshingQuickLaunch;
 
@@ -131,6 +141,7 @@ class AppController extends ChangeNotifier {
 
   StreamSubscription<SignalingConnectionState>? _sigStateSub;
   StreamSubscription<bool>? _sigAccountAuthSub;
+  StreamSubscription<String>? _sigAccountRevokedSub;
   StreamSubscription<List<AccountDeviceDto>>? _sigDevicesSub;
   StreamSubscription<void>? _sigUnreachableSub;
   StreamSubscription<void>? _sigQuickLaunchSyncSub;
@@ -198,12 +209,19 @@ class AppController extends ChangeNotifier {
       }
     });
 
+    _sigAccountRevokedSub = signaling.accountRevokedStream.listen((userId) {
+      if (accountService.session?.userId == userId) {
+        unawaited(accountService.clearSession());
+      }
+    });
+
     _sigUnreachableSub = signaling.unreachableStream.listen((_) {
       if (_signalingEverConnected || !_unreachableAlertArmed) return;
       _unreachableAlertArmed = false;
       _serverUnreachableCtrl.add(null);
     });
 
+    signaling.deviceListOwner = () => _deviceListOwner;
     _sigDevicesSub = signaling.accountDevicesStream.listen((devices) {
       _accountDevices = devices
           .where((d) => d.deviceId != _identity.deviceId)
@@ -226,6 +244,7 @@ class AppController extends ChangeNotifier {
       final prevUserId = _account?.userId;
       final prevLtoken = _account?.ltoken;
       _account = session;
+      if (prevUserId != session?.userId) _resetAccountLists();
       if ((prevUserId == null) != (session == null)) _updateBackgroundPresence();
       if (session != null && session.assignedDeviceId != null) {
         final normAssigned = DeviceIdentity.normalizeDeviceId(
@@ -251,12 +270,6 @@ class AppController extends ChangeNotifier {
         } else if (_oauthBindings == null) {
           unawaited(refreshOAuthBindings());
         }
-      } else {
-        _accountDevices = const [];
-        _quickLaunchApps = const [];
-        _oauthBindings = null;
-        _oauthBindingsLoading = false;
-        _oauthBindingsFailed = false;
       }
       notifyListeners();
     });
@@ -444,11 +457,13 @@ class AppController extends ChangeNotifier {
         message: OsmiumI18n.current.notSignedIn,
       );
     }
+    final generation = _accountGeneration;
     _oauthBindingsLoading = true;
     _oauthBindingsFailed = false;
     notifyListeners();
     try {
       final res = await accountService.fetchOAuthBindings();
+      if (generation != _accountGeneration) return res;
       if (res.ok && res.data != null) {
         _oauthBindings = res.data;
         _oauthBindingsFailed = false;
@@ -457,8 +472,10 @@ class AppController extends ChangeNotifier {
       }
       return res;
     } finally {
-      _oauthBindingsLoading = false;
-      notifyListeners();
+      if (generation == _accountGeneration) {
+        _oauthBindingsLoading = false;
+        notifyListeners();
+      }
     }
   }
 
@@ -624,6 +641,7 @@ class AppController extends ChangeNotifier {
         effective.signalingServerUrl != _settings.signalingServerUrl;
     _settings = effective;
     if (serverChanged) {
+      _resetAccountLists();
       accountService.setApiBaseUrl(
         SignalingClient.apiBaseUrlFromSignaling(effective.signalingServerUrl),
       );
@@ -647,8 +665,19 @@ class AppController extends ChangeNotifier {
     }
   }
 
+  void _resetAccountLists() {
+    _accountGeneration++;
+    _refreshingQuickLaunch = false;
+    _accountDevices = const [];
+    _quickLaunchApps = const [];
+    _oauthBindings = null;
+    _oauthBindingsLoading = false;
+    _oauthBindingsFailed = false;
+  }
+
   Future<void> refreshAccountDevices({bool silent = false}) async {
-    if (!accountService.isLoggedIn) return;
+    final owner = _deviceListOwner;
+    if (owner == null) return;
     if (_devicesFetchInFlight) {
       _pendingDevicesRefresh = true;
       return;
@@ -661,7 +690,7 @@ class AppController extends ChangeNotifier {
     }
     try {
       final res = await accountService.fetchDevices();
-      if (res.ok && res.data != null) {
+      if (owner == _deviceListOwner && res.ok && res.data != null) {
         _accountDevices = res.data!
             .where((d) => d.deviceId != _identity.deviceId)
             .toList();
@@ -679,16 +708,19 @@ class AppController extends ChangeNotifier {
 
   Future<void> refreshQuickLaunchApps() async {
     if (!accountService.isLoggedIn || _refreshingQuickLaunch) return;
+    final generation = _accountGeneration;
     _refreshingQuickLaunch = true;
     notifyListeners();
     try {
       final res = await accountService.fetchQuickLaunchApps();
-      if (res.ok && res.data != null) {
+      if (generation == _accountGeneration && res.ok && res.data != null) {
         _quickLaunchApps = res.data!;
       }
     } finally {
-      _refreshingQuickLaunch = false;
-      notifyListeners();
+      if (generation == _accountGeneration) {
+        _refreshingQuickLaunch = false;
+        notifyListeners();
+      }
     }
   }
 
@@ -888,7 +920,11 @@ class AppController extends ChangeNotifier {
         );
       }
       if (evt.ok && evt.status.toLowerCase() == 'ready') {
-        onStage(OsmiumI18n.current.theAppWindowIsReadyStartingRemoteControl);
+        onStage(
+          findAccountDevice(targetId)?.allowInput == false
+              ? OsmiumI18n.current.startViewing
+              : OsmiumI18n.current.theAppWindowIsReadyStartingRemoteControl,
+        );
         return (
           ok: true,
           message: '',
@@ -924,7 +960,10 @@ class AppController extends ChangeNotifier {
   }
 
   Future<bool> renameRemoteDevice(String deviceId, String customName) async {
+    final owner = _deviceListOwner;
+    if (owner == null) return false;
     final res = await accountService.renameDevice(deviceId, customName);
+    if (owner != _deviceListOwner) return false;
     if (res.ok) {
       if (res.data != null) {
         _accountDevices = res.data!
@@ -939,7 +978,10 @@ class AppController extends ChangeNotifier {
   }
 
   Future<bool> removeRemoteDevice(String deviceId) async {
+    final owner = _deviceListOwner;
+    if (owner == null) return false;
     final res = await accountService.removeDevice(deviceId);
+    if (owner != _deviceListOwner) return false;
     if (res.ok) {
       final normalized = DeviceIdentity.normalizeDeviceId(deviceId);
       if (res.data != null) {
@@ -1077,11 +1119,7 @@ class AppController extends ChangeNotifier {
       deviceId: _identity.deviceId,
       revokeAll: revokeAll,
     );
-    _accountDevices = const [];
-    _quickLaunchApps = const [];
-    _oauthBindings = null;
-    _oauthBindingsLoading = false;
-    _oauthBindingsFailed = false;
+    if (!accountService.isLoggedIn) _resetAccountLists();
     notifyListeners();
   }
 
@@ -1119,6 +1157,8 @@ class AppController extends ChangeNotifier {
     unawaited(platformBridge?.setConnectionPresence(enabled: false, sessionActive: false));
     _sigStateSub?.cancel();
     _sigAccountAuthSub?.cancel();
+    _sigAccountRevokedSub?.cancel();
+    signaling.deviceListOwner = null;
     _sigDevicesSub?.cancel();
     _sigUnreachableSub?.cancel();
     _sigQuickLaunchSyncSub?.cancel();

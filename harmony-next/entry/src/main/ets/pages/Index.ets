@@ -4,7 +4,6 @@ import { C, TextStyles } from '../common/Theme';
 import { AppIcon } from '../common/Icons';
 import { Layout } from '../common/Layout';
 import { T } from '../common/I18n';
-import { deviceAnnotationTags, deviceNoteLimit, deviceTagLabel, deviceTagTint } from '../common/DeviceAnnotations';
 import {
   AccountSession,
   Device,
@@ -17,13 +16,15 @@ import { DeviceIdentity } from '../services/DeviceIdentity';
 import { ThemeManager } from '../services/ThemeManager';
 import { SystemBars } from '../common/SystemBars';
 import { OsmiumApi } from '../services/OsmiumApi';
+import { HostService } from '../services/HostService';
+import { AppLock } from '../services/AppLock';
+import { PinPad } from '../components/PinPad';
 import { DevicesView } from '../views/DevicesView';
 import { QuickLaunchView } from '../views/QuickLaunchView';
 import { ConnectView } from '../views/ConnectView';
 import { MeView } from '../views/MeView';
 import { LoginView } from '../views/LoginView';
 import { BottomDock } from '../components/Dock';
-import { Pill } from '../components/Basics';
 import { LaunchSplash } from '../components/Splash';
 
 @Entry
@@ -55,12 +56,12 @@ struct Index {
   @State renaming: boolean = false;
   @State requestingRemoteUpdate: boolean = false;
   @State renameText: string = '';
-  @State editingAnnotations: boolean = false;
-  @State savingAnnotations: boolean = false;
-  @State annotationNote: string = '';
-  @State annotationColor: string = '';
   @State showSplash: boolean = true;
   @State vpWidth: number = 360;
+  @State locked: boolean = false;
+  @State lockPin: string = '';
+  @State lockError: string = '';
+  @State lockBusy: boolean = false;
 
   private lastReload: number = 0;
 
@@ -84,6 +85,9 @@ struct Index {
 
   onPageShow(): void {
     this.history = Store.loadHistory();
+    if (Store.getBool('host_allowed', false) && this.session !== null) {
+      HostService.shared().start();
+    }
     if (Store.getBool('devices_dirty', false)) {
       Store.setBool('devices_dirty', false);
       // Paint the optimistic cache first (it may already contain a local rename)
@@ -117,6 +121,7 @@ struct Index {
   }
 
   private bootstrap(): void {
+    this.locked = AppLock.isEnabled();
     this.history = Store.loadHistory();
     const saved = Store.loadSession();
     if (saved !== null && !saved.isDemo && (saved.stoken.length === 0 || saved.ltoken.length === 0)) {
@@ -124,8 +129,7 @@ struct Index {
       // challenge. Drop it so the user is asked to sign in again.
       Store.saveSession(null);
       Store.clearDevices();
-      this.session = null;
-      this.showLogin = true;
+      this.showSignedOut();
       return;
     }
     this.session = saved;
@@ -223,12 +227,19 @@ struct Index {
     });
   }
 
-  private openSession(deviceId: string, deviceName: string, accessCode: string, sameAccount: boolean): void {
+  private openSession(deviceId: string, deviceName: string, accessCode: string, sameAccount: boolean,
+    viewOnly: boolean = false, quickApp: QuickApp | null = null): void {
+    // A controller session owns the signaling socket; let the host presence go
+    // offline until the user returns to the shell.
+    HostService.shared().stop(true);
+    const known = DeviceIdentity.findOnlineDevice(this.devices, deviceId);
+    if (known?.allowRemote === false) return;
     const entry = new HistoryEntry();
     entry.deviceId = deviceId;
     entry.deviceName = deviceName;
     entry.accessCode = accessCode;
-    entry.sameAccount = sameAccount;
+    entry.sameAccount = sameAccount && (accessCode.trim().length === 0 ||
+      DeviceIdentity.findDevice(this.devices, deviceId) !== undefined);
     entry.lastConnectedAt = Math.floor(Date.now() / 1000);
     Store.addHistory(entry);
     this.history = Store.loadHistory();
@@ -238,7 +249,21 @@ struct Index {
     params.deviceName = deviceName;
     params.accessCode = accessCode;
     params.sameAccount = sameAccount;
+    params.viewOnly = viewOnly || known?.allowInput === false;
+    params.quickApp = quickApp;
     router.pushUrl({ url: 'pages/SessionPage', params: params });
+  }
+
+  private launchApp(selected: QuickApp): void {
+    // A tile can survive a refresh that changes its executable or permissions.
+    const app = this.apps.find((item: QuickApp) =>
+      item.id === selected.id && item.deviceId === selected.deviceId);
+    const host = DeviceIdentity.findDevice(this.devices, selected.deviceId);
+    if (!app || !host || !QuickApp.canLaunch(app, host, this.session?.userId ?? '')) {
+      this.toast(this.tr('无法启动所选应用'));
+      return;
+    }
+    this.openSession(app.deviceId, host.displayName(), '', true, !host.allowInput, app);
   }
 
   private connectDevice(device: Device): void {
@@ -248,7 +273,6 @@ struct Index {
   private openActions(device: Device): void {
     this.actionDevice = device;
     this.renaming = false;
-    this.editingAnnotations = false;
     this.renameText = device.displayName();
     this.showActions = true;
   }
@@ -287,6 +311,17 @@ struct Index {
     ThemeManager.apply(next, context);
   }
 
+  private showSignedOut(): void {
+    this.session = null;
+    this.loadingDevices = false;
+    this.loadingApps = false;
+    this.devices = [];
+    this.apps = [];
+    this.history = [];
+    this.showActions = false;
+    this.showLogin = true;
+  }
+
   private logout(): void {
     AlertDialog.show({
       title: this.tr('退出登录'),
@@ -312,43 +347,6 @@ struct Index {
         }
       }
     });
-  }
-
-  private async saveDeviceAnnotations(): Promise<void> {
-    const session = this.session;
-    if (session === null || session.isDemo || this.savingAnnotations) return;
-    const deviceId = this.actionDevice.deviceId;
-    const note = this.annotationNote.replace(/\r\n?/g, '\n').trim();
-    if (Array.from(note).length > deviceNoteLimit) {
-      this.toast(this.trf('备注最多{0}个字符', deviceNoteLimit.toString()));
-      return;
-    }
-    const color = this.annotationColor;
-    this.savingAnnotations = true;
-    try {
-      const result = await OsmiumApi.updateDeviceAnnotations(session, deviceId, note, color);
-      if (this.session?.userId !== session.userId) return;
-      if (!result.ok) {
-        this.toast(this.tr(result.message));
-        return;
-      }
-      this.devices = this.devices.map((device: Device): Device => {
-        if (device.deviceId === deviceId) {
-          device.note = note;
-          device.tagColor = color;
-        }
-        return device;
-      });
-      if (this.actionDevice.deviceId === deviceId) {
-        this.actionDevice.note = note;
-        this.actionDevice.tagColor = color;
-        this.editingAnnotations = false;
-      }
-    } catch (_) {
-      if (this.session?.userId === session.userId) this.toast(this.tr('保存失败，请稍后重试'));
-    } finally {
-      this.savingAnnotations = false;
-    }
   }
 
   private async applyRename(): Promise<void> {
@@ -481,27 +479,180 @@ struct Index {
 
   private onLoginSuccess(session: AccountSession): void {
     this.session = session;
+    this.history = Store.loadHistory();
     this.showLogin = false;
     this.syncSystemBars();
     this.toast(this.trf('欢迎回来，{0}', session.displayName()));
     this.reload(true);
   }
 
+  private addLockDigit(digit: string): void {
+    if (this.lockBusy || this.lockPin.length >= AppLock.PIN_LENGTH) {
+      return;
+    }
+    this.lockPin = this.lockPin + digit;
+    this.lockError = '';
+    if (this.lockPin.length === AppLock.PIN_LENGTH) {
+      this.submitLock();
+    }
+  }
+
+  private removeLockDigit(): void {
+    if (this.lockBusy) {
+      return;
+    }
+    this.lockPin = this.lockPin.slice(0, Math.max(0, this.lockPin.length - 1));
+  }
+
+  private async submitLock(): Promise<void> {
+    this.lockBusy = true;
+    try {
+      const ok = await AppLock.verify(this.lockPin);
+      if (ok) {
+        this.locked = false;
+        this.lockPin = '';
+        this.lockError = '';
+        this.syncSystemBars();
+      } else {
+        this.lockPin = '';
+        this.lockError = this.tr('密码错误，请重试');
+      }
+    } catch (e) {
+      this.lockPin = '';
+      this.lockError = this.tr('密码错误，请重试');
+    } finally {
+      this.lockBusy = false;
+    }
+  }
+
+  private forgotPin(): void {
+    AlertDialog.show({
+      title: this.tr('忘记密码？'),
+      message: this.tr('应用锁密码无法找回。为避免绕过应用锁，请卸载并重新安装 Osmium；本机登录状态与设置将被清除。'),
+      autoCancel: true,
+      primaryButton: {
+        value: this.tr('知道了'),
+        action: () => {
+        }
+      }
+    });
+  }
+
   @Builder
-  sheetAction(icon: string, title: string, subtitle: string, accent: string, danger: boolean, action: () => void) {
+  lockScreen() {
+    Stack() {
+      Column()
+        .width('100%')
+        .height('100%')
+        .linearGradient({
+          angle: 180,
+          colors: this.isDark
+            ? [[C.bg(true), 0], [C.card(true), 55], [C.bg(true), 100]]
+            : [[C.bg(false), 0], [C.card(false), 55], [C.brandSoft(false), 100]]
+        })
+
+      Scroll() {
+        Column() {
+          Stack() {
+            AppIcon({ name: 'lock', iconSize: 22, color: C.text2(this.isDark), strokeWidth: 2 })
+          }
+          .width(54)
+          .height(54)
+          .borderRadius(27)
+          .backgroundColor(this.isDark ? '#1AFFFFFF' : '#FFFFFF')
+          .shadow({
+            radius: 18,
+            color: this.isDark ? '#33000000' : '#14101828',
+            offsetX: 0,
+            offsetY: 8
+          })
+
+          Text(this.tr('输入密码'))
+            .fontSize(22)
+            .fontWeight(FontWeight.Bold)
+            .fontColor(C.text(this.isDark))
+            .letterSpacing(-0.2)
+            .margin({ top: 18 })
+
+          Text(this.tr('Osmium 已锁定'))
+            .fontSize(TextStyles.body2)
+            .fontColor(C.text3(this.isDark))
+            .margin({ top: 6 })
+
+          Row({ space: 18 }) {
+            ForEach([0, 1, 2, 3], (index: number) => {
+              Stack()
+                .width(13)
+                .height(13)
+                .borderRadius(7)
+                .backgroundColor(index < this.lockPin.length ? C.text(this.isDark) : Color.Transparent)
+                .border({
+                  width: index < this.lockPin.length ? 0 : 1.5,
+                  color: C.text4(this.isDark)
+                })
+            }, (index: number) => index.toString())
+          }
+          .justifyContent(FlexAlign.Center)
+          .margin({ top: 30 })
+
+          Text(this.lockError)
+            .fontSize(TextStyles.caption)
+            .fontColor(C.red)
+            .height(18)
+            .margin({ top: 14 })
+            .opacity(this.lockError.length > 0 ? 1 : 0)
+
+          PinPad({
+            isDark: this.isDark,
+            inputEnabled: !this.lockBusy,
+            onDigit: (digit: string) => this.addLockDigit(digit),
+            onDelete: () => this.removeLockDigit()
+          })
+            .margin({ top: 8 })
+
+          Text(this.tr('忘记密码？'))
+            .fontSize(TextStyles.caption)
+            .fontColor(C.text3(this.isDark))
+            .padding({ left: 16, right: 16, top: 10, bottom: 10 })
+            .margin({ top: 14 })
+            .onClick(() => this.forgotPin())
+        }
+        .width('100%')
+        .constraintSize({ maxWidth: Layout.formMax(this.vpWidth), minHeight: '100%' })
+        .padding({
+          left: 24,
+          right: 24,
+          top: Layout.topInset(this.vpWidth) + 32,
+          bottom: 28
+        })
+        .justifyContent(FlexAlign.Center)
+        .alignItems(HorizontalAlign.Center)
+      }
+      .width('100%')
+      .height('100%')
+      .scrollBar(BarState.Off)
+      .edgeEffect(EdgeEffect.Spring)
+    }
+    .width('100%')
+    .height('100%')
+    .backgroundColor(C.bg(this.isDark))
+  }
+
+  @Builder
+  sheetAction(icon: string, title: string, subtitle: string, danger: boolean, action: () => void) {
     Row({ space: 12 }) {
       Stack() {
         AppIcon({
           name: icon,
           iconSize: 18,
-          color: danger ? C.red : accent,
-          strokeWidth: 1.9
+          color: danger ? C.red : C.text2(this.isDark),
+          strokeWidth: 1.8
         })
       }
-      .width(40)
-      .height(40)
-      .borderRadius(13)
-      .backgroundColor(danger ? C.redSoft(this.isDark) : C.brandSoft(this.isDark))
+      .width(38)
+      .height(38)
+      .borderRadius(11)
+      .backgroundColor(danger ? C.redSoft(this.isDark) : C.fill(this.isDark))
 
       Column({ space: 2 }) {
         Text(this.tr(title))
@@ -517,107 +668,64 @@ struct Index {
       .alignItems(HorizontalAlign.Start)
       .layoutWeight(1)
 
-      AppIcon({ name: 'chevronRight', iconSize: 15, color: C.text3(this.isDark), strokeWidth: 2 })
+      AppIcon({ name: 'chevronRight', iconSize: 15, color: C.text4(this.isDark), strokeWidth: 2 })
     }
     .width('100%')
-    .padding({ top: 10, bottom: 10 })
+    .height(56)
     .onClick(action)
   }
 
   @Builder
   deviceSheet() {
-    Column({ space: 6 }) {
+    Column() {
       Row({ space: 12 }) {
         Stack() {
           AppIcon({
             name: this.actionDevice.isComputer() ? 'monitor' : 'phone',
             iconSize: 22,
-            color: C.brand,
+            color: C.text(this.isDark),
             strokeWidth: 1.7
           })
         }
-        .width(48)
-        .height(48)
+        .width(46)
+        .height(46)
         .borderRadius(12)
-        .backgroundColor(C.brandSoft(this.isDark))
+        .backgroundColor(C.fill(this.isDark))
 
         Column({ space: 3 }) {
           Text(this.actionDevice.displayName())
-            .fontSize(TextStyles.title)
+            .fontSize(17)
             .fontWeight(FontWeight.Medium)
             .fontColor(C.text(this.isDark))
             .maxLines(1)
-          Text(this.actionDevice.deviceId)
-            .fontSize(TextStyles.tiny)
-            .fontColor(C.text3(this.isDark))
-            .letterSpacing(1)
+            .textOverflow({ overflow: TextOverflow.Ellipsis })
+          Row({ space: 5 }) {
+            Circle()
+              .width(5)
+              .height(5)
+              .fill(this.actionDevice.isOnline ? C.green : C.text4(this.isDark))
+            Text(this.actionDevice.isOnline ? this.tr('在线') : this.tr('离线'))
+              .fontSize(TextStyles.tiny)
+              .fontColor(this.actionDevice.isOnline ? C.green : C.text3(this.isDark))
+            Text('·')
+              .fontSize(TextStyles.tiny)
+              .fontColor(C.text4(this.isDark))
+            Text(DeviceIdentity.format(this.actionDevice.deviceId))
+              .fontSize(TextStyles.tiny)
+              .fontColor(C.text3(this.isDark))
+          }
         }
         .alignItems(HorizontalAlign.Start)
         .layoutWeight(1)
-
-        Pill({
-          text: this.actionDevice.isOnline ? '在线' : '离线',
-          fg: this.actionDevice.isOnline ? C.green : C.text3(this.isDark),
-          bg: this.actionDevice.isOnline ? C.greenSoft(this.isDark) : C.fill(this.isDark),
-          dot: true
-        })
       }
       .width('100%')
-      .padding({ top: 8, bottom: 10 })
+      .padding({ top: 8, bottom: 14 })
 
       Divider()
-        .strokeWidth(0.7)
+        .strokeWidth(0.5)
         .color(C.line(this.isDark))
 
-      if (this.editingAnnotations) {
-        Column({ space: 12 }) {
-          TextArea({ text: this.annotationNote, placeholder: this.tr('设备备注') })
-            .fontSize(TextStyles.body2)
-            .fontColor(C.text(this.isDark))
-            .backgroundColor(C.fill(this.isDark))
-            .borderRadius(C.radiusSmall)
-            .maxLength(deviceNoteLimit * 2)
-            .height(90)
-            .enabled(!this.savingAnnotations)
-            .onChange((value: string) => { this.annotationNote = value; })
-          Text(this.tr('标签颜色'))
-            .fontColor(C.text(this.isDark))
-            .fontSize(TextStyles.body2)
-            .width('100%')
-          Row({ space: 8 }) {
-            ForEach(deviceAnnotationTags, (tag: string) => {
-              Stack() {
-                Circle()
-                  .width(20)
-                  .height(20)
-                  .fill(deviceTagTint(tag, this.isDark, Color.Transparent))
-              }
-              .width(36)
-              .height(36)
-              .borderRadius(18)
-              .border({ width: tag === this.annotationColor ? 2 : 1,
-                color: tag === this.annotationColor ? C.brand : C.line(this.isDark) })
-              .accessibilityText(this.tr(deviceTagLabel(tag)))
-              .onClick(() => {
-                if (!this.savingAnnotations) this.annotationColor = tag;
-              })
-            }, (tag: string) => tag + (this.annotationColor === tag ? ':selected' : ''))
-          }
-          .width('100%')
-          Row({ space: 10 }) {
-            Button(this.tr('取消'))
-              .enabled(!this.savingAnnotations)
-              .onClick(() => { this.editingAnnotations = false; })
-            Button(this.tr('保存'))
-              .enabled(!this.savingAnnotations)
-              .onClick(() => { this.saveDeviceAnnotations(); })
-          }
-          .width('100%')
-          .justifyContent(FlexAlign.End)
-        }
-        .width('100%')
-        .padding({ top: 10, bottom: 6 })
-      } else if (this.renaming) {
+      if (this.renaming) {
         Column({ space: 12 }) {
           Row() {
             Text(this.tr('重命名设备'))
@@ -637,7 +745,7 @@ struct Index {
             Text(this.tr('保存'))
               .fontSize(TextStyles.body2)
               .fontWeight(FontWeight.Medium)
-              .fontColor(Color.White)
+              .fontColor(C.onBrand)
               .padding({ left: 16, right: 16, top: 7, bottom: 7 })
               .borderRadius(16)
               .backgroundColor(C.brand)
@@ -666,34 +774,27 @@ struct Index {
         .width('100%')
         .padding({ top: 10, bottom: 6 })
       } else {
-        this.sheetAction('play', '连接到设备', '开始远程桌面或游戏串流', C.brand, false, () => {
+        this.sheetAction('play', '连接到设备', '开始远程桌面或游戏串流', false, () => {
           this.showActions = false;
           this.connectDevice(this.actionDevice);
         })
-        this.sheetAction('edit', '重命名设备', '仅修改本账号中的显示名称', C.brand, false, () => {
+        this.sheetAction('edit', '重命名设备', '仅修改本账号中的显示名称', false, () => {
           this.renaming = true;
         })
-        if (this.session !== null && !this.session.isDemo) {
-          this.sheetAction('edit', '备注和颜色标签', '', C.brand, false, () => {
-            this.annotationNote = this.actionDevice.note;
-            this.annotationColor = this.actionDevice.tagColor;
-            this.editingAnnotations = true;
-          })
-        }
         if (this.actionDevice.allowRemotePower) {
           this.sheetAction('power', this.actionDevice.isOnline ? '远程关机' : '远程开机',
-            '通过主机端执行电源操作', C.brand, false, () => {
+            '通过主机端执行电源操作', false, () => {
               this.powerDevice();
             })
         }
         if (this.actionDevice.isOnline && this.actionDevice.supportsRemoteUpdate &&
           this.actionDevice.deviceId !== DeviceIdentity.getDeviceId() && !this.requestingRemoteUpdate &&
           this.session !== null && !this.session.isDemo) {
-          this.sheetAction('download', '远程更新', '检查并安装最新可用版本', C.brand, false, () => {
+          this.sheetAction('download', '远程更新', '检查并安装最新可用版本', false, () => {
             this.confirmRemoteUpdate();
           })
         }
-        this.sheetAction('trash', '移除设备', '从账号设备列表中删除', C.red, true, () => {
+        this.sheetAction('trash', '移除设备', '从账号设备列表中删除', true, () => {
           this.removeDevice();
         })
       }
@@ -749,14 +850,14 @@ struct Index {
               })
 
               QuickLaunchView({
+                userId: this.session?.userId ?? '',
                 isDark: this.isDark,
                 vpWidth: this.vpWidth,
                 apps: this.apps,
+                devices: this.devices,
                 loading: this.loadingApps,
                 error: this.appError,
-                onLaunch: (app: QuickApp) => {
-                  this.openSession(app.deviceId, app.deviceName, '', true);
-                },
+                onLaunch: (app: QuickApp) => this.launchApp(app),
                 onRefresh: () => {
                   this.reload(true);
                 }
@@ -766,11 +867,15 @@ struct Index {
                 isDark: this.isDark,
                 vpWidth: this.vpWidth,
                 history: this.history,
-                onConnect: (deviceId: string, accessCode: string, sameAccount: boolean) => {
-                  this.openSession(deviceId, this.tr('远程设备'), accessCode, sameAccount);
+                onConnect: (deviceId: string, accessCode: string, sameAccount: boolean, viewOnly: boolean) => {
+                  this.openSession(deviceId, this.tr('远程设备'), accessCode, sameAccount, viewOnly);
                 },
                 onScan: () => router.pushUrl({ url: 'pages/QrScanPage' }),
-                onRemoveHistory: (entry: HistoryEntry) => this.removeHistory(entry)
+                onRemoveHistory: (entry: HistoryEntry) => this.removeHistory(entry),
+                onClearHistory: () => {
+                  Store.clearHistory();
+                  this.history = [];
+                }
               })
 
               MeView({
@@ -787,7 +892,9 @@ struct Index {
                 onSettings: () => router.pushUrl({ url: 'pages/SettingsPage' }),
                 onAbout: () => router.pushUrl({ url: 'pages/AboutPage' }),
                 onTheme: () => this.cycleTheme(),
-                onHelp: () => this.openExternal('https://github.com/OsmiumRemote/Osmium/issues')
+                onHelp: () => this.openExternal('https://github.com/OsmiumRemote/Osmium/issues'),
+                onScan: () => router.pushUrl({ url: 'pages/QrScanPage' }),
+                onHost: () => router.pushUrl({ url: 'pages/HostPage' })
               })
             }
             .index(this.tab)
@@ -804,7 +911,6 @@ struct Index {
           }
           .width('100%')
           .height('100%')
-          .padding({ top: Layout.topInset(this.vpWidth) })
 
           BottomDock({
             active: this.tab,
@@ -814,10 +920,14 @@ struct Index {
               this.tab = index;
             }
           })
-          .margin({ bottom: 14 })
+          .margin({ bottom: 12 })
         }
         .width('100%')
         .height('100%')
+      }
+
+      if (this.locked) {
+        this.lockScreen()
       }
 
       if (this.showSplash) {

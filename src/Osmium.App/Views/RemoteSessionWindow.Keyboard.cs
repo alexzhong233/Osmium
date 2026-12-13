@@ -14,6 +14,7 @@ namespace Osmium.App.Views;
 public sealed partial class RemoteSessionWindow
 {
     private const ushort PrintScreenVirtualKey = 0x2C;
+    private const ushort NumLockVirtualKey = (ushort)VirtualKey.NumberKeyLock;
 
     private readonly record struct PressedKey(ushort Scan, ushort Vk);
 
@@ -27,10 +28,15 @@ public sealed partial class RemoteSessionWindow
     private bool _keyboardTouched;
 
     private bool HasPhysicalKeyboardProtocol => _hostStatus.Keyboard is { Protocol: 1 };
+    private bool HasInputBackendMenu => !IsViewOnly && _hostStatus.Keyboard is { Protocol: 1, InputBackend: not null } &&
+        NativeMethods.SupportsInputBackendSelection;
+    private bool DriverInputSelected => _hostStatus.Keyboard?.InputBackend is 2 or 3;
+    private RemoteKeyboardMapping EffectiveKeyboardMapping =>
+        DriverInputSelected ? RemoteKeyboardMapping.Physical : _keyboardMapping;
     private bool CanUseLocalKeyboardShortcuts => _sessionUiStarted && !_isClosed && !_hiddenByBossKey &&
         IsKeyboardWindowForeground(_hwnd) && !IsTextInputFocused();
 
-    private bool IsRemoteKeyboardInputEnabled => _clientHandle != IntPtr.Zero && !_remoteSessionEnded && !_linkInterrupted &&
+    private bool IsRemoteKeyboardInputEnabled => !IsViewOnly && _clientHandle != IntPtr.Zero && !_remoteSessionEnded && !_linkInterrupted &&
         _openFlyoutCount == 0 && _hostStatus.Keyboard?.InputAllowed != false;
 
     private bool CanForwardKeyboard => IsRemoteKeyboardInputEnabled && CanUseLocalKeyboardShortcuts;
@@ -44,6 +50,9 @@ public sealed partial class RemoteSessionWindow
     }
 
     private static ushort GetKeyboardKeyId(ushort scan, ushort vk) => scan == 0 ? (ushort)(0x300 + vk) : scan;
+
+    private static bool UsesNumLockState(ushort scan, ushort vk) =>
+        vk == NumLockVirtualKey || scan is >= 0x47 and <= 0x49 or >= 0x4B and <= 0x4D or >= 0x4F and <= 0x53;
 
     private static ushort NormalizeKeyboardScan(ushort vk, ushort scan) => (VirtualKey)vk switch
     {
@@ -61,7 +70,7 @@ public sealed partial class RemoteSessionWindow
         if (handle == IntPtr.Zero || _remoteSessionEnded) return;
         _keyboardTouched = true;
         if (HasPhysicalKeyboardProtocol)
-            NativeMethods.Osmium_ClientSendKeyboardKey(handle, key.Scan, key.Vk, edge, (int)_keyboardMapping);
+            NativeMethods.Osmium_ClientSendKeyboardKey(handle, key.Scan, key.Vk, edge, (int)EffectiveKeyboardMapping);
         else
             NativeMethods.Osmium_ClientSendKey(handle, key.Vk, (ushort)(key.Scan & 0xff), edge == 2 ? 0 : 1,
                 key.Scan >> 8 == 0xE0 ? 1 : 0);
@@ -77,10 +86,11 @@ public sealed partial class RemoteSessionWindow
             return;
         }
         if (!CanForwardKeyboard) return;
+        CancelPendingLockPin();
 
         if (_pressedKeyboardKeys.TryGetValue(id, out var held))
         {
-            if (held.Vk is not (>= 0xA0 and <= 0xA5 or 0x5B or 0x5C or 0x14 or 0x90 or 0x91))
+            if (held.Vk is not (>= 0xA0 and <= 0xA5 or 0x5B or 0x5C or 0x14 or NumLockVirtualKey or 0x91))
                 SendKeyboardEdge(held, 3);
             return;
         }
@@ -102,6 +112,7 @@ public sealed partial class RemoteSessionWindow
 
     private void SyncSessionKeyboardCapture()
     {
+        if (IsViewOnly) return;
         if (!CanUseLocalKeyboardShortcuts)
         {
             StopSessionKeyboardCapture();
@@ -165,7 +176,7 @@ public sealed partial class RemoteSessionWindow
         }
 
         if (!IsRemoteKeyboardInputEnabled) return false;
-        if (down) _keyboardHook?.Recover();
+        if (down && !UsesNumLockState(scan, vk)) _keyboardHook?.Recover();
         if (!down && vk == PrintScreenVirtualKey && !_pressedKeyboardKeys.ContainsKey(id))
             ForwardKeyboardEdge(scan, vk, down: true);
         ForwardKeyboardEdge(scan, vk, down);
@@ -179,6 +190,8 @@ public sealed partial class RemoteSessionWindow
         ImmersiveFullscreenMenuItem.KeyboardAcceleratorTextOverride =
             LocalizationService.GetString("Session_ImmersiveFullscreenShortcut");
         MenuSubKeyboard.Text = LocalizationService.GetString("Session_MenuKeyboard");
+        MenuSubInputBackend.Text = LocalizationService.GetString("Session_InputBackend");
+        InputSystemMenuItem.Text = LocalizationService.GetString("Session_InputSystem");
         KeyboardPhysicalMenuItem.Text = LocalizationService.GetString("Session_KeyboardPhysical");
         KeyboardLayoutMenuItem.Text = LocalizationService.GetString("Session_KeyboardLayout");
         SendKeyboardTextMenuItem.Text = LocalizationService.GetString("Session_KeyboardSendText");
@@ -187,10 +200,43 @@ public sealed partial class RemoteSessionWindow
 
     private void UpdateKeyboardMenu()
     {
-        KeyboardPhysicalMenuItem.IsChecked = _keyboardMapping == RemoteKeyboardMapping.Physical;
-        KeyboardLayoutMenuItem.IsChecked = _keyboardMapping == RemoteKeyboardMapping.Layout;
-        KeyboardPhysicalMenuItem.IsEnabled = KeyboardLayoutMenuItem.IsEnabled = HasPhysicalKeyboardProtocol;
+        KeyboardPhysicalMenuItem.IsChecked = EffectiveKeyboardMapping == RemoteKeyboardMapping.Physical;
+        KeyboardLayoutMenuItem.IsChecked = EffectiveKeyboardMapping == RemoteKeyboardMapping.Layout;
+        KeyboardPhysicalMenuItem.IsEnabled = HasPhysicalKeyboardProtocol;
+        KeyboardLayoutMenuItem.IsEnabled = HasPhysicalKeyboardProtocol && !DriverInputSelected;
         SendKeyboardTextMenuItem.IsEnabled = _hostStatus.Keyboard?.InputAllowed != false;
+        MenuSubInputBackend.Visibility = HasInputBackendMenu ? Visibility.Visible : Visibility.Collapsed;
+        VirtualKeyboardMenuItem.Visibility = HasInputBackendMenu ? Visibility.Collapsed : Visibility.Visible;
+        if (HasInputBackendMenu)
+        {
+            var keyboard = _hostStatus.Keyboard!;
+            MenuSubInputBackend.IsEnabled = keyboard.InputAllowed;
+            InputSystemMenuItem.IsChecked = !DriverInputSelected;
+            InputDriverMenuItem.IsChecked = keyboard.InputBackend == 2;
+            InputHidMaestroMenuItem.IsChecked = keyboard.InputBackend == 3;
+            InputHidMaestroMenuItem.Visibility = keyboard.HidMaestroAvailable.HasValue &&
+                NativeMethods.SupportsHidMaestroSelection ? Visibility.Visible : Visibility.Collapsed;
+            var restricted = _hostStatus.RequiresSecureDesktopInput || _hostStatus.DesktopPair?.Active == true;
+            void ConfigureDriver(RadioMenuFlyoutItem item, int backend, string name, bool available)
+            {
+                item.IsEnabled = keyboard.VirtualAllowed && available && !restricted;
+                var key = keyboard switch
+                {
+                    { VirtualAllowed: false } => "Session_InputDriverNotAllowed",
+                    _ when restricted => "Session_InputDriverRestricted",
+                    _ when !available => backend == 3 ? "Session_HidMaestroDisabled" : "Session_InputDriverMissing",
+                    { VirtualStatus: 1 } when keyboard.InputBackend == backend => "Session_InputDriverPreparing",
+                    _ when (keyboard.FailedBackend ?? (keyboard.VirtualStatus == 3 ? 2 : 0)) == backend =>
+                        "Session_InputDriverUnavailable",
+                    _ => null
+                };
+                var driver = LocalizationService.GetString(name);
+                item.Text = key == null ? driver : LocalizationService.Format(key, driver);
+            }
+            ConfigureDriver(InputHidMaestroMenuItem, 3, "Session_HidMaestro", keyboard.HidMaestroAvailable == true);
+            ConfigureDriver(InputDriverMenuItem, 2, "Session_UsbIp", _hostStatus.HasUsbIpDriver);
+            return;
+        }
         VirtualKeyboardMenuItem.IsChecked = _preferVirtualKeyboard;
         VirtualKeyboardMenuItem.IsEnabled = CanRequestVirtualKeyboard;
         VirtualKeyboardMenuItem.Text = LocalizationService.GetString(_hostStatus.Keyboard?.VirtualStatus switch
@@ -204,8 +250,9 @@ public sealed partial class RemoteSessionWindow
 
     private void UpdateKeyboardStatus()
     {
+        if (IsViewOnly) return;
         UpdateKeyboardMenu();
-        if (_clientHandle == IntPtr.Zero || !HasPhysicalKeyboardProtocol) return;
+        if (_clientHandle == IntPtr.Zero || !HasPhysicalKeyboardProtocol || HasInputBackendMenu) return;
         bool requested = _preferVirtualKeyboard && CanRequestVirtualKeyboard;
         if (_sentVirtualKeyboardPreference == requested) return;
         ReleaseSessionKeyboard();
@@ -215,6 +262,20 @@ public sealed partial class RemoteSessionWindow
 
     private bool CanRequestVirtualKeyboard => HasPhysicalKeyboardProtocol &&
         _keyboardMapping == RemoteKeyboardMapping.Physical && _hostStatus.Keyboard?.VirtualAllowed == true;
+
+    private void InputBackendMenuItem_Click(object sender, RoutedEventArgs e)
+    {
+        if (!HasInputBackendMenu || _clientHandle == IntPtr.Zero || _remoteSessionEnded || _linkInterrupted ||
+            _hostStatus.Keyboard?.InputAllowed != true) return;
+        if (sender is not RadioMenuFlyoutItem { IsEnabled: true }) return;
+        int backend = sender == InputHidMaestroMenuItem ? 3 : sender == InputDriverMenuItem ? 2 : 0;
+        if (backend == 3 && (_hostStatus.Keyboard.HidMaestroAvailable != true || !NativeMethods.SupportsHidMaestroSelection)) return;
+        ReleaseHeldRemoteInput(includeKeys: true);
+        if (NativeMethods.SupportsHidMaestroSelection)
+            NativeMethods.Osmium_ClientSelectInputBackend(_clientHandle, backend);
+        else
+            NativeMethods.Osmium_ClientSetInputBackend(_clientHandle, backend == 2 ? 1 : 0);
+    }
 
     private void KeyboardMappingMenuItem_Click(object sender, RoutedEventArgs e)
     {
@@ -255,7 +316,11 @@ public sealed partial class RemoteSessionWindow
             if (await dialog.ShowAsync() != ContentDialogResult.Primary || _clientHandle == IntPtr.Zero ||
                 _remoteSessionEnded || _linkInterrupted || _hostStatus.Keyboard?.InputAllowed == false) return;
             byte[] utf8 = Encoding.UTF8.GetBytes(text.Text);
-            if (utf8.Length != 0) NativeMethods.Osmium_ClientSendUnicodeText(_clientHandle, utf8, utf8.Length);
+            if (utf8.Length != 0)
+            {
+                CancelPendingLockPin();
+                NativeMethods.Osmium_ClientSendUnicodeText(_clientHandle, utf8, utf8.Length);
+            }
         }
         finally
         {

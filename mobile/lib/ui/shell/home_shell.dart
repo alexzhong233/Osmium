@@ -11,6 +11,7 @@ import 'package:osmium_mobile/core/i18n/osmium_l10n.dart';
 import 'package:osmium_mobile/core/models/account_models.dart';
 import 'package:osmium_mobile/core/theme/osmium_motion.dart';
 import 'package:osmium_mobile/core/theme/osmium_theme.dart';
+import 'package:osmium_mobile/ui/shared/app_background.dart';
 import 'package:osmium_mobile/core/constants/osmium_constants.dart';
 import 'package:osmium_mobile/services/session/remote_session_controller.dart';
 import 'package:osmium_mobile/services/signaling/signaling_client.dart';
@@ -51,6 +52,10 @@ class _HomeShellState extends ConsumerState<HomeShell>
   final ValueNotifier<bool> _dockHidden = ValueNotifier(false);
   StreamSubscription<void>? _unreachableSub;
   StreamSubscription<String>? _deepLinkSub;
+  StreamSubscription<bool>? _vpnSub;
+  Timer? _vpnNoticeTimer;
+  bool _vpnActive = false;
+  VoidCallback? _dismissVpnNotice;
   StreamSubscription<void>? _messagesSub;
   late final _messageCenter = MessageCenter(
     baseUrl: () => ref.read(accountServiceProvider).apiBaseUrl,
@@ -75,6 +80,7 @@ class _HomeShellState extends ConsumerState<HomeShell>
     WidgetsBinding.instance.removeObserver(this);
     _unreachableSub?.cancel();
     _deepLinkSub?.cancel();
+    _stopVpnMonitoring();
     _messagesSub?.cancel();
     _messageCenter.dispose();
     _extDisplayInviteSub?.cancel();
@@ -88,6 +94,22 @@ class _HomeShellState extends ConsumerState<HomeShell>
     WidgetsBinding.instance.addObserver(this);
     final app = ref.read(appControllerProvider);
     final bridge = ref.read(platformBridgeProvider);
+    if (Platform.isAndroid) {
+      ref.listenManual(
+        appControllerProvider.select((app) => app.initialized && app.isLoggedIn),
+        (_, signedIn) {
+          if (signedIn) {
+            _vpnSub = bridge.vpnStatus.listen(
+              _onVpnStatus,
+              onError: (Object _) => _onVpnStatus(false),
+            );
+          } else {
+            _stopVpnMonitoring();
+          }
+        },
+        fireImmediately: true,
+      );
+    }
     _unreachableSub = app.serverUnreachable.listen((_) {
       if (mounted) setState(() => _unreachableVisible = true);
     });
@@ -116,6 +138,40 @@ class _HomeShellState extends ConsumerState<HomeShell>
       if (initialLink != null && mounted) {
         await _handleExternalDeepLink(initialLink);
       }
+    });
+  }
+
+  void _stopVpnMonitoring() {
+    _vpnSub?.cancel();
+    _vpnSub = null;
+    _onVpnStatus(false);
+  }
+
+  void _onVpnStatus(bool active) {
+    _vpnActive = active;
+    if (!active) {
+      _vpnNoticeTimer?.cancel();
+      _dismissVpnNotice?.call();
+      _dismissVpnNotice = null;
+      return;
+    }
+    _scheduleVpnNotice();
+  }
+
+  void _scheduleVpnNotice() {
+    if (!_vpnActive ||
+        _dismissVpnNotice != null ||
+        WidgetsBinding.instance.lifecycleState != AppLifecycleState.resumed) {
+      return;
+    }
+    _vpnNoticeTimer?.cancel();
+    _vpnNoticeTimer = Timer(const Duration(milliseconds: 800), () {
+      if (!mounted || !ref.read(appControllerProvider).isLoggedIn) return;
+      _dismissVpnNotice = showMiuixToast(
+        context,
+        context.l10n.vpnConnectionWarning,
+        duration: const Duration(seconds: 5),
+      );
     });
   }
 
@@ -312,6 +368,7 @@ class _HomeShellState extends ConsumerState<HomeShell>
     final app = ref.read(appControllerProvider);
     if (state == AppLifecycleState.resumed) {
       app.setAppLifecycleState(true);
+      _scheduleVpnNotice();
       unawaited(app.onAppResumed());
       unawaited(_messageCenter.refresh());
       unawaited(_showPendingUpdate());
@@ -319,6 +376,7 @@ class _HomeShellState extends ConsumerState<HomeShell>
         state == AppLifecycleState.inactive ||
         state == AppLifecycleState.hidden ||
         state == AppLifecycleState.detached) {
+      _vpnNoticeTimer?.cancel();
       app.setAppLifecycleState(false);
     }
   }
@@ -348,7 +406,16 @@ class _HomeShellState extends ConsumerState<HomeShell>
         ? bottomPad + 16
         : bottomPad + _dockBottomGap + _dockHeight + 16;
     final keyboardOpen = media.viewInsets.bottom > 0;
-    final colors = MiuixTheme.of(context).colors;
+    final theme = MiuixTheme.of(context);
+    final colors = theme.colors;
+    final isDark = theme.brightness == Brightness.dark;
+    final useTiffanyPill = OsmiumColors.usesTiffanyCream && !isDark;
+    final selectedColor = useTiffanyPill
+        ? colors.onPrimary
+        : colors.onPrimaryContainer;
+    final indicatorColor = useTiffanyPill
+        ? colors.primary
+        : colors.primary.withValues(alpha: 0.14);
     final tabs = [
       (kind: _NavIconKind.devices, label: context.l10n.tabDevices),
       (kind: _NavIconKind.launch, label: context.l10n.tabLaunch),
@@ -366,8 +433,7 @@ class _HomeShellState extends ConsumerState<HomeShell>
     return MiuixScaffold(
       content: (_) => OsmiumDockScope(
         hidden: _dockHidden,
-        child: Stack(
-          fit: StackFit.expand,
+        child: AppBackgroundStack(
           children: [
             Positioned.fill(
               left: tabletNavigation
@@ -418,15 +484,13 @@ class _HomeShellState extends ConsumerState<HomeShell>
                         excludeFromSemantics: true,
                       ),
                     ),
-                    indicatorColor: colors.primary.withValues(alpha: 0.14),
-                    selectedIconTheme: IconThemeData(color: colors.primary),
+                    indicatorColor: indicatorColor,
+                    selectedIconTheme: IconThemeData(color: selectedColor),
                     unselectedIconTheme: IconThemeData(
                       color: colors.onSurface.withValues(alpha: 0.60),
                     ),
                     selectedLabelTextStyle: TextStyle(
-                      color: OsmiumColors.brand(
-                        MiuixTheme.of(context).brightness == Brightness.dark,
-                      ),
+                      color: selectedColor,
                       fontWeight: FontWeight.w600,
                     ),
                     unselectedLabelTextStyle: TextStyle(
@@ -467,14 +531,14 @@ class _HomeShellState extends ConsumerState<HomeShell>
                           filter: OsmiumGlass.filter(24),
                           child: DecoratedBox(
                             decoration: BoxDecoration(
+                              color: useTiffanyPill
+                                  ? colors.surfaceContainer.withValues(alpha: 0.78)
+                                  : null,
                               borderRadius: BorderRadius.circular(
                                 _dockHeight / 2,
                               ),
                               border: Border.all(
-                                color: OsmiumColors.glassBorder(
-                                  MiuixTheme.of(context).brightness ==
-                                      Brightness.dark,
-                                ),
+                                color: OsmiumColors.glassBorder(isDark),
                                 width: 0.9,
                               ),
                             ),
@@ -486,13 +550,11 @@ class _HomeShellState extends ConsumerState<HomeShell>
                                 cornerRadius: _dockHeight / 2,
                                 smoothing: 0.25,
                               ),
-                              selectedColor: colors.primary,
-                              indicatorColor: colors.primary.withValues(
-                                alpha: 0.14,
-                              ),
-                              indicatorPressedColor: colors.primary.withValues(
-                                alpha: 0.20,
-                              ),
+                              selectedColor: selectedColor,
+                              indicatorColor: indicatorColor,
+                              indicatorPressedColor: useTiffanyPill
+                                  ? colors.primaryVariant
+                                  : colors.primary.withValues(alpha: 0.20),
                               unselectedColor: colors.onSurface.withValues(
                                 alpha: 0.56,
                               ),

@@ -15,11 +15,17 @@ import 'package:osmium_mobile/ui/shell/mobile_launch_screen.dart';
 Future<void> main() async {
   WidgetsFlutterBinding.ensureInitialized();
   LicenseRegistry.addLicense(() async* {
-    for (final project in ['Osmium', 'Touch2Key', 'TouchPort']) {
+    for (final project in ['Osmium', 'Touch2Key', 'TouchPort', 'FufuLauncher']) {
       final license = await rootBundle.loadString(
         'assets/licenses/$project.txt',
       );
-      yield LicenseEntryWithLineBreaks([project], license);
+      final notice = project == 'Osmium'
+          ? await rootBundle.loadString('assets/licenses/Osmium-NOTICE.txt')
+          : '';
+      yield LicenseEntryWithLineBreaks(
+        [project],
+        notice.isEmpty ? license : '$license\n\n$notice',
+      );
     }
   });
 

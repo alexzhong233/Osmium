@@ -17,7 +17,7 @@ struct MessageCenterPage {
   @State private failed: boolean = false;
   @State private before: number = 0;
   @State private readThrough: number = 0;
-  @State private width: number = 360;
+  @State private pageWidth: number = 360;
 
   aboutToAppear(): void {
     this.readThrough = MessageCenter.readThrough();
@@ -124,7 +124,7 @@ struct MessageCenterPage {
                 .fontWeight(run.bold ? FontWeight.Bold : FontWeight.Normal)
                 .fontStyle(run.italic ? FontStyle.Italic : FontStyle.Normal)
                 .fontFamily(run.code || block.kind === 'code' ? 'monospace' : 'sans-serif')
-                .fontColor(MessageCenter.https(run.link) ? C.brand : C.text(this.isDark))
+                .fontColor(MessageCenter.https(run.link) ? C.brandText(this.isDark) : C.text(this.isDark))
                 .decoration({ type: MessageCenter.https(run.link) ? TextDecorationType.Underline : TextDecorationType.None })
                 .onClick(() => this.openLink(run.link))
             }
@@ -175,7 +175,7 @@ struct MessageCenterPage {
         }
       }
       .width('100%')
-      .padding({ top: Layout.topInset(this.width), left: C.pagePadding, right: C.pagePadding, bottom: 12 })
+      .padding({ top: Layout.topInset(this.pageWidth), left: C.pagePadding, right: C.pagePadding, bottom: 12 })
       List({ space: 8 }) {
         if (this.document !== null) {
           ListItem() {
@@ -216,6 +216,6 @@ struct MessageCenterPage {
     .width('100%')
     .height('100%')
     .backgroundColor(C.bg(this.isDark))
-    .onAreaChange((_, area: Area) => { this.width = Number(area.width); })
+    .onAreaChange((_, area: Area) => { this.pageWidth = Number(area.width); })
   }
 }

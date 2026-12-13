@@ -7,6 +7,7 @@ import 'package:osmium_mobile/core/constants/osmium_constants.dart';
 import 'package:osmium_mobile/core/models/account_models.dart';
 import 'package:osmium_mobile/core/models/device_identity.dart';
 import 'package:osmium_mobile/core/i18n/osmium_l10n.dart';
+import 'package:osmium_network/route_ipv4.dart';
 
 enum RelayWaitPhase { allocating, queued, connecting, peer, timedOut }
 
@@ -32,6 +33,7 @@ class ConnectChallengeEvent {
     required this.hostChallengeNonceBase64,
     required this.enableEncryption,
     this.relayOnly = false,
+    this.viewOnly = false,
     this.boundAuth = false,
     this.sameAccountAuthSecret,
     required this.stunHost,
@@ -45,6 +47,7 @@ class ConnectChallengeEvent {
   final String hostChallengeNonceBase64;
   final bool enableEncryption;
   final bool relayOnly;
+  final bool viewOnly;
   final bool boundAuth;
   final String? sameAccountAuthSecret;
   final String stunHost;
@@ -198,6 +201,8 @@ class ExtendedDisplayInviteEvent {
   final String hostUserName;
 }
 
+typedef DeviceListOwner = ({String userId, int generation});
+
 class SignalingClient {
   static const _relayTransportCaps = [
     'kcp-v1',
@@ -216,6 +221,7 @@ class SignalingClient {
   /// `SignalingClient.OfflineFailureThreshold`.
   static const int offlineFailureThreshold = 3;
 
+  final _routeIpv4 = RouteIpv4Resolver(OsmiumConstants.protocolVersion);
   WebSocket? _ws;
   Timer? _heartbeatTimer;
   Timer? _reconnectTimer;
@@ -225,6 +231,7 @@ class SignalingClient {
   bool _connecting = false;
   bool _registered = false;
   bool _accountAuthenticated = false;
+  String? _authenticatedUserId;
   bool _awaitingPong = false;
   int _socketEpoch = 0;
   int _reconnectAttempt = 0;
@@ -259,7 +266,9 @@ class SignalingClient {
   String get serverUrl => _serverUrl;
 
   final _stateCtrl = StreamController<SignalingConnectionState>.broadcast();
-  final _devicesCtrl = StreamController<List<AccountDeviceDto>>.broadcast();
+  DeviceListOwner? Function()? deviceListOwner;
+  final _devicesCtrl =
+      StreamController<(DeviceListOwner, List<AccountDeviceDto>)>.broadcast();
   final _challengeCtrl = StreamController<ConnectChallengeEvent>.broadcast();
   final _authVerifiedCtrl = StreamController<String>.broadcast();
   final _bridgeReadyCtrl = StreamController<BridgeReadyEvent>.broadcast();
@@ -289,12 +298,15 @@ class SignalingClient {
       StreamController<ExtendedDisplayInviteEvent>.broadcast();
   final _deviceIdReassignedCtrl = StreamController<(String, String?)>.broadcast();
   final _accountAuthCtrl = StreamController<bool>.broadcast();
+  final _accountRevokedCtrl = StreamController<String>.broadcast();
   final _activityCtrl = StreamController<DateTime>.broadcast();
 
   Stream<SignalingConnectionState> get stateStream => _stateCtrl.stream;
-  Stream<List<AccountDeviceDto>> get accountDevicesStream =>
-      _devicesCtrl.stream;
+  Stream<List<AccountDeviceDto>> get accountDevicesStream => _devicesCtrl.stream
+      .where((event) => event.$1 == deviceListOwner?.call())
+      .map((event) => event.$2);
   Stream<bool> get accountAuthStatusStream => _accountAuthCtrl.stream;
+  Stream<String> get accountRevokedStream => _accountRevokedCtrl.stream;
   bool get isAccountAuthenticated => _registered && _accountAuthenticated;
   Stream<ConnectChallengeEvent> get challengeStream => _challengeCtrl.stream;
   Stream<String> get authVerifiedStream => _authVerifiedCtrl.stream;
@@ -546,13 +558,13 @@ class SignalingClient {
     return _state == SignalingConnectionState.connected && _registered;
   }
 
-  void _detachAndCloseSocket(WebSocket? ws) {
+  void _detachAndCloseSocket(WebSocket? ws, {int? code}) {
     if (ws == null) return;
     if (identical(_ws, ws)) {
       _ws = null;
     }
     try {
-      ws.close();
+      ws.close(code);
     } catch (_) {}
   }
 
@@ -566,7 +578,8 @@ class SignalingClient {
     if (!identical(_ws, ws)) return;
     _socketEpoch += 1;
     _connecting = false;
-    _detachAndCloseSocket(ws);
+    // Reconnect signaling without ending an established direct session.
+    _detachAndCloseSocket(ws, code: 4100);
     _scheduleReconnect(immediate: true);
   }
 
@@ -624,6 +637,7 @@ class SignalingClient {
 
   Future<void> _connect() async {
     if (!_running || _connecting) return;
+    unawaited(_routeIpv4.refresh(reconnect: true));
     _connecting = true;
     final epoch = ++_socketEpoch;
     _heartbeatTimer?.cancel();
@@ -762,7 +776,12 @@ class SignalingClient {
     final now = _relayClock.elapsedMilliseconds;
     if (!immediate && now < _nextRelayPathProbeAt) return;
     _nextRelayPathProbeAt = now + 35000 + Random().nextInt(10001);
-    sendJson({'type': 'relay_path_request'});
+    final ws = _ws;
+    unawaited(_routeIpv4.refresh().then((_) {
+      if (ws != null && identical(_ws, ws) && _registered) {
+        sendJson({'type': 'relay_path_request'});
+      }
+    }));
   }
 
 
@@ -862,7 +881,7 @@ class SignalingClient {
     final ws = _ws;
     if (ws == null || ws.readyState != WebSocket.open) return false;
     try {
-      ws.add(jsonEncode(payload));
+      ws.add(jsonEncode(_routeIpv4.attach(payload)));
       return true;
     } catch (_) {
       return false;
@@ -933,6 +952,7 @@ class SignalingClient {
           sendJson({'type': 'ping', 'sessionIds': sessionIds});
         }
         _accountAuthenticated = root['accountAuthenticated'] == true;
+        _authenticatedUserId = root['userId']?.toString();
         _failures = 0;
         _registerTimer?.cancel();
         if (root['stunHost'] is String &&
@@ -953,12 +973,22 @@ class SignalingClient {
 
       case 'auth_updated':
         _accountAuthenticated = root['accountAuthenticated'] == true;
+        _authenticatedUserId = root['userId']?.toString();
         _accountAuthCtrl.add(_accountAuthenticated);
         break;
 
+      case 'account_revoked':
+        final userId = root['userId']?.toString() ?? _authenticatedUserId;
+        if (userId == null || userId.isEmpty || userId != _authenticatedUserId) break;
+        _accountAuthenticated = false;
+        _authenticatedUserId = null;
+        _accountRevokedCtrl.add(userId);
+        break;
+
       case 'account_devices_sync':
-        if (_ltoken.isNotEmpty && !_accountAuthenticated) {
-          _accountAuthenticated = true;
+        final owner = deviceListOwner?.call();
+        if (_ltoken.isEmpty || owner == null || root['userId'] != owner.userId) {
+          break;
         }
         final rawDevices = root['devices'];
         if (rawDevices is List) {
@@ -966,7 +996,8 @@ class SignalingClient {
               .whereType<Map<String, dynamic>>()
               .map(AccountDeviceDto.fromJson)
               .toList();
-          _devicesCtrl.add(list);
+          _accountAuthenticated = true;
+          _devicesCtrl.add((owner, list));
         }
         break;
 
@@ -981,6 +1012,7 @@ class SignalingClient {
                 .toString(),
             enableEncryption: root['enableEncryption'] != false,
             relayOnly: root['relayOnly'] == true,
+            viewOnly: root['viewOnly'] == true,
             boundAuth: root['boundAuth'] == true,
             sameAccountAuthSecret: root['sameAccountAuthSecret'] as String?,
             stunHost: (root['stunHost'] as String?)?.isNotEmpty == true
@@ -1685,6 +1717,7 @@ class SignalingClient {
     _extendedDisplayInviteCtrl.close();
     _deviceIdReassignedCtrl.close();
     _accountAuthCtrl.close();
+    _accountRevokedCtrl.close();
     _activityCtrl.close();
   }
 }

@@ -59,10 +59,24 @@ public static class Program
 
         try
         {
+            if (args.Length > 0 && args[0] == "--display-recovery")
+            {
+                Environment.ExitCode = args.Length == 4 &&
+                    nuint.TryParse(args[1], out var pipe) && nuint.TryParse(args[2], out var ready) &&
+                    nuint.TryParse(args[3], out var owner)
+                    ? NativeMethods.Osmium_RunDisplayRecovery(pipe, ready, owner) : 1;
+                return;
+            }
             if (args.Any(value => value is "--service" or "--service-host" or "--input-agent") &&
                 File.Exists(Path.Combine(AppContext.BaseDirectory, ".osmium-update", "journal.json")))
             {
                 Environment.ExitCode = 2;
+                return;
+            }
+            if (args.Length > 0 && args[0] == HostConnectionNotification.LaunchArgument)
+            {
+                InitializeWindowsAppRuntime();
+                Environment.ExitCode = HostConnectionNotification.Run(args);
                 return;
             }
             if (HandleHeadlessServiceArgs(args, out int headlessExitCode))
@@ -86,11 +100,7 @@ public static class Program
 
         try
         {
-            Environment.SetEnvironmentVariable("MICROSOFT_WINDOWSAPPRUNTIME_BASE_DIRECTORY", AppContext.BaseDirectory);
-            Environment.SetEnvironmentVariable("MICROSOFT_WINDOWSAPPRUNTIME_BASE_DIRECTORY_PID",
-                Environment.ProcessId.ToString(CultureInfo.InvariantCulture));
-
-            WinRT.ComWrappersSupport.InitializeComWrappers();
+            InitializeWindowsAppRuntime();
 
             bool isRestartLaunch = args != null && args.Any(a =>
                 string.Equals(a, "restart", StringComparison.OrdinalIgnoreCase) ||
@@ -123,8 +133,16 @@ public static class Program
             }
 
             startApp:
-            var startupUpdate = StartupWindowsUpdate.Check(LaunchedAtStartup);
+            var startupUpdate = StartupWindowsUpdate.Check(LaunchedAtStartup,
+                args?.Contains("--skip-update", StringComparer.OrdinalIgnoreCase) == true);
             StartupUpdateChecked = startupUpdate != StartupUpdateResult.Legacy;
+            if (startupUpdate == StartupUpdateResult.RecoveryFailed)
+            {
+                MessageBox(IntPtr.Zero, LocalizationService.GetString("Startup_UpdateRecoveryFailed"),
+                    LocalizationService.GetString("Startup_ErrorCaption"), MbOk | MbIconError);
+                Environment.ExitCode = 2;
+                return;
+            }
             if (startupUpdate == StartupUpdateResult.HandedOff)
             {
                 AppInstance.GetCurrent().UnregisterKey();
@@ -193,6 +211,14 @@ public static class Program
             ReportFatalError("Program.Main", ex, showDialog: true, startup: App.MainWindowInstance == null);
             Environment.ExitCode = ex.HResult != 0 ? ex.HResult : 1;
         }
+    }
+
+    private static void InitializeWindowsAppRuntime()
+    {
+        Environment.SetEnvironmentVariable("MICROSOFT_WINDOWSAPPRUNTIME_BASE_DIRECTORY", AppContext.BaseDirectory);
+        Environment.SetEnvironmentVariable("MICROSOFT_WINDOWSAPPRUNTIME_BASE_DIRECTORY_PID",
+            Environment.ProcessId.ToString(CultureInfo.InvariantCulture));
+        WinRT.ComWrappersSupport.InitializeComWrappers();
     }
 
     private static void WaitForPreviousProcessExit(string[] args)
@@ -360,8 +386,11 @@ public static class Program
             ServiceAutoStartHelper.SetNativeEventState(streamingEvt, false);
 
             using var engine = new EngineService(dataDir, isServiceHostMode: true);
-            engine.Coordinator.HostSessionStarted += _ =>
+            engine.Coordinator.HostSessionStarted += info =>
+            {
                 ServiceAutoStartHelper.SetNativeEventState(streamingEvt, true);
+                HostConnectionNotification.ShowFromService(engine, info);
+            };
             engine.Coordinator.HostSessionEnded += _ =>
                 ServiceAutoStartHelper.SetNativeEventState(streamingEvt, false);
 

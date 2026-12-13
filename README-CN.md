@@ -10,7 +10,7 @@
 
 ![Platform](https://img.shields.io/badge/Platform-Windows%2011%20%7C%20macOS%20%7C%20Android%20%7C%20iOS%20(Unsigned)-brightgreen)
 ![Protocol](https://img.shields.io/badge/Unified%20Version-v1.3.1.0-blue)
-![License](https://img.shields.io/badge/License-MIT-orange)
+[![License](https://img.shields.io/badge/License-Apache_2.0-orange)](LICENSE)
 
 ### 基于上游 [OsmiumRemote/Osmium](https://github.com/OsmiumRemote/Osmium) 的低延迟远程桌面协助与游戏串流软件（四端统一版本构建）
 

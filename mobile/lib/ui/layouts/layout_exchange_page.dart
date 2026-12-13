@@ -10,6 +10,7 @@ import 'package:osmium_mobile/core/models/layout_exchange.dart';
 import 'package:osmium_mobile/core/models/touch_key_layout.dart';
 import 'package:osmium_mobile/core/theme/osmium_motion.dart';
 import 'package:osmium_mobile/core/theme/osmium_theme.dart';
+import 'package:osmium_mobile/ui/shared/app_background.dart';
 import 'package:osmium_mobile/services/account/account_service.dart';
 import 'package:osmium_mobile/services/storage/touch_layout_store.dart';
 import 'package:osmium_mobile/ui/layouts/layout_details_page.dart';
@@ -17,6 +18,7 @@ import 'package:osmium_mobile/ui/layouts/layout_game_dialog.dart';
 import 'package:osmium_mobile/ui/layouts/layout_submission_form.dart';
 import 'package:osmium_mobile/ui/layouts/touch_layout_workspace_page.dart';
 import 'package:osmium_mobile/ui/shared/miuix_dialogs.dart';
+import 'package:osmium_mobile/ui/shared/osmium_text_field.dart';
 import 'package:osmium_mobile/ui/shared/osmium_ui_kit.dart';
 
 class TouchLayoutExchangePage extends StatefulWidget {
@@ -726,7 +728,7 @@ class _TouchLayoutExchangePageState extends State<TouchLayoutExchangePage> {
     ];
     final selectedTabIndex = tabViews.indexOf(view).clamp(0, tabViews.length - 1);
 
-    return Scaffold(
+    return AppBackgroundScaffold(
       backgroundColor: OsmiumColors.pageBg(isDark),
       body: Column(
         children: [
@@ -771,11 +773,9 @@ class _TouchLayoutExchangePageState extends State<TouchLayoutExchangePage> {
                 spacing: 8,
                 children: [
                   Expanded(
-                    child: MiuixTextField(
+                    child: OsmiumTextField(
                       controller: _searchInput,
-                      label: l10n.layoutExchangeSearch,
-                      useLabelAsPlaceholder: true,
-                      singleLine: true,
+                      hintText: l10n.layoutExchangeSearch,
                       cornerRadius: 12,
                       insideMargin: const EdgeInsets.symmetric(
                         horizontal: 14,

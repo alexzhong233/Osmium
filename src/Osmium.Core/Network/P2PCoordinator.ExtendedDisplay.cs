@@ -113,6 +113,9 @@ public sealed partial class P2PCoordinator : IDisposable
         }
     }
 
+    public static bool CanInviteAsExtendedDisplay(AccountDeviceDto peer) =>
+        WindowsCompatibility.SupportsVirtualDisplay && !peer.IsComputerDevice;
+
     public async Task<(bool Ok, string Code, string Message)> InviteDeviceAsExtendedDisplayAsync(
         string targetDeviceId,
         CancellationToken ct = default)
@@ -134,11 +137,9 @@ public sealed partial class P2PCoordinator : IDisposable
             return (false, "DEVICE_OFFLINE", "Target device is offline");
         }
 
-        bool isMacPeer = !string.IsNullOrWhiteSpace(peer.OsVersion) &&
-                         peer.OsVersion.Contains("mac", StringComparison.OrdinalIgnoreCase);
-        if (peer.IsComputerDevice && !isMacPeer)
+        if (!CanInviteAsExtendedDisplay(peer))
         {
-            return (false, "UNSUPPORTED_TARGET_PLATFORM", "Only same-account mobile, tablet, or macOS devices can act as wireless extended displays");
+            return (false, "UNSUPPORTED_TARGET_PLATFORM", "Only same-account phones and tablets can act as wireless extended displays");
         }
 
         if (IsDeviceExtendedDisplayActive(normTarget))
@@ -287,6 +288,7 @@ public sealed partial class P2PCoordinator : IDisposable
         ExtendedDisplayRuntime rt, bool notifyPeer, string reason, bool rememberPlacement = true)
     {
         if (Interlocked.Exchange(ref rt.CleanedUp, 1) != 0) return;
+        _signaling.ForgetLiveSession(rt.Info.SessionId);
         if (rememberPlacement) RememberExtendedDisplayPlacement(rt);
 
         if (rt.HostHandle != IntPtr.Zero)
@@ -673,7 +675,7 @@ public sealed partial class P2PCoordinator : IDisposable
 
                 if (authOk != 1)
                 {
-                    await _signaling.SendConnectRejectAsync(args.SessionId, args.ClientDeviceId, "INVALID_ACCESS_CODE", "Tunnel auth failed");
+                    await RejectTunnelAuthAsync(args, authOk);
                     return;
                 }
 
@@ -721,9 +723,12 @@ public sealed partial class P2PCoordinator : IDisposable
                     WakeDisplayOnConnect = 0
                 };
 
-                negotiatedProfile.TargetWidth = vddInfo.Width;
-                negotiatedProfile.TargetHeight = vddInfo.Height;
-                negotiatedProfile.Fps = hostCfg.MaxFps;
+                if (negotiatedProfile.TargetWidth <= 0 || negotiatedProfile.TargetHeight <= 0)
+                {
+                    negotiatedProfile.TargetWidth = vddInfo.Width;
+                    negotiatedProfile.TargetHeight = vddInfo.Height;
+                }
+                if (negotiatedProfile.Fps <= 0) negotiatedProfile.Fps = hostCfg.MaxFps;
                 if (negotiatedProfile.BitrateKbps <= 0)
                 {
                     negotiatedProfile.BitrateKbps = transportRoute == 4 ? 12000 : 25000;

@@ -53,6 +53,11 @@ class NativeSurfaceChangedEvent extends NativeInputEvent {
   final int surfaceHandleId;
 }
 
+class NativeDisplayRateEvent extends NativeInputEvent {
+  const NativeDisplayRateEvent(this.metrics);
+  final Map<String, num> metrics;
+}
+
 class NativePointerDeltaEvent extends NativeInputEvent {
   const NativePointerDeltaEvent(this.dx, this.dy);
   final double dx;
@@ -136,6 +141,7 @@ class PlatformBridge {
       });
   static const _eventChannel = EventChannel('com.osmium.mobile/input_events');
   static const _deepLinkChannel = EventChannel('com.osmium.mobile/deep_links');
+  static const _vpnChannel = EventChannel('com.osmium.mobile/vpn_status');
   static bool get _hasMobileBridge => Platform.isAndroid || Platform.isIOS;
 
   Future<void> setConnectionPresence({
@@ -162,30 +168,6 @@ class PlatformBridge {
         'sessionId': sessionId,
         'active': active,
       });
-    } on PlatformException {
-      return;
-    } on MissingPluginException {
-      return;
-    }
-  }
-
-  /// 串流会话期间按设置的目标帧率向系统投票（仅 Android 生效）。
-  Future<void> setSessionFrameRate(int fps) async {
-    if (!_hasMobileBridge) return;
-    try {
-      await _methodChannel.invokeMethod<bool>('setSessionFrameRate', {'fps': fps});
-    } on PlatformException {
-      return;
-    } on MissingPluginException {
-      return;
-    }
-  }
-
-  /// 离开串流会话时撤掉帧率投票。
-  Future<void> clearSessionFrameRate() async {
-    if (!_hasMobileBridge) return;
-    try {
-      await _methodChannel.invokeMethod<bool>('clearSessionFrameRate');
     } on PlatformException {
       return;
     } on MissingPluginException {
@@ -259,6 +241,11 @@ class PlatformBridge {
   Stream<NativeInputEvent>? _events;
   Stream<String>? _deepLinks;
 
+  Stream<bool> get vpnStatus {
+    if (!Platform.isAndroid) return const Stream.empty();
+    return _vpnChannel.receiveBroadcastStream().cast<bool>();
+  }
+
   Stream<String> get deepLinks {
     if (!_hasMobileBridge) {
       return const Stream.empty();
@@ -322,7 +309,13 @@ class PlatformBridge {
       );
       final version = info?['version'];
       if (version == null || version.isEmpty) return null;
-      return (version: version, gitCommitHash: info?['gitCommitHash'] ?? '');
+      final displayVersion = RegExp(r'^\d+\.\d+\.\d+$').hasMatch(version)
+          ? '$version.0'
+          : version;
+      return (
+        version: displayVersion,
+        gitCommitHash: info?['gitCommitHash'] ?? '',
+      );
     } on PlatformException {
       return null;
     } on MissingPluginException {
@@ -417,6 +410,14 @@ class PlatformBridge {
         return sessionId is String && sessionId.isNotEmpty
             ? NativeRemoteDisconnectRequestedEvent(sessionId)
             : null;
+      case 'display_rate':
+        final metrics = raw['metrics'];
+        if (metrics is! Map) return null;
+        return NativeDisplayRateEvent({
+          for (final entry in metrics.entries)
+            if (entry.key is String && entry.value is num && (entry.value as num).isFinite)
+              entry.key as String: entry.value as num,
+        });
       case 'surface_changed':
         return NativeSurfaceChangedEvent(
           (raw['surfaceHandleId'] as num?)?.toInt() ?? 0,
@@ -536,10 +537,7 @@ class PlatformBridge {
   Future<void> destroySurface(int textureId) async {
     if (!_hasMobileBridge) return;
     try {
-      await _methodChannel.invokeMethod(
-        'destroySurface',
-        Platform.isAndroid ? {'textureId': textureId} : null,
-      );
+      await _methodChannel.invokeMethod('destroySurface', {'textureId': textureId});
     } catch (_) {}
   }
 

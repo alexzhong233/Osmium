@@ -742,6 +742,19 @@ class OsmiumEngine {
     _bindings?.sendMouseButton(session, button, isDown ? 1 : 0);
   }
 
+  void releaseMouseButtons(Pointer<Void>? session) {
+    if (session == null || session == nullptr) return;
+    final release = _bindings?.releaseHeldInput;
+    if (release != null) {
+      release(session, 0);
+      return;
+    }
+    // Older engines ignore releases for buttons that aren't held.
+    for (var button = 1; button <= 5; button++) {
+      sendMouseButton(session, button: button, isDown: false);
+    }
+  }
+
   bool sendMouseClick(
     Pointer<Void>? session, {
     required int button,
@@ -895,6 +908,23 @@ class OsmiumEngine {
     );
   }
 
+  bool get supportsHidMaestro => _bindings?.selectInputBackend != null;
+  bool get supportsInputBackendSelection =>
+      supportsHidMaestro || _bindings?.setInputBackend != null;
+
+  void setInputBackend(Pointer<Void>? session, RemoteInputBackend backend) {
+    if (session == null || session == nullptr) return;
+    final select = _bindings?.selectInputBackend;
+    if (select != null) {
+      select(session, backend.wireValue);
+    } else if (backend != RemoteInputBackend.hidMaestro) {
+      _bindings?.setInputBackend?.call(
+        session,
+        backend == RemoteInputBackend.usbIp ? 1 : 0,
+      );
+    }
+  }
+
   void setMouseMode(
     Pointer<Void>? session, {
     required int mouseMode,
@@ -929,9 +959,9 @@ class OsmiumEngine {
     );
   }
 
-  void setMicCaptureEnabled(Pointer<Void>? session, bool enabled) {
-    if (session == null || session == nullptr) return;
-    _bindings?.setMicCaptureEnabled(session, enabled ? 1 : 0);
+  bool setMicCaptureEnabled(Pointer<Void>? session, bool enabled) {
+    if (session == null || session == nullptr) return false;
+    return _bindings?.setMicCaptureEnabled(session, enabled ? 1 : 0) == 1;
   }
 
   void setTextFocusTracking(Pointer<Void>? session, bool enabled) {
@@ -942,6 +972,28 @@ class OsmiumEngine {
   void sendSystemAction(Pointer<Void>? session, int action) {
     if (session == null || session == nullptr) return;
     _bindings?.sendSystemAction(session, action);
+  }
+
+  bool get supportsLockPin => _bindings?.sendLockPin != null;
+
+  bool sendLockPin(Pointer<Void>? session, int readyAt, String pin) {
+    final send = _bindings?.sendLockPin;
+    if (send == null || session == null || session == nullptr || readyAt <= 0 ||
+        pin.length < 4 || pin.length > 127) {
+      return false;
+    }
+    final digits = calloc<Uint8>(pin.length);
+    try {
+      for (var i = 0; i < pin.length; i++) {
+        final value = pin.codeUnitAt(i);
+        if (value < 48 || value > 57) return false;
+        digits[i] = value;
+      }
+      return send(session, readyAt, digits, pin.length) == 1;
+    } finally {
+      digits.asTypedList(pin.length).fillRange(0, pin.length, 0);
+      calloc.free(digits);
+    }
   }
 
   void requestIdr(Pointer<Void>? session) {

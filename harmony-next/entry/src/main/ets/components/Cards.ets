@@ -1,13 +1,11 @@
 import { C, TextStyles } from '../common/Theme';
 import { AppIcon } from '../common/Icons';
-import { deviceTagTint } from '../common/DeviceAnnotations';
 import { T } from '../common/I18n';
 import { DeviceIdentity } from '../services/DeviceIdentity';
 
 @Component
 export struct DeviceCard {
   @Prop name: string = '';
-  @Prop tagColor: string = '';
   @Prop os: string = '';
   @Prop deviceId: string = '';
   @Prop online: boolean = false;
@@ -57,69 +55,64 @@ export struct DeviceCard {
       Stack() {
         AppIcon({
           name: this.iconName(),
-          iconSize: 22,
+          iconSize: 21,
           color: this.online ? C.text(this.isDark) : C.text3(this.isDark),
           strokeWidth: 1.7
         })
       }
-      .width(46)
-      .height(46)
-      .borderRadius(14)
+      .width(44)
+      .height(44)
+      .borderRadius(12)
       .backgroundColor(C.fill(this.isDark))
 
       Column({ space: 3 }) {
-        Row({ space: 8 }) {
-          Text(this.name)
-            .fontSize(TextStyles.body)
-            .fontWeight(FontWeight.Medium)
-            .fontColor(deviceTagTint(this.tagColor, this.isDark, C.text(this.isDark)))
-            .maxLines(1)
-            .textOverflow({ overflow: TextOverflow.Ellipsis })
-            .layoutWeight(1)
+        Text(this.name)
+          .fontSize(TextStyles.body)
+          .fontWeight(FontWeight.Medium)
+          .fontColor(C.text(this.isDark))
+          .maxLines(1)
+          .textOverflow({ overflow: TextOverflow.Ellipsis })
+          .width('100%')
 
-          Row({ space: 4 }) {
-            Circle()
-              .width(6)
-              .height(6)
-              .fill(this.statusColor())
-            Text(this.statusText())
-              .fontSize(TextStyles.tiny)
-              .fontColor(this.statusColor())
-              .maxLines(1)
-          }
-        }
-        .width('100%')
-
-        Text(this.os)
+        Text(this.os.length > 0
+          ? this.os + ' · ' + DeviceIdentity.format(this.deviceId)
+          : DeviceIdentity.format(this.deviceId))
           .fontSize(TextStyles.caption)
           .fontColor(C.text3(this.isDark))
           .maxLines(1)
           .textOverflow({ overflow: TextOverflow.Ellipsis })
-
-        Text(DeviceIdentity.format(this.deviceId))
-          .fontSize(TextStyles.tiny)
-          .fontColor(C.text3(this.isDark))
-          .letterSpacing(0.5)
+          .width('100%')
       }
       .alignItems(HorizontalAlign.Start)
       .layoutWeight(1)
 
-      Stack() {
-        AppIcon({ name: 'chevronRight', iconSize: 16, color: C.text4(this.isDark), strokeWidth: 2 })
+      Row({ space: 4 }) {
+        Circle()
+          .width(5)
+          .height(5)
+          .fill(this.statusColor())
+        Text(this.statusText())
+          .fontSize(TextStyles.tiny)
+          .fontColor(this.statusColor())
+          .maxLines(1)
       }
-      .width(28)
+
+      Stack() {
+        AppIcon({ name: 'chevronRight', iconSize: 15, color: C.text4(this.isDark), strokeWidth: 2 })
+      }
+      .width(24)
       .height(40)
       .hitTestBehavior(HitTestMode.Block)
       .onClick(() => this.onMore())
     }
     .width('100%')
     .padding({
-      left: this.grouped ? 16 : 14,
-      right: this.grouped ? 12 : 10,
-      top: 12,
-      bottom: 12
+      left: this.grouped ? 14 : 12,
+      right: this.grouped ? 8 : 8,
+      top: 10,
+      bottom: 10
     })
-    .borderRadius(this.grouped ? 0 : 16)
+    .borderRadius(this.grouped ? 0 : 14)
     .backgroundColor(this.grouped ? Color.Transparent : C.card(this.isDark))
     .border({
       width: this.grouped ? 0 : 0.5,
@@ -134,8 +127,8 @@ export struct DeviceCard {
 export struct QuickAppTile {
   @Prop name: string = '';
   @Prop icon: string = 'grid';
-  @Prop colorA: string = '#0A59F7';
-  @Prop colorB: string = '#4C8DFF';
+  @Prop colorA: string = C.brand;
+  @Prop colorB: string = C.brandLight;
   @Prop deviceName: string = '';
   @Prop online: boolean = true;
   @Prop isDark: boolean = false;
@@ -148,7 +141,7 @@ export struct QuickAppTile {
         AppIcon({
           name: this.icon,
           iconSize: 26,
-          color: this.online ? C.brand : C.text3(this.isDark),
+          color: this.online ? C.brandText(this.isDark) : C.text3(this.isDark),
           strokeWidth: 1.7
         })
       }

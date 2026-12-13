@@ -73,12 +73,14 @@ class _RemoteSessionPageState extends ConsumerState<RemoteSessionPage> {
   bool _closing = false;
   bool _confirmingWindowClose = false;
   bool _showClipboardStatus = true;
+  bool _weakNetworkDismissed = false;
   bool _starting = false;
   bool _hasStreamed = false;
   int _buttons = 0;
   Offset _scrollRemainder = Offset.zero;
   ({NativeVideoGeometryEvent geometry, int textureId})? _presentedFrame;
   NativeVideoGeometryEvent? _pendingGeometry;
+  Timer? _geometryRetry;
   int? _fittedTexture;
 
   @override
@@ -202,6 +204,7 @@ class _RemoteSessionPageState extends ConsumerState<RemoteSessionPage> {
   Future<void> _connect() async {
     if (_starting) return;
     _starting = true;
+    _weakNetworkDismissed = false;
     _scrollRemainder = Offset.zero;
     final app = _app;
     final window = widget.window;
@@ -325,6 +328,7 @@ class _RemoteSessionPageState extends ConsumerState<RemoteSessionPage> {
 
   @override
   void dispose() {
+    _geometryRetry?.cancel();
     unawaited(_closeRequest?.cancel());
     widget.window?.removeListener(_windowChanged);
     widget.window?.setClipboardWatch(false);
@@ -438,11 +442,15 @@ class _RemoteSessionPageState extends ConsumerState<RemoteSessionPage> {
 
   void _presentAfterLayout(NativeVideoGeometryEvent geometry) {
     if (identical(_pendingGeometry, geometry)) return;
+    _geometryRetry?.cancel();
     _pendingGeometry = geometry;
-    WidgetsBinding.instance.addPostFrameCallback((_) async {
-      if (!mounted || _closing || !identical(_session.videoGeometry, geometry)) {
-        return;
-      }
+
+    bool current() => mounted && !_closing &&
+        _session.textureId == geometry.textureId &&
+        identical(_session.videoGeometry, geometry);
+
+    Future<void> present(int attempt) async {
+      if (!current()) return;
       final shouldFit = _fittedTexture != geometry.textureId &&
           !_fullScreen &&
           !_session.isExtendedDisplay &&
@@ -452,14 +460,21 @@ class _RemoteSessionPageState extends ConsumerState<RemoteSessionPage> {
         geometry,
         fitToolbarHeight: shouldFit ? 52 : null,
       );
-      if (textureId == null ||
-          !mounted ||
-          _closing ||
-          _session.textureId != geometry.textureId) {
+      if (!current()) return;
+      if (textureId == null) {
+        // Frames of the same size replace the pending buffer without a new event.
+        if (attempt < 3) {
+          _geometryRetry = Timer(
+            Duration(milliseconds: 50 << attempt),
+            () => present(attempt + 1),
+          );
+        } else {
+          // Let the next session refresh retry even if the frame size hasn't changed.
+          _pendingGeometry = null;
+        }
         return;
       }
       if (shouldFit) _fittedTexture = geometry.textureId;
-      if (!identical(_session.videoGeometry, geometry)) return;
       setState(() {
         _presentedFrame = (geometry: geometry, textureId: textureId);
       });
@@ -470,7 +485,9 @@ class _RemoteSessionPageState extends ConsumerState<RemoteSessionPage> {
           unawaited(bridge.discardSupersededVideoTextures(geometry));
         }
       });
-    });
+    }
+
+    WidgetsBinding.instance.addPostFrameCallback((_) => present(0));
   }
 
   Widget _video(BuildContext context) {
@@ -600,7 +617,8 @@ class _RemoteSessionPageState extends ConsumerState<RemoteSessionPage> {
             destructive: true,
           ) ||
           !mounted ||
-          _closing) {
+          _closing ||
+          _session.viewOnly) {
         return;
       }
       final (bool, String) result;
@@ -631,14 +649,7 @@ class _RemoteSessionPageState extends ConsumerState<RemoteSessionPage> {
             ),
         ],
         _item('画质', null),
-        for (final (w, h) in [
-          (1280, 720),
-          (1920, 1080),
-          (2560, 1440),
-          (3840, 2160),
-          (5120, 2880),
-          (7680, 4320),
-        ])
+        for (final (w, h) in OsmiumConstants.resolutionPresets)
           _item(
             '${s.desiredHeight == h ? '✓ ' : ''}$w×$h',
             () => _settings(s.copyWith(desiredWidth: w, desiredHeight: h)),
@@ -655,7 +666,9 @@ class _RemoteSessionPageState extends ConsumerState<RemoteSessionPage> {
           ),
         _item('鼠标与操控', null),
         _item(
-          !status.inputAllowed ? '被控端未允许键鼠' : (_session.viewOnly ? '启用输入' : '仅查看'),
+          _session.viewOnlyLocked
+              ? '仅观看（请求输入需重连）'
+              : (_session.viewOnly ? '启用输入' : '仅查看'),
           _session.viewOnlyLocked
               ? null
               : () {
@@ -692,25 +705,24 @@ class _RemoteSessionPageState extends ConsumerState<RemoteSessionPage> {
         if (!isExtended) ...[
           _item('声音', null),
           _item(_session.audioMuted ? '取消静音' : '静音', _session.toggleMute),
-          if (!macHost ||
-              status.speakerMuteSupported ||
-              status.virtualSpeakerActive)
+          if (status.supportsSpeakerToggle)
             _item(
               _session.virtualSpeaker ? '恢复被控端扬声器' : '静音被控端扬声器',
               _session.canToggleVirtualSpeaker
                   ? _session.toggleVirtualSpeaker
                   : null,
             ),
-          _item(
-            _session.micEnabled
-                ? '关闭麦克风'
-                : macHost
-                ? '在主机播放麦克风'
-                : '麦克风直通',
-            _session.canUseMic && (!macHost || status.micPlayback)
-                ? _session.toggleMicPassthrough
-                : null,
-          ),
+          if (status.supportsMic)
+            _item(
+              _session.micEnabled
+                  ? '关闭麦克风'
+                  : status.supportsVirtualMic
+                  ? '麦克风直通'
+                  : status.micMode == HostMicMode.playback
+                  ? '在被控端播放麦克风'
+                  : '开启麦克风（可能在被控端播放）',
+              _session.canUseMic ? _session.toggleMicPassthrough : null,
+            ),
         ],
         _item('剪贴板', null),
         _item(
@@ -895,6 +907,56 @@ class _RemoteSessionPageState extends ConsumerState<RemoteSessionPage> {
     );
   }
 
+  Widget _networkWarning(BuildContext context) {
+    if (_weakNetworkDismissed || !_session.weakNetwork) {
+      return const SizedBox.shrink();
+    }
+    final isChinese = Localizations.localeOf(context).languageCode == 'zh';
+    const foreground = Color(0xFFFFD890);
+    return Center(
+      child: Stack(
+        alignment: Alignment.centerRight,
+        children: [
+          IgnorePointer(
+            child: DecoratedBox(
+              decoration: BoxDecoration(
+                color: const Color(0xE0241C12),
+                borderRadius: BorderRadius.circular(6),
+              ),
+              child: Padding(
+                padding: const EdgeInsets.fromLTRB(12, 9, 38, 9),
+                child: Semantics(
+                  liveRegion: true,
+                  child: OsmiumText(
+                    isChinese
+                        ? '网络不稳定，画面和操作可能延迟'
+                        : 'Unstable network. Video and input may be delayed.',
+                    textAlign: TextAlign.center,
+                    style: const TextStyle(
+                      color: foreground,
+                      fontSize: 12,
+                      fontWeight: FontWeight.w600,
+                    ),
+                  ),
+                ),
+              ),
+            ),
+          ),
+          Positioned(
+            right: 3,
+            child: MacosIconButton(
+              semanticLabel: CupertinoLocalizations.of(context).modalBarrierDismissLabel,
+              mouseCursor: SystemMouseCursors.click,
+              boxConstraints: const BoxConstraints.tightFor(width: 28, height: 28),
+              icon: const MacosIcon(CupertinoIcons.xmark, color: foreground, size: 13),
+              onPressed: () => setState(() => _weakNetworkDismissed = true),
+            ),
+          ),
+        ],
+      ),
+    );
+  }
+
   Widget _status() {
     final failed =
         _session.phase == SessionPhase.failed ||
@@ -976,43 +1038,9 @@ class _RemoteSessionPageState extends ConsumerState<RemoteSessionPage> {
                   top: _fullScreen ? 52 : 12,
                   left: 12,
                   right: 12,
-                  child: IgnorePointer(
-                    child: ListenableBuilder(
-                      listenable: _session,
-                      builder: (context, _) {
-                        if (!_session.weakNetwork) return const SizedBox.shrink();
-                        final isChinese =
-                            Localizations.localeOf(context).languageCode == 'zh';
-                        return Center(
-                          child: DecoratedBox(
-                            decoration: BoxDecoration(
-                              color: const Color(0xE0241C12),
-                              borderRadius: BorderRadius.circular(6),
-                            ),
-                            child: Padding(
-                              padding: const EdgeInsets.symmetric(
-                                horizontal: 12,
-                                vertical: 6,
-                              ),
-                              child: Semantics(
-                                liveRegion: true,
-                                child: OsmiumText(
-                                  isChinese
-                                      ? '网络不稳定，画面和操作可能延迟'
-                                      : 'Unstable network. Video and input may be delayed.',
-                                  textAlign: TextAlign.center,
-                                  style: const TextStyle(
-                                    color: Color(0xFFFFD890),
-                                    fontSize: 12,
-                                    fontWeight: FontWeight.w600,
-                                  ),
-                                ),
-                              ),
-                            ),
-                          ),
-                        );
-                      },
-                    ),
+                  child: ListenableBuilder(
+                    listenable: _session,
+                    builder: (context, _) => _networkWarning(context),
                   ),
                 ),
                 Positioned(

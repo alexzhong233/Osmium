@@ -4,12 +4,13 @@ import { C, TextStyles } from '../common/Theme';
 import { AppIcon } from '../common/Icons';
 import { Layout } from '../common/Layout';
 import { T, Languages } from '../common/I18n';
-import { IconButton, SectionHeader, SliderRow, ToggleRow, ValueRow } from '../components/Basics';
+import { NavHeader, SectionHeader, SliderRow, ToggleRow, ValueRow } from '../components/Basics';
 import { Store } from '../services/Store';
 import { ThemeManager } from '../services/ThemeManager';
 import { DeviceIdentity } from '../services/DeviceIdentity';
 import { OsmiumApi } from '../services/OsmiumApi';
-import { Device } from '../models/Models';
+import { AppLock } from '../services/AppLock';
+import { Device, SessionParams } from '../models/Models';
 
 @Entry
 @Component
@@ -47,9 +48,15 @@ struct SettingsPage {
   @State localName: string = '';
   @State showNameSheet: boolean = false;
   @State nameDraft: string = '';
+  @State lockEnabled: boolean = false;
 
   aboutToAppear(): void {
     this.localName = DeviceIdentity.getDeviceName();
+    this.lockEnabled = AppLock.isEnabled();
+  }
+
+  onPageShow(): void {
+    this.lockEnabled = AppLock.isEnabled();
   }
 
   private choose(options: string[], selected: number, apply: (value: string) => void): void {
@@ -71,13 +78,6 @@ struct SettingsPage {
       }
     }
     return 0;
-  }
-
-  private bitrateLabel(): string {
-    if (this.bitrateMbps > 0.5) {
-      return Math.round(this.bitrateMbps).toString() + ' Mbps';
-    }
-    return '自动';
   }
 
   private setTheme(mode: string): void {
@@ -177,7 +177,7 @@ struct SettingsPage {
         Text(this.tr('保存'))
           .fontSize(TextStyles.body2)
           .fontWeight(FontWeight.Medium)
-          .fontColor(Color.White)
+          .fontColor(C.onBrand)
           .padding({ left: 16, right: 16, top: 7, bottom: 7 })
           .borderRadius(16)
           .backgroundColor(C.brand)
@@ -226,7 +226,7 @@ struct SettingsPage {
         AppIcon({
           name: icon,
           iconSize: 17,
-          color: this.glassLevel === level ? C.brand : C.text2(this.isDark),
+          color: this.glassLevel === level ? C.brandText(this.isDark) : C.text2(this.isDark),
           strokeWidth: 1.9
         })
       }
@@ -256,7 +256,7 @@ struct SettingsPage {
             color: this.isDark ? '#59616F' : '#C4CCD8'
           })
         if (this.glassLevel === level) {
-          AppIcon({ name: 'check', iconSize: 12, color: Color.White, strokeWidth: 2.4 })
+          AppIcon({ name: 'check', iconSize: 12, color: C.onBrand, strokeWidth: 2.4 })
         }
       }
       .width(22)
@@ -312,25 +312,14 @@ struct SettingsPage {
   build() {
     Column() {
       Row() {
-        IconButton({
-          icon: 'arrowLeft',
-          buttonSize: 40,
-          fg: C.text(this.isDark),
-          bg: C.fill(this.isDark),
-          onTap: () => router.back()
+        NavHeader({
+          title: '设置',
+          isDark: this.isDark,
+          onBack: () => router.back()
         })
-        Blank()
-        Text(this.tr('设置'))
-          .fontSize(17)
-          .fontWeight(FontWeight.Medium)
-          .fontColor(C.text(this.isDark))
-        Blank()
-        Column()
-          .width(40)
-          .height(40)
       }
       .width('100%')
-      .padding({ left: C.pagePadding, right: C.pagePadding, top: Layout.topInset(this.pageWidth), bottom: 8 })
+      .padding({ left: 16, right: 16, top: Layout.topInset(this.pageWidth) })
 
       Scroll() {
         Row() {
@@ -355,9 +344,9 @@ struct SettingsPage {
           }
           .width('100%')
           .margin({ top: 12 })
-          .borderRadius(16)
+          .borderRadius(14)
           .backgroundColor(C.card(this.isDark))
-          .border({ width: 0.7, color: C.line(this.isDark) })
+          .border({ width: 0.5, color: C.line(this.isDark) })
           .clip(true)
 
           Row() {
@@ -377,9 +366,31 @@ struct SettingsPage {
             })
           }
           .width('100%')
-          .borderRadius(16)
+          .borderRadius(14)
           .backgroundColor(C.card(this.isDark))
-          .border({ width: 0.7, color: C.line(this.isDark) })
+          .border({ width: 0.5, color: C.line(this.isDark) })
+          .clip(true)
+
+          Row() {
+            SectionHeader({ title: '安全', isDark: this.isDark })
+          }
+          .width('100%')
+          .margin({ top: 24 })
+
+          Column() {
+            ValueRow({
+              icon: 'lock',
+              title: '应用锁',
+              value: this.tr(this.lockEnabled ? '已开启' : '未开启'),
+              isDark: this.isDark,
+              showDivider: false,
+              onTap: () => router.pushUrl({ url: 'pages/AppLockPage' })
+            })
+          }
+          .width('100%')
+          .borderRadius(14)
+          .backgroundColor(C.card(this.isDark))
+          .border({ width: 0.5, color: C.line(this.isDark) })
           .clip(true)
 
           Row() {
@@ -404,9 +415,9 @@ struct SettingsPage {
             .padding({ left: 16, right: 16, top: 2, bottom: 14 })
           }
           .width('100%')
-          .borderRadius(16)
+          .borderRadius(14)
           .backgroundColor(C.card(this.isDark))
-          .border({ width: 0.7, color: C.line(this.isDark) })
+          .border({ width: 0.5, color: C.line(this.isDark) })
           .clip(true)
 
           Row() {
@@ -432,7 +443,7 @@ struct SettingsPage {
               value: Math.round(this.fps).toString() + ' FPS',
               isDark: this.isDark,
               onTap: () => {
-                const options = ['30', '60', '90', '120', '144'];
+                const options = ['30', '60', '90', '120', '144', '165', SessionParams.maxStreamFps.toString()];
                 this.choose(options, this.indexOf(options, Math.round(this.fps).toString()), (value: string) => {
                   const parsed = Number(value);
                   this.fps = Number.isNaN(parsed) ? 60 : parsed;
@@ -449,21 +460,6 @@ struct SettingsPage {
                 this.codec = value;
                 Store.setString('codec', value);
               })
-            })
-            ValueRow({
-              icon: 'signal',
-              title: '码率上限',
-              value: this.bitrateLabel(),
-              isDark: this.isDark,
-              onTap: () => {
-                const options = ['自动', '10 Mbps', '20 Mbps', '50 Mbps', '80 Mbps'];
-                this.choose(options, this.indexOf(options, this.bitrate), (value: string) => {
-                  this.bitrate = value;
-                  this.bitrateMbps = value === '自动' ? 0 : Number(value.replace(' Mbps', ''));
-                  Store.setString('bitrate', value);
-                  Store.setNumber('bitrateMbps', this.bitrateMbps);
-                });
-              }
             })
             ToggleRow({
               icon: 'sun',
@@ -492,9 +488,9 @@ struct SettingsPage {
             })
           }
           .width('100%')
-          .borderRadius(16)
+          .borderRadius(14)
           .backgroundColor(C.card(this.isDark))
-          .border({ width: 0.7, color: C.line(this.isDark) })
+          .border({ width: 0.5, color: C.line(this.isDark) })
           .clip(true)
 
           Row() {
@@ -510,7 +506,7 @@ struct SettingsPage {
               valueText: Math.round(this.fps).toString() + ' FPS',
               value: this.fps,
               minValue: 24,
-              maxValue: 165,
+              maxValue: SessionParams.maxStreamFps,
               step: 1,
               accent: C.brand,
               isDark: this.isDark,
@@ -549,9 +545,9 @@ struct SettingsPage {
             .padding({ left: 16, right: 16, top: 2, bottom: 14 })
           }
           .width('100%')
-          .borderRadius(16)
+          .borderRadius(14)
           .backgroundColor(C.card(this.isDark))
-          .border({ width: 0.7, color: C.line(this.isDark) })
+          .border({ width: 0.5, color: C.line(this.isDark) })
           .clip(true)
 
           Row() {
@@ -595,9 +591,9 @@ struct SettingsPage {
             })
           }
           .width('100%')
-          .borderRadius(16)
+          .borderRadius(14)
           .backgroundColor(C.card(this.isDark))
-          .border({ width: 0.7, color: C.line(this.isDark) })
+          .border({ width: 0.5, color: C.line(this.isDark) })
           .clip(true)
 
           Row() {
@@ -680,9 +676,9 @@ struct SettingsPage {
             })
           }
           .width('100%')
-          .borderRadius(16)
+          .borderRadius(14)
           .backgroundColor(C.card(this.isDark))
-          .border({ width: 0.7, color: C.line(this.isDark) })
+          .border({ width: 0.5, color: C.line(this.isDark) })
           .clip(true)
 
           Row() {
@@ -719,9 +715,9 @@ struct SettingsPage {
             })
           }
           .width('100%')
-          .borderRadius(16)
+          .borderRadius(14)
           .backgroundColor(C.card(this.isDark))
-          .border({ width: 0.7, color: C.line(this.isDark) })
+          .border({ width: 0.5, color: C.line(this.isDark) })
           .clip(true)
 
           Row() {
@@ -772,13 +768,13 @@ struct SettingsPage {
             })
           }
           .width('100%')
-          .borderRadius(16)
+          .borderRadius(14)
           .backgroundColor(C.card(this.isDark))
-          .border({ width: 0.7, color: C.line(this.isDark) })
+          .border({ width: 0.5, color: C.line(this.isDark) })
           .clip(true)
 
           Column({ space: 4 }) {
-            Text('Osmium HarmonyOS Client · v1.0.1')
+            Text('Osmium HarmonyOS Client · v1.0.2')
               .fontSize(10.5)
               .fontColor(C.text3(this.isDark))
             Text(this.tr('设置会即时保存到本机'))
@@ -790,7 +786,7 @@ struct SettingsPage {
           }
           .width('100%')
           .constraintSize({ maxWidth: Layout.formMax(this.pageWidth) })
-          .padding({ left: C.pagePadding, right: C.pagePadding, top: 8 })
+          .padding({ left: C.pagePadding, right: C.pagePadding, top: 12 })
         }
         .width('100%')
         .justifyContent(FlexAlign.Center)

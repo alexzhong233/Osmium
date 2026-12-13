@@ -10,6 +10,7 @@ class HostDisplayDto {
     required this.isPrimary,
     required this.name,
     required this.deviceName,
+    this.displayKey,
   });
 
   final int index;
@@ -19,6 +20,7 @@ class HostDisplayDto {
   final bool isPrimary;
   final String name;
   final String deviceName;
+  final String? displayKey;
 
   factory HostDisplayDto.fromJson(Map<String, dynamic> json) {
     return HostDisplayDto(
@@ -29,6 +31,7 @@ class HostDisplayDto {
       isPrimary: json['isPrimary'] == true,
       name: (json['name'] ?? '').toString(),
       deviceName: (json['deviceName'] ?? '').toString(),
+      displayKey: json['displayKey'] as String?,
     );
   }
 }
@@ -71,6 +74,27 @@ class HostDisplayScaleDto {
   }
 }
 
+enum HostMicMode { unknown, unavailable, virtualInput, playback }
+
+enum RemoteInputBackend {
+  user(0),
+  hidMaestro(3),
+  usbIp(2);
+
+  const RemoteInputBackend(this.wireValue);
+  final int wireValue;
+}
+
+typedef HostInputBackend = ({
+  RemoteInputBackend selected,
+  bool allowed,
+  bool installed,
+  bool? hidMaestroAvailable,
+  int failedBackend,
+  bool restricted,
+  int status,
+});
+
 class HostSessionStatusDto {
   const HostSessionStatusDto({
     this.activeDisplayIndex = 0,
@@ -87,10 +111,14 @@ class HostSessionStatusDto {
     this.hdr = false,
     this.yuv444 = false,
     this.mouseMode = 0,
+    this.inputBackend,
     this.virtualSpeakerActive = false,
     this.virtualMicActive = false,
+    this.micMode = HostMicMode.unknown,
     this.screenLocked = false,
     this.secureDesktopActive = false,
+    this.lockPinSupported = false,
+    this.lockPinReadyAt = 0,
     this.allowPrivacyScreen = false,
     this.privacyScreenActive = false,
     this.touchInput = false,
@@ -116,10 +144,14 @@ class HostSessionStatusDto {
   final bool hdr;
   final bool yuv444;
   final int mouseMode;
+  final HostInputBackend? inputBackend;
   final bool virtualSpeakerActive;
   final bool virtualMicActive;
+  final HostMicMode micMode;
   final bool screenLocked;
   final bool secureDesktopActive;
+  final bool lockPinSupported;
+  final int lockPinReadyAt;
   bool get requiresSecureDesktopInput => screenLocked || secureDesktopActive;
   final bool allowPrivacyScreen;
   final bool privacyScreenActive;
@@ -144,6 +176,7 @@ class HostSessionStatusDto {
         }
       }
     }
+    final desktopPair = json['desktopPair'];
     return HostSessionStatusDto(
       activeDisplayIndex: (json['activeDisplayIndex'] as num?)?.toInt() ?? 0,
       nativeWidth: (json['nativeWidth'] as num?)?.toInt() ?? 1920,
@@ -163,10 +196,52 @@ class HostSessionStatusDto {
       hdr: json['hdr'] == true,
       yuv444: json['yuv444'] == true,
       mouseMode: (json['mouseMode'] as num?)?.toInt() ?? 0,
+      inputBackend: switch (json['keyboard']) {
+        {
+          'protocol': 1,
+          'inputAllowed': true,
+          'inputBackend': int backend,
+          'virtualStatus': int status,
+          'virtualAllowed': bool allowed,
+        } => (
+          selected: switch (backend) {
+            3 => RemoteInputBackend.hidMaestro,
+            2 => RemoteInputBackend.usbIp,
+            _ => RemoteInputBackend.user,
+          },
+          allowed: allowed,
+          installed: json['hasUsbIpDriver'] == true,
+          hidMaestroAvailable: switch (json['keyboard']) {
+            {'hidMaestroAvailable': bool value} => value,
+            _ => null,
+          },
+          failedBackend: switch (json['keyboard']) {
+            {'failedBackend': int value} => value,
+            _ => 0,
+          },
+          restricted: json['screenLocked'] == true ||
+              json['secureDesktopActive'] == true ||
+              (desktopPair is Map && desktopPair['active'] == true),
+          status: status,
+        ),
+        _ => null,
+      },
       virtualSpeakerActive: json['virtualSpeakerActive'] == true,
       virtualMicActive: json['virtualMicActive'] == true,
+      // Windows reports virtualMicActive even when off, but omits platform.
+      micMode: switch (json) {
+        {'inputAllowed': false} => HostMicMode.unavailable,
+        {'micPlayback': true} => HostMicMode.playback,
+        {'platform': 'windows'} => HostMicMode.virtualInput,
+        {'virtualMicActive': bool _} when json['platform'] == null =>
+          HostMicMode.virtualInput,
+        {'micPlayback': false} => HostMicMode.unavailable,
+        _ => HostMicMode.unknown,
+      },
       screenLocked: json['screenLocked'] == true,
       secureDesktopActive: json['secureDesktopActive'] == true,
+      lockPinSupported: json['lockPinSupported'] == true,
+      lockPinReadyAt: (json['lockPinReadyAt'] as num?)?.toInt() ?? 0,
       allowPrivacyScreen: json['allowPrivacyScreen'] == true,
       privacyScreenActive: json['privacyScreenActive'] == true,
       touchInput: json['touchInput'] == true,

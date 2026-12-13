@@ -37,10 +37,14 @@ class _StandaloneFilePageState extends ConsumerState<StandaloneFilePage> {
   late final RemoteSessionController _connection;
   StreamSubscription<void>? _closeRequest;
   StandaloneWorkspaceClient? _workspace;
+  Future<void>? _workspaceCleanup;
+  final _localPath = TextEditingController();
+  final _remotePath = TextEditingController();
   Directory? _local;
   List<WorkspaceVolume> _localVolumes = const [];
   List<WorkspaceVolume> _remoteVolumes = const [];
   List<WorkspaceEntry> _localEntries = const [];
+  bool _localLimited = false;
   WorkspaceEntry? _localSelected;
   RemoteWorkspaceDirectory? _remote;
   WorkspaceEntry? _remoteSelected;
@@ -71,17 +75,25 @@ class _StandaloneFilePageState extends ConsumerState<StandaloneFilePage> {
   @override
   void dispose() {
     unawaited(_closeRequest?.cancel());
-    _workspace?.dispose();
+    _releaseWorkspace();
     _connection.removeListener(_onConnectionChanged);
     _connection.dispose();
+    _localPath.dispose();
+    _remotePath.dispose();
     super.dispose();
+  }
+
+  void _releaseWorkspace() {
+    final workspace = _workspace;
+    if (workspace == null) return;
+    _workspace = null;
+    _workspaceCleanup = workspace.dispose();
   }
 
   Future<void> _close() async {
     if (_closing) return;
     _closing = true;
-    _workspace?.dispose();
-    _workspace = null;
+    _releaseWorkspace();
     try {
       await _connection
           .disconnect(resetState: false)
@@ -89,6 +101,7 @@ class _StandaloneFilePageState extends ConsumerState<StandaloneFilePage> {
     } on TimeoutException {
       // The owning broker also ends any session still attached to this window.
     } finally {
+      await _workspaceCleanup;
       widget.window.close();
     }
   }
@@ -97,8 +110,8 @@ class _StandaloneFilePageState extends ConsumerState<StandaloneFilePage> {
     if (!mounted || _closing) return;
     if (_connection.phase == SessionPhase.ended ||
         _connection.phase == SessionPhase.failed) {
-      _workspace?.dispose();
-      _workspace = null;
+      _releaseWorkspace();
+      _remotePath.clear();
       _remote = null;
       _remoteVolumes = const [];
       _remoteSelected = null;
@@ -107,9 +120,10 @@ class _StandaloneFilePageState extends ConsumerState<StandaloneFilePage> {
   }
 
   Future<void> _start() async {
-    _workspace?.dispose();
+    _releaseWorkspace();
+    await _workspaceCleanup;
+    if (!mounted || _closing) return;
     setState(() {
-      _workspace = null;
       _remote = null;
       _remoteVolumes = const [];
       _remoteSelected = null;
@@ -149,7 +163,10 @@ class _StandaloneFilePageState extends ConsumerState<StandaloneFilePage> {
     await _loadRemote('');
   }
 
-  Future<void> _run(Future<void> Function() action) async {
+  Future<void> _run(
+    Future<void> Function() action, {
+    TextEditingController? submittedPath,
+  }) async {
     if (_busy || _closing) return;
     setState(() {
       _busy = true;
@@ -162,7 +179,15 @@ class _StandaloneFilePageState extends ConsumerState<StandaloneFilePage> {
     } on TimeoutException {
       if (mounted && !_closing) setState(() => _message = '等待文件操作超时');
     } finally {
-      if (mounted && !_closing) setState(() => _busy = false);
+      if (mounted && !_closing) {
+        // A failed or same-directory submission only resets its own field.
+        if (submittedPath == _localPath) {
+          _localPath.text = _local?.path ?? '';
+        } else if (submittedPath == _remotePath) {
+          _remotePath.text = _remote?.path ?? '';
+        }
+        setState(() => _busy = false);
+      }
     }
   }
 
@@ -172,12 +197,17 @@ class _StandaloneFilePageState extends ConsumerState<StandaloneFilePage> {
     }
     final directory = Directory(await Directory(path).resolveSymbolicLinks());
     final entries = <WorkspaceEntry>[];
+    var limited = false;
     await for (final item in directory.list(followLinks: false)) {
       if (item is! File && item is! Directory) continue;
       final name = item.uri.pathSegments.lastWhere(
         (segment) => segment.isNotEmpty,
       );
       if (workspaceEntryName(name)) {
+        if (entries.length == workspaceEntryLimit) {
+          limited = true;
+          break;
+        }
         entries.add((name: name, directory: item is Directory, size: 0));
       }
     }
@@ -191,26 +221,36 @@ class _StandaloneFilePageState extends ConsumerState<StandaloneFilePage> {
     if (!mounted || _closing) return;
     setState(() {
       _local = directory;
+      _localPath.text = directory.path;
       _localEntries = entries;
+      _localLimited = limited;
       _localSelected = null;
     });
   }
 
-  Future<void> _loadRemote(String path) async {
+  Future<void> _loadRemote(
+    String path, {
+    RemoteWorkspaceDirectory? previous,
+  }) async {
     final client = _workspace;
     if (client == null) return;
     final normalized = RegExp(r'^[a-zA-Z]:').hasMatch(path)
         ? path.replaceAll(r'\', '/')
         : path;
-    final listing = await client.list(normalized);
+    final listing = await client.list(normalized, previous: previous);
     if (!mounted || !identical(client, _workspace)) return;
     setState(() {
+      if (_remote?.path != listing.path) _remotePath.text = listing.path;
       _remote = listing;
-      _remoteSelected = null;
+      if (previous == null) _remoteSelected = null;
     });
   }
 
+  bool get _pathsConfirmed =>
+      _localPath.text == _local?.path && _remotePath.text == _remote?.path;
+
   Future<void> _upload() async {
+    if (!_pathsConfirmed) return;
     final local = _local;
     final remote = _remote;
     final selected = _localSelected;
@@ -232,6 +272,7 @@ class _StandaloneFilePageState extends ConsumerState<StandaloneFilePage> {
   }
 
   Future<void> _download() async {
+    if (!_pathsConfirmed) return;
     final local = _local;
     final remote = _remote;
     final selected = _remoteSelected;
@@ -309,7 +350,10 @@ class _StandaloneFilePageState extends ConsumerState<StandaloneFilePage> {
                   child: _FilePane(
                     title: '本机',
                     path: local?.path,
+                    controller: _localPath,
+                    onEdit: (_) => setState(() {}),
                     entries: _localEntries,
+                    limited: _localLimited,
                     volumes: _localVolumes,
                     selected: _localSelected,
                     onSelect: available
@@ -319,7 +363,10 @@ class _StandaloneFilePageState extends ConsumerState<StandaloneFilePage> {
                         ? (entry) => _openEntry(entry, remote: false)
                         : null,
                     onPath: available
-                        ? (path) => _run(() => _loadLocal(path))
+                        ? (path) => _run(
+                            () => _loadLocal(path),
+                            submittedPath: _localPath,
+                          )
                         : null,
                     onUp: available && canGoUpLocally
                         ? () => _run(() => _loadLocal(local.parent.path))
@@ -327,6 +374,7 @@ class _StandaloneFilePageState extends ConsumerState<StandaloneFilePage> {
                     transferLabel: '上传',
                     transfer:
                         available &&
+                            _pathsConfirmed &&
                             remote?.canUpload == true &&
                             _localSelected?.directory == false
                         ? () => _run(_upload)
@@ -337,7 +385,16 @@ class _StandaloneFilePageState extends ConsumerState<StandaloneFilePage> {
                   child: _FilePane(
                     title: widget.request.targetDeviceName,
                     path: remote?.path,
+                    controller: _remotePath,
+                    onEdit: (_) => setState(() {}),
                     entries: remote?.entries ?? const [],
+                    limited: remote?.limited ?? false,
+                    hasMore: remote?.next != null,
+                    onMore: available && connected && remote?.next != null
+                        ? () => _run(
+                            () => _loadRemote(remote!.path, previous: remote),
+                          )
+                        : null,
                     volumes: _remoteVolumes,
                     selected: _remoteSelected,
                     onSelect: available && connected
@@ -347,7 +404,10 @@ class _StandaloneFilePageState extends ConsumerState<StandaloneFilePage> {
                         ? (entry) => _openEntry(entry, remote: true)
                         : null,
                     onPath: available && connected
-                        ? (path) => _run(() => _loadRemote(path))
+                        ? (path) => _run(
+                            () => _loadRemote(path),
+                            submittedPath: _remotePath,
+                          )
                         : null,
                     onUp: available && remote?.parent != null
                         ? () => _run(() => _loadRemote(remote!.parent!))
@@ -355,6 +415,7 @@ class _StandaloneFilePageState extends ConsumerState<StandaloneFilePage> {
                     transferLabel: '下载',
                     transfer:
                         available &&
+                            _pathsConfirmed &&
                             remote?.canDownload == true &&
                             local != null &&
                             _remoteSelected?.directory == false
@@ -375,7 +436,12 @@ class _FilePane extends StatefulWidget {
   const _FilePane({
     required this.title,
     required this.path,
+    required this.controller,
+    required this.onEdit,
     required this.entries,
+    required this.limited,
+    this.hasMore = false,
+    this.onMore,
     required this.volumes,
     required this.selected,
     required this.onSelect,
@@ -388,7 +454,12 @@ class _FilePane extends StatefulWidget {
 
   final String title;
   final String? path;
+  final TextEditingController controller;
+  final ValueChanged<String> onEdit;
   final List<WorkspaceEntry> entries;
+  final bool limited;
+  final bool hasMore;
+  final VoidCallback? onMore;
   final List<WorkspaceVolume> volumes;
   final WorkspaceEntry? selected;
   final ValueChanged<WorkspaceEntry>? onSelect;
@@ -403,21 +474,16 @@ class _FilePane extends StatefulWidget {
 }
 
 class _FilePaneState extends State<_FilePane> {
-  late final _path = TextEditingController(text: widget.path ?? '');
   final _scroll = ScrollController();
 
   @override
   void didUpdateWidget(covariant _FilePane oldWidget) {
     super.didUpdateWidget(oldWidget);
-    if (widget.path != oldWidget.path) {
-      _path.text = widget.path ?? '';
-      if (_scroll.hasClients) _scroll.jumpTo(0);
-    }
+    if (widget.path != oldWidget.path && _scroll.hasClients) _scroll.jumpTo(0);
   }
 
   @override
   void dispose() {
-    _path.dispose();
     _scroll.dispose();
     super.dispose();
   }
@@ -492,10 +558,20 @@ class _FilePaneState extends State<_FilePane> {
               ),
               Expanded(
                 child: OsmiumField(
-                  controller: _path,
+                  controller: widget.controller,
+                  onChanged: widget.onEdit,
                   placeholder: '目录路径',
                   enabled: widget.onPath != null,
                   onSubmitted: widget.onPath,
+                ),
+              ),
+              MacosTooltip(
+                message: '刷新目录',
+                child: MacosIconButton(
+                  icon: const Icon(CupertinoIcons.refresh, size: 16),
+                  onPressed: widget.path == null || widget.onPath == null
+                      ? null
+                      : () => widget.onPath!(widget.path!),
                 ),
               ),
             ],
@@ -528,6 +604,13 @@ class _FilePaneState extends State<_FilePane> {
               ),
             ),
           ),
+          if (widget.limited) const Text('目录较大，最多显示 $workspaceEntryLimit 项'),
+          if (widget.hasMore)
+            OsmiumButton(
+              secondary: true,
+              onPressed: widget.onMore,
+              child: Text('加载更多（已显示 ${widget.entries.length} 项）'),
+            ),
         ],
       ),
     );

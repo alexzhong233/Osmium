@@ -67,7 +67,11 @@ public sealed partial class MainWindow : Window
         };
         SizeChanged += (_, _) => ImmersiveWindowHelper.SyncContentBridges(this);
         RootShellGrid.ActualThemeChanged += (_, _) =>
+        {
             ImmersiveWindowHelper.ApplyImmersiveFrame(this, RootShellGrid.ActualTheme == ElementTheme.Dark);
+            if (_background != null) ShellBackgroundImage.Opacity = BackgroundOpacity();
+        };
+        RootShellGrid.Loaded += RestoreBackground;
         RootShellGrid.AddHandler(
             UIElement.PointerPressedEvent,
             new Microsoft.UI.Xaml.Input.PointerEventHandler((_, _) => _taskbarFlasher?.Clear(_hwnd)),
@@ -106,6 +110,7 @@ public sealed partial class MainWindow : Window
         });
         Closed += (_, _) =>
         {
+            ReleaseBackground();
             (LaunchSplashHost.Child as LaunchSplashControl)?.Dismiss();
             StopSidebarTransition();
             StopLanNavigation();
@@ -137,6 +142,7 @@ public sealed partial class MainWindow : Window
         {
             splash.Completed -= LaunchSplash_Completed;
             LaunchSplashHost.Child = null;
+            if (_background != null) RenderBackground();
         }
     }
 
@@ -224,9 +230,11 @@ public sealed partial class MainWindow : Window
         bool localOnline = App.Engine.Signaling.State == SignalingConnectionState.Connected;
         var account = App.Engine.AccountService;
         var local = account.FindPeerDevice(App.Engine.SettingsService.Identity.DeviceId);
-        NavOverviewLabel.Update(localDisplay, localOnline, isLocal: true, tagColor: account.IsLoggedIn ? local?.TagColor : null);
-        ToolTipService.SetToolTip(NavOverviewItem,
-            $"{localDisplay} - {LocalizationService.GetString(localOnline ? "Status_Online" : "Status_Offline")}");
+        bool localControlled = App.Engine.Coordinator.IsHostStreaming;
+        NavOverviewLabel.Update(localDisplay, localOnline, isLocal: true,
+            tagColor: account.IsLoggedIn ? local?.TagColor : null, isBeingControlled: localControlled);
+        string localStatus = localControlled ? "Nav_LocalControlledBadge" : localOnline ? "Status_Online" : "Status_Offline";
+        ToolTipService.SetToolTip(NavOverviewItem, $"{localDisplay} - {LocalizationService.GetString(localStatus)}");
 
         var settings = App.Engine.SettingsService.Settings;
         var hiddenIds = settings.HiddenSidebarDeviceIds;
@@ -275,12 +283,11 @@ public sealed partial class MainWindow : Window
             string baseName = string.IsNullOrWhiteSpace(peer.DeviceName)
                 ? DeviceIdentity.FormatDeviceId(devId)
                 : peer.DeviceName;
-            string displayText = peer.IsBeingControlled ? $"● {baseName}" : baseName;
-
             string tooltipText =
                 $"{baseName} - {LocalizationService.GetString(peer.IsOnline ? "Status_Online" : "Status_Offline")}";
             if (peer.IsBeingControlled)
             {
+                tooltipText = $"{baseName} - {LocalizationService.GetString("Nav_ControlledDeviceBadge")}";
                 bool isSameAccountCtrl = !string.IsNullOrWhiteSpace(peer.ControllerUserId) &&
                                          string.Equals(peer.ControllerUserId, currentUserId,
                                              StringComparison.OrdinalIgnoreCase);
@@ -300,14 +307,14 @@ public sealed partial class MainWindow : Window
             if (_peerDeviceNavItems.TryGetValue(devId, out var existingItem))
             {
                 if (existingItem.Content is DevicePresenceLabel label)
-                    label.Update(displayText, peer.IsOnline, tagColor: peer.TagColor);
+                    label.Update(baseName, peer.IsOnline, tagColor: peer.TagColor, isBeingControlled: peer.IsBeingControlled);
 
                 ToolTipService.SetToolTip(existingItem, tooltipText);
             }
             else
             {
                 var labelBlock = new DevicePresenceLabel();
-                labelBlock.Update(displayText, peer.IsOnline, tagColor: peer.TagColor);
+                labelBlock.Update(baseName, peer.IsOnline, tagColor: peer.TagColor, isBeingControlled: peer.IsBeingControlled);
 
                 var navItem = new NavigationViewItem
                 {
@@ -573,19 +580,9 @@ public sealed partial class MainWindow : Window
         return true;
     }
 
-    private static string ResolveControllerDisplayName(HostSessionActiveInfo info)
-    {
-        bool isSameAccount = IsSameAccountHostSession(info);
-        string who = isSameAccount
-            ? App.Engine.AccountService.ResolveAccountDeviceName(info.PeerDeviceId, info.ControllerDeviceName)
-            : (string.IsNullOrWhiteSpace(info.ControllerDisplayName) ? info.PeerName : info.ControllerDisplayName);
-        return string.IsNullOrWhiteSpace(who)
-            ? DeviceIdentity.FormatDeviceId(info.PeerDeviceId)
-            : who;
-    }
-
     private void OnHostSessionStarted(HostSessionActiveInfo info)
     {
+        SyncSameAccountPeerNavItems();
         var settings = App.Engine.SettingsService.Settings;
         if (settings.HostLockWindowDuringRemote)
         {
@@ -604,10 +601,11 @@ public sealed partial class MainWindow : Window
         if (settings.HostNotifyOnConnect)
         {
             EnsureTrayIcon();
-            string who = ResolveControllerDisplayName(info);
-            string title = LocalizationService.GetString("Host_AlertConnectedTitle");
-            string body = LocalizationService.Format("Host_AlertConnectedBodyFmt", who);
-            _trayIcon?.ShowNotification(title, body);
+            string who = HostConnectionNotification.ResolveControllerName(App.Engine, info);
+            var (title, body) = HostConnectionNotification.GetMessage(who);
+            bool sent = (Application.Current as App)?.TryShowHostConnectionNotification(title, body) ??
+                        (_trayIcon?.ShowNotification(title, body) == true);
+            if (!sent) App.Engine.Logging.Warn("Windows did not accept the host connection notification.");
         }
 
         if (settings.HostFlashTaskbarOnConnect)
@@ -693,7 +691,7 @@ public sealed partial class MainWindow : Window
     {
         if (_remoteLockSessionInfo is { } info)
         {
-            string who = ResolveControllerDisplayName(info);
+            string who = HostConnectionNotification.ResolveControllerName(App.Engine, info);
             string formattedId = DeviceIdentity.FormatDeviceId(info.PeerDeviceId);
             RemoteLockControllerValueText.Text =
                 string.Equals(who, formattedId, StringComparison.Ordinal) || string.IsNullOrWhiteSpace(formattedId)
@@ -749,6 +747,7 @@ public sealed partial class MainWindow : Window
 
     private void OnHostSessionEnded()
     {
+        SyncSameAccountPeerNavItems();
         ExitRemoteWindowLockMode();
         _taskbarFlasher?.Clear(_hwnd);
         SyncTrayIconVisibility();
@@ -831,8 +830,10 @@ public sealed partial class MainWindow : Window
         }
     }
 
-    public void ForceExit()
+    public async void ForceExit()
     {
+        await CloseFileTransferWindowsAsync();
+        if (_forceExit) return;
         _forceExit = true;
         ExitRemoteWindowLockMode();
         _taskbarFlasher?.Dispose();

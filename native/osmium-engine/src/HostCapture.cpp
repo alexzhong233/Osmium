@@ -1,5 +1,6 @@
 #include "HostCapture.h"
 #include "HostDisplaySettings.h"
+#include "HostDisplayMirror.h"
 #include "AdvancedTuning.h"
 #include "HostSystemAgent.h"
 #include "DriverSetupHelper.h"
@@ -491,8 +492,7 @@ float2 Chroma(float4 pos : SV_POSITION) : SV_TARGET {
 
         const bool secureDesktop = targetDeviceName.empty() &&
             (HostSystemAgent::IsSessionLocked() || HostSystemAgent::IsInputDesktopSecure());
-        const bool forceGdi = (GetAdvancedTuning().hostCaptureMode.load(std::memory_order_relaxed) == 1);
-        if (!secureDesktop && !forceGdi && InitDuplication())
+        if (!secureDesktop && InitDuplication())
         {
             OSM_LOG_INFO("HostCapture initialized DXGI Desktop Duplication on display %d (%dx%d)",
                          m_DisplayIndex, m_Width, m_Height);
@@ -502,6 +502,7 @@ float2 Chroma(float4 pos : SV_POSITION) : SV_TARGET {
         if (!RefreshMonitorBoundsForGdi())
         {
             if (!targetDeviceName.empty()) return false;
+            m_DisplayIndex = -1;
             m_DesktopRect.left = 0;
             m_DesktopRect.top = 0;
             m_Width = GetSystemMetrics(SM_CXSCREEN);
@@ -588,13 +589,16 @@ float2 Chroma(float4 pos : SV_POSITION) : SV_TARGET {
             if (!m_DesktopPairValid) return false;
         }
 
+        const uint64_t deadlineMs = nowMs + waitMs;
+        const int perDisplayWaitMs = std::min((waitMs + 1) / 2, 5);
         bool complete = true;
         uint64_t captureTimeUs = 0;
         for (size_t i = 0; i < m_DesktopPair.size(); ++i)
         {
             auto& capture = *m_DesktopPair[i];
             auto& frame = m_DesktopPairFrames[i];
-            const bool captured = capture.CaptureNextFrame(frame, std::min(waitMs / 2, 5), false, privacyScreenActive);
+            const bool captured = capture.CaptureNextFrame(frame, perDisplayWaitMs, false, privacyScreenActive,
+                                                           perDisplayWaitMs, deadlineMs);
             if (capture.OnSecureDesktop())
             {
                 m_DesktopPairValid = false;
@@ -649,6 +653,13 @@ float2 Chroma(float4 pos : SV_POSITION) : SV_TARGET {
         return !(privacyScreenActive && privacyScreenActive->load(std::memory_order_relaxed));
     }
 
+    void HostCapture::ReleaseDuplicationFrame()
+    {
+        if (!m_DuplicationFrameHeld) return;
+        m_Duplication->ReleaseFrame();
+        m_DuplicationFrameHeld = false;
+    }
+
     void HostCapture::ReleaseD3DResources()
     {
         m_SrcCopySrv.Reset();
@@ -670,11 +681,7 @@ float2 Chroma(float4 pos : SV_POSITION) : SV_TARGET {
         m_LastWhiteQueryMs = 0;
         m_LastLoggedAcqFmt = DXGI_FORMAT_UNKNOWN;
 
-        if (m_DuplicationFrameHeld)
-        {
-            m_Duplication->ReleaseFrame();
-            m_DuplicationFrameHeld = false;
-        }
+        ReleaseDuplicationFrame();
         m_Duplication.Reset();
         m_CaptureOutput.Reset();
         m_DuplicationOpenedForHdr = false;
@@ -1094,25 +1101,27 @@ float2 Chroma(float4 pos : SV_POSITION) : SV_TARGET {
                 return true;
             }
             if (!m_TargetDeviceName.empty()) return false;
+            m_DeviceName.clear();
+            m_DisplayIndex = -1; // A different monitor may now occupy the old slot.
         }
-        auto displays = EnumerateDisplays();
+        std::vector<std::wstring> names;
+        const auto displays = EnumerateDisplays(&names);
+        const OsmiumDisplayInfo* selected = nullptr;
         for (const auto& d : displays)
         {
-            if (d.index == m_DisplayIndex || (m_DisplayIndex < 0 && d.isPrimary))
+            if (d.width <= 0 || d.height <= 0) continue;
+            if (!selected || d.isPrimary) selected = &d;
+            if (d.index == m_DisplayIndex)
             {
-                if (d.width > 0 && d.height > 0)
-                {
-                    m_DesktopRect = {d.left, d.top, d.left + d.width, d.top + d.height};
-                    m_Width = d.width;
-                    m_Height = d.height;
-                    m_RefreshRateHz = (d.refreshRate >= 24 && d.refreshRate <= 500) ? d.refreshRate : 0;
-                    return true;
-                }
+                selected = &d;
+                break;
             }
         }
-        if (!displays.empty() && displays[0].width > 0 && displays[0].height > 0)
+        if (selected)
         {
-            const auto& d = displays[0];
+            const auto& d = *selected;
+            m_DisplayIndex = d.index;
+            m_DeviceName = names[d.index];
             m_DesktopRect = {d.left, d.top, d.left + d.width, d.top + d.height};
             m_Width = d.width;
             m_Height = d.height;
@@ -1123,6 +1132,7 @@ float2 Chroma(float4 pos : SV_POSITION) : SV_TARGET {
         int h = GetSystemMetrics(SM_CYSCREEN);
         if (w > 0 && h > 0)
         {
+            m_DisplayIndex = -1;
             m_DesktopRect = {0, 0, w, h};
             m_Width = w;
             m_Height = h;
@@ -1332,7 +1342,7 @@ float2 Chroma(float4 pos : SV_POSITION) : SV_TARGET {
     }
 
     bool HostCapture::ConvertAcquiredTexture(ID3D11Texture2D* srcTex, const D3D11_TEXTURE2D_DESC& srcDesc,
-                                             bool outputPqHdr, bool copyToStaging)
+                                             bool outputPqHdr, bool copyToStaging, ID3D11RenderTargetView* target)
     {
         DXGI_FORMAT dstFmt = outputPqHdr ? DXGI_FORMAT_R10G10B10A2_UNORM : DXGI_FORMAT_B8G8R8A8_UNORM;
         if (!EnsureHdrTonemapPipeline(srcDesc.Width, srcDesc.Height, srcDesc.Format, dstFmt))
@@ -1360,7 +1370,7 @@ float2 Chroma(float4 pos : SV_POSITION) : SV_TARGET {
         m_Context->OMSetDepthStencilState(nullptr, 0);
         m_Context->RSSetState(nullptr);
 
-        ID3D11RenderTargetView* rtv = m_TonemapRtv.Get();
+        ID3D11RenderTargetView* rtv = target ? target : m_TonemapRtv.Get();
         m_Context->OMSetRenderTargets(1, &rtv, nullptr);
 
         D3D11_VIEWPORT vp{};
@@ -1392,6 +1402,7 @@ float2 Chroma(float4 pos : SV_POSITION) : SV_TARGET {
     {
         SetThreadDpiAwarenessContext(DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2);
         ReleaseD3DResources();
+        if (GetAdvancedTuning().hostCaptureMode.load(std::memory_order_relaxed) == 1) return false;
 
         ComPtr<IDXGIFactory1> factory;
         if (FAILED(CreateDXGIFactory1(IID_PPV_ARGS(&factory)))) return false;
@@ -1401,7 +1412,11 @@ float2 Chroma(float4 pos : SV_POSITION) : SV_TARGET {
         ComPtr<IDXGIOutput> targetOutput;
         DXGI_OUTPUT_DESC targetDesc{};
 
-        for (UINT a = 0; !targetOutput; ++a)
+        // Reopening after a topology change must follow the output, not its old ordinal.
+        const auto& preferred = m_TargetDeviceName.empty() ? m_DeviceName : m_TargetDeviceName;
+        bool matched = false;
+        int selectedIndex = -1;
+        for (UINT a = 0; !matched; ++a)
         {
             ComPtr<IDXGIAdapter1> adapter;
             if (factory->EnumAdapters1(a, &adapter) == DXGI_ERROR_NOT_FOUND) break;
@@ -1414,31 +1429,24 @@ float2 Chroma(float4 pos : SV_POSITION) : SV_TARGET {
                 DXGI_OUTPUT_DESC desc{};
                 if (FAILED(output->GetDesc(&desc)) || !desc.AttachedToDesktop) continue;
 
-                bool matched = false;
-                if (!m_TargetDeviceName.empty())
+                const int index = curIndex++;
+                if (IsRectEmpty(&desc.DesktopCoordinates)) continue;
+                matched = preferred.empty() ? index == m_DisplayIndex : _wcsicmp(desc.DeviceName, preferred.c_str()) == 0;
+                const bool primary = desc.DesktopCoordinates.left == 0 && desc.DesktopCoordinates.top == 0;
+                if (matched || (m_TargetDeviceName.empty() && (!targetOutput || primary)))
                 {
-                    matched = (_wcsicmp(desc.DeviceName, m_TargetDeviceName.c_str()) == 0);
-                }
-                else
-                {
-                    matched = (curIndex == m_DisplayIndex ||
-                               (m_DisplayIndex < 0 && desc.DesktopCoordinates.left == 0 &&
-                                desc.DesktopCoordinates.top == 0));
-                }
-
-                if (matched)
-                {
-                    m_DisplayIndex = curIndex;
+                    selectedIndex = index;
                     targetAdapter = adapter;
                     targetOutput = output;
                     targetDesc = desc;
-                    break;
+                    if (matched) break;
                 }
-                curIndex++;
             }
         }
 
         if (!targetOutput) return false;
+        m_DisplayIndex = selectedIndex;
+        m_DeviceName = targetDesc.DeviceName;
 
         D3D_FEATURE_LEVEL fl;
         UINT flags = D3D11_CREATE_DEVICE_BGRA_SUPPORT;
@@ -1455,7 +1463,6 @@ float2 Chroma(float4 pos : SV_POSITION) : SV_TARGET {
             &m_Context);
         if (FAILED(hr)) return false;
 
-        m_DeviceName = targetDesc.DeviceName;
         m_OutputColorSpace = DXGI_COLOR_SPACE_RGB_FULL_G22_NONE_P709;
         targetOutput.As(&m_CaptureOutput);
         RefreshOutputHdrState();
@@ -2056,6 +2063,11 @@ float2 Chroma(float4 pos : SV_POSITION) : SV_TARGET {
         restoreOldBox();
         if (!inBounds) return true;
 
+        const D3D11_BOX background{static_cast<UINT>(x0), static_cast<UINT>(y0), 0,
+                                   static_cast<UINT>(x1), static_cast<UINT>(y1), 1};
+        m_Context->CopySubresourceRegion(yuv420.cleanInput.Get(), 0, background.left, background.top, 0,
+                                         yuv420.input.Get(), 0, &background);
+
         D3D11_MAPPED_SUBRESOURCE cbMap{};
         if (FAILED(m_Context->Map(yuv420.cursorCb.Get(), 0, D3D11_MAP_WRITE_DISCARD, 0, &cbMap))) return false;
         auto* cb = static_cast<CbCursorData*>(cbMap.pData);
@@ -2175,10 +2187,9 @@ float2 Chroma(float4 pos : SV_POSITION) : SV_TARGET {
         auto& yuv420 = m_Yuv420;
         if (captureCursor && !yuv420.gpuCursorSupported) return false;
 
-        m_Context->CopyResource(yuv420.input.Get(), source);
+        if (source != yuv420.input.Get()) m_Context->CopyResource(yuv420.input.Get(), source);
         if (captureCursor)
         {
-            m_Context->CopyResource(yuv420.cleanInput.Get(), source);
             yuv420.hasCleanInput = true;
             yuv420.hasDrawnCursor = false;
             bool cursorChanged = false;
@@ -2333,10 +2344,22 @@ float2 Chroma(float4 pos : SV_POSITION) : SV_TARGET {
         return S_OK;
     }
 
-    bool HostCapture::CaptureNextFrame(CapturedFrame& outFrame, int initialWaitMs, bool preferPqHdr,
-                                       const std::atomic<bool>* privacyScreenActive, int cachedFrameWaitMs)
+    void HostCapture::PresentMirror(uint64_t deadlineUs)
     {
-        if (IsDesktopPair()) return CaptureDesktopPair(outFrame, initialWaitMs, privacyScreenActive);
+        if (m_Mirror && m_Duplication && m_HasLastFrame && m_LastFrameIsYuv420 && !m_LastFrameIsHdr10Pq &&
+            m_Yuv420.input && !m_OnSecureDesktop.load(std::memory_order_relaxed))
+            m_Mirror->Present(m_Context.Get(), m_Yuv420.input.Get(), m_DeviceName, m_LastFrameRevision, deadlineUs);
+    }
+
+    bool HostCapture::CaptureNextFrame(CapturedFrame& outFrame, int initialWaitMs, bool preferPqHdr,
+                                       const std::atomic<bool>* privacyScreenActive, int cachedFrameWaitMs,
+                                       uint64_t pairDeadlineMs, const std::function<void()>& beforeBlockingAcquire)
+    {
+        if (IsDesktopPair())
+        {
+            const int budgetMs = m_HasLastFrame && cachedFrameWaitMs >= 0 ? cachedFrameWaitMs : initialWaitMs;
+            return CaptureDesktopPair(outFrame, budgetMs, privacyScreenActive);
+        }
         // [PATCH] 诊断：每 2 秒汇总一次 duplication 的真实行为
         {
             const uint64_t diagNow = NowMillis();
@@ -2344,14 +2367,18 @@ float2 Chroma(float4 pos : SV_POSITION) : SV_TARGET {
             if (diagNow - m_DiagLastLogMs >= 2000)
             {
                 const double secs = static_cast<double>(diagNow - m_DiagLastLogMs) / 1000.0;
-                OSM_LOG_INFO("[diag] capture calls=%.1f/s timeout=%.1f/s pointerOnly=%.1f/s newFrames=%.1f/s waitMs=%d dupl=%d held=%d",
+                OSM_LOG_INFO("[diag] capture calls=%.1f/s timeout=%.1f/s pointerOnly=%.1f/s newFrames=%.1f/s waitMs=%d dupl=%d held=%d "
+                             "desktopUpdates=%.1f/s merged=%.1f/s acquire=%.2f/%.2f ms (per call/max)",
                              m_DiagCalls / secs, m_DiagTimeouts / secs, m_DiagPointerOnly / secs,
                              m_DiagNewFrames / secs, m_DiagLastWaitMs, m_Duplication ? 1 : 0,
-                             m_DuplicationFrameHeld ? 1 : 0);
+                             m_DuplicationFrameHeld ? 1 : 0, m_DiagDesktopUpdates / secs, m_DiagMergedUpdates / secs,
+                             m_DiagCalls ? m_DiagAcquireUs / (1000.0 * m_DiagCalls) : 0.0, m_DiagMaxAcquireUs / 1000.0);
                 m_DiagCalls = 0;
                 m_DiagTimeouts = 0;
                 m_DiagPointerOnly = 0;
                 m_DiagNewFrames = 0;
+                m_DiagDesktopUpdates = m_DiagMergedUpdates = 0;
+                m_DiagAcquireUs = m_DiagMaxAcquireUs = 0;
                 m_DiagLastLogMs = diagNow;
             }
             ++m_DiagCalls;
@@ -2362,7 +2389,7 @@ float2 Chroma(float4 pos : SV_POSITION) : SV_TARGET {
         {
             // Only the duplication path is used while the excluded overlay is visible.
             if (privacyActive()) return false;
-            if (refreshBounds) RefreshMonitorBoundsForGdi();
+            if (refreshBounds && !RefreshMonitorBoundsForGdi()) return false;
             return CaptureViaGdi(outFrame, captureCursor) && !privacyActive();
         };
         outFrame.captureTimeUs = NowMicros();
@@ -2445,6 +2472,7 @@ float2 Chroma(float4 pos : SV_POSITION) : SV_TARGET {
             if (m_LastFrameInGpu)
             {
                 outFrame.yuv420Texture = m_Yuv420.output;
+                if (m_ReleaseAfterGpuCopy && outFrame.yuv420Texture) ReleaseDuplicationFrame();
             }
             else if (revision == 0 || revision != outFrame.pixelRevision)
             {
@@ -2472,11 +2500,18 @@ float2 Chroma(float4 pos : SV_POSITION) : SV_TARGET {
         // 有帧的循环；只在桌面真的静止时才等满，而此时本来也没有新帧可发。
         const bool boundedCacheWait = hasUsableCache() && cachedFrameWaitMs >= 0;
         int waitMs = boundedCacheWait ? cachedFrameWaitMs : std::max(initialWaitMs, minWaitMs);
+        const uint64_t waitStartMs = NowMillis();
+        // Both outputs share one deadline, including cold HDR startup and timeout backoff.
+        if (pairDeadlineMs)
+        {
+            const auto remaining = pairDeadlineMs > waitStartMs ? pairDeadlineMs - waitStartMs : 0;
+            waitMs = std::min(initialWaitMs, static_cast<int>(remaining));
+        }
         // [PATCH] 自适应放大等待窗口。initialWaitMs 是"一个目标帧间隔"，当目标帧率高于
         // 桌面实际的 Present 频率时（例如 240fps 目标 → 4~5ms），这个窗口短于 DWM 的
         // Present 间隔，AcquireNextFrame 会持续空转超时。连续超时就把窗口翻倍，
         // 拿到帧后立刻回落，静止时才会停在放大值（而此时本来也没有新帧可发）。
-        if (!boundedCacheWait && m_TimeoutsSinceFrame > 0)
+        else if (!boundedCacheWait && m_TimeoutsSinceFrame > 0)
         {
             const int steps = std::min<int>(static_cast<int>(m_TimeoutsSinceFrame), 3);
             waitMs = std::max(waitMs, std::min(33, std::max(waitMs, 4) << steps));
@@ -2484,7 +2519,8 @@ float2 Chroma(float4 pos : SV_POSITION) : SV_TARGET {
         if (newHdrFrame) waitMs = 0;
         m_DiagLastWaitMs = waitMs;
 
-        const uint64_t waitDeadlineMs = NowMillis() + static_cast<uint64_t>(waitMs);
+        const uint64_t waitDeadlineMs = waitStartMs + static_cast<uint64_t>(waitMs);
+        bool pollFirst = m_ReleaseAfterGpuCopy && wantGpuFrame && beforeBlockingAcquire && waitMs > 0;
         int pointerOnlyDrains = 0;
         constexpr int kMaxPointerOnlyDrains = 32;
         bool drainedPointerOnlyToDeadline = false;
@@ -2508,20 +2544,33 @@ float2 Chroma(float4 pos : SV_POSITION) : SV_TARGET {
             }
 
             // Let DXGI coalesce desktop updates while encoding and pacing the last frame.
-            if (m_DuplicationFrameHeld)
-            {
-                m_Duplication->ReleaseFrame();
-                m_DuplicationFrameHeld = false;
-            }
+            ReleaseDuplicationFrame();
             desktopRes.Reset();
             frameInfo = {};
-            hr = m_Duplication->AcquireNextFrame(remainingMs, &frameInfo, &desktopRes);
+            const auto acquireStartUs = NowMicros();
+            hr = m_Duplication->AcquireNextFrame(pollFirst ? 0 : remainingMs, &frameInfo, &desktopRes);
+            if (pollFirst && hr == DXGI_ERROR_WAIT_TIMEOUT)
+            {
+                pollFirst = false;
+                beforeBlockingAcquire();
+                const uint64_t now = NowMillis();
+                remainingMs = now < waitDeadlineMs ? static_cast<UINT>(waitDeadlineMs - now) : 0;
+                hr = m_Duplication->AcquireNextFrame(remainingMs, &frameInfo, &desktopRes);
+            }
+            const auto acquireUs = NowMicros() - acquireStartUs;
+            m_DiagAcquireUs += acquireUs;
+            m_DiagMaxAcquireUs = std::max(m_DiagMaxAcquireUs, acquireUs);
             if (hr == DXGI_ERROR_WAIT_TIMEOUT || FAILED(hr))
             {
                 break;
             }
 
             m_DuplicationFrameHeld = true;
+            if (frameInfo.LastPresentTime.QuadPart != 0)
+            {
+                m_DiagDesktopUpdates += frameInfo.AccumulatedFrames;
+                if (frameInfo.AccumulatedFrames > 1) m_DiagMergedUpdates += frameInfo.AccumulatedFrames - 1;
+            }
             m_LastDxgiFrameOrGdiProbeMs = NowMillis();
             m_InitialHdrTimeouts = 0;
 
@@ -2560,8 +2609,7 @@ float2 Chroma(float4 pos : SV_POSITION) : SV_TARGET {
                 if (FlushPendingYuv420Readback())
                 {
                     desktopRes.Reset();
-                    m_Duplication->ReleaseFrame();
-                    m_DuplicationFrameHeld = false;
+                    ReleaseDuplicationFrame();
                     m_TimeoutsSinceFrame = 0;
                     ++m_LastFrameRevision;
                     return copyCachedFrame(true);
@@ -2570,8 +2618,7 @@ float2 Chroma(float4 pos : SV_POSITION) : SV_TARGET {
                 // Host cursor is hidden (client draws local cursor); release this pointer-only update
                 // and keep waiting within the current timeout budget for a real desktop pixel Present.
                 desktopRes.Reset();
-                m_Duplication->ReleaseFrame();
-                m_DuplicationFrameHeld = false;
+                ReleaseDuplicationFrame();
                 ++pointerOnlyDrains;
                 continue;
             }
@@ -2750,18 +2797,21 @@ float2 Chroma(float4 pos : SV_POSITION) : SV_TARGET {
             {
                 if (!wantPq && wantYuv420)
                 {
-                    // Zero-copy GPU HDR->SDR tonemap directly into GPU NV12 texture!
-                    if (ConvertAcquiredTexture(acquiredTex.Get(), acqDesc, false, false) && m_TonemapRtTex)
+                    const bool direct = wantGpuFrame && !captureCursor &&
+                        PrepareYuv420Conversion(m_Width, m_Height) && m_Yuv420.inputRtv;
+                    auto* target = direct ? m_Yuv420.inputRtv.Get() : nullptr;
+                    if (ConvertAcquiredTexture(acquiredTex.Get(), acqDesc, false, false, target))
                     {
                         m_HasTonemapSource = true;
-                        if (CaptureYuv420(m_TonemapRtTex.Get(), wantGpuFrame, captureCursor))
+                        auto* converted = direct ? m_Yuv420.input.Get() : m_TonemapRtTex.Get();
+                        if (CaptureYuv420(converted, wantGpuFrame, captureCursor))
                         {
                             outputYuv420 = true;
                             mapSucceeded = true;
                         }
                         else
                         {
-                            copied = StageRgbTexture(m_TonemapRtTex.Get());
+                            copied = StageRgbTexture(converted);
                         }
                     }
                 }
@@ -2783,6 +2833,8 @@ float2 Chroma(float4 pos : SV_POSITION) : SV_TARGET {
             if (mapSucceeded)
             {
                 ++m_LastFrameRevision;
+                if (m_Mirror && !outputYuv420 && !privacyActive() && !m_OnSecureDesktop.load(std::memory_order_relaxed))
+                    m_Mirror->Present(m_Context.Get(), acquiredTex.Get(), m_DeviceName, m_LastFrameRevision);
                 m_LastFrameIsHdr10Pq = false;
                 m_LastFrameIsYuv420 = outputYuv420;
                 m_LastFrameInGpu = outputYuv420 && wantGpuFrame;

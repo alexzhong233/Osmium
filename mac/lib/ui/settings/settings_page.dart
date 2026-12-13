@@ -51,6 +51,7 @@ class _SettingsPageState extends ConsumerState<SettingsPage> {
     '关于',
   ];
   static const _bitrateMinKbps = 1000;
+  static const _captureEditing = '被控时允许修改采集设置';
   static const _hostLockScreenLabel = '串流结束后自动锁屏';
 
   late int _tab = widget.initialTab.clamp(0, _tabs.length - 1);
@@ -170,15 +171,16 @@ class _SettingsPageState extends ConsumerState<SettingsPage> {
             onChanged: (i) => setState(() => _tab = i),
           ),
         ),
-        if (_tab == 1)
+        if (_tab == 0 || _tab == 1)
           ListenableBuilder(
             listenable: app.host,
-            builder: (_, _) => _Panel(children: _captureSecurity(app)),
+            builder: (_, _) => _Panel(
+              children: _tab == 0 ? _general(app) : _captureSecurity(app),
+            ),
           )
         else
           _Panel(
             children: switch (_tab) {
-              0 => _general(app),
               2 => _remotePower(app),
               3 => _video(app),
               4 => _audioInput(app),
@@ -196,6 +198,7 @@ class _SettingsPageState extends ConsumerState<SettingsPage> {
   List<Widget> _general(AppController app) {
     final s = app.settings;
     final save = app.updateSettings;
+    final roots = app.accessibleStandaloneFileRoots;
     return [
       _Group(
         children: [
@@ -231,9 +234,9 @@ class _SettingsPageState extends ConsumerState<SettingsPage> {
               ),
               if (snapshot.data?['menuBar'] case final bool enabled)
                 _Row(
-                  title: '关闭时隐藏到菜单栏',
+                  title: '在菜单栏显示图标',
                   trailing: _Switch(
-                    label: '关闭时隐藏到菜单栏',
+                    label: '在菜单栏显示图标',
                     value: enabled,
                     onChanged: busy
                         ? null
@@ -353,10 +356,25 @@ class _SettingsPageState extends ConsumerState<SettingsPage> {
             _Row(
               icon: CupertinoIcons.folder,
               title: '允许同账号设备传输文件',
-              caption: '同账号设备可在已授权目录内浏览、上传和下载。',
+              footer: OsmiumText(
+                [
+                  '同账号设备可按系统权限浏览、上传和下载文件。手动开启后，即使关闭远程控制也可传输文件。关闭此开关会断开现有独立文件连接并阻止新连接。',
+                  if (roots.isEmpty)
+                    '当前没有可用目录。'
+                  else ...[
+                    '起始目录：${roots.first}',
+                    '可访问目录：${roots.join('、')} 及其子目录。',
+                    if (Platform.isLinux && roots.contains('/'))
+                      '访问范围包括根目录和挂载的外置盘，部分系统虚拟目录除外。',
+                  ],
+                ].join('\n'),
+                style: MacosTheme.of(context).typography.footnote.copyWith(
+                  color: OsmiumMacTheme.secondaryText(context),
+                ),
+              ),
               trailing: _Switch(
                 label: '允许同账号设备传输文件',
-                value: app.standaloneFileTransferAvailable,
+                value: app.host.standaloneFileTransferAvailable,
                 onChanged: app.choosingStandaloneFileDirectory
                     ? null
                     : (enabled) async {
@@ -368,6 +386,7 @@ class _SettingsPageState extends ConsumerState<SettingsPage> {
                         await save(
                           app.settings.copyWith(
                             standaloneFileTransferEnabled: enabled,
+                            standaloneFileTransferExplicit: enabled,
                           ),
                         );
                       },
@@ -419,6 +438,17 @@ class _SettingsPageState extends ConsumerState<SettingsPage> {
     final s = app.settings;
     final save = app.updateSettings;
     final locked = app.host.streaming;
+    final captureLocked = locked &&
+        (!s.allowCaptureSettingsWhileControlled || s.hostLockWindowDuringRemote);
+    // Recheck when a popup opened before the session returns its selection.
+    void saveCapture(OsmiumSettings next) {
+      if (app.host.streaming &&
+          (!app.settings.allowCaptureSettingsWhileControlled ||
+              app.settings.hostLockWindowDuringRemote)) {
+        return;
+      }
+      unawaited(save(next));
+    }
     final privacyLocked = app.host.controllerName != null;
     final hasFixed = app.fixedAccessCode.isNotEmpty;
     return [
@@ -428,23 +458,51 @@ class _SettingsPageState extends ConsumerState<SettingsPage> {
           FutureBuilder(
             future: _hostDisplays,
             builder: (_, snapshot) {
-              final displays = snapshot.data ?? const <String>[];
-              final options = {
-                0: '主显示器',
-                for (var i = 1; i < displays.length; i++)
-                  i: '${i + 1}. ${displays[i]}',
-              };
+              final displays = snapshot.data ?? const <HostDisplayOption>[];
+              final key = Platform.isMacOS
+                  ? s.hostMacDisplayUuid
+                  : s.hostX11Monitor;
+              final options = <Object, String>{0: '主显示器'};
+              final legacy = key.isEmpty
+                  ? null
+                  : displays.where((d) => d.legacyUuid == key).singleOrNull;
+              Object selected = 0;
+              for (final (i, display) in displays.indexed) {
+                final id = display.key;
+                // A duplicated ID can't identify one panel. Keep both selectable by index.
+                final value = id != null && id.isNotEmpty &&
+                        displays.where((d) => d.key == id).length == 1
+                    ? id
+                    : i;
+                final matches = key.isEmpty
+                    ? i == s.hostDisplayIndex
+                    : value == key || display == legacy;
+                // A preferred display can become primary after another is unplugged.
+                if (i == 0 && (key.isEmpty || !matches)) continue;
+                options[value] = '${i + 1}. ${display.label}';
+                if (matches) selected = value;
+              }
               return _Row(
                 icon: CupertinoIcons.desktopcomputer,
-                title: '采集显示器',
-                trailing: _Popup<int>(
-                  value: options.containsKey(s.hostDisplayIndex)
-                      ? s.hostDisplayIndex
-                      : 0,
+                title: '首选显示器',
+                trailing: _Popup<Object>(
+                  value: selected,
                   options: options,
                   onChanged: locked || displays.isEmpty
                       ? null
-                      : (v) => save(app.settings.copyWith(hostDisplayIndex: v)),
+                      : (v) => save(
+                          app.settings.copyWith(
+                            hostDisplayIndex: v is int
+                                ? v
+                                : displays.indexWhere((d) => d.key == v),
+                            hostX11Monitor: Platform.isLinux && v is String
+                                ? v
+                                : '',
+                            hostMacDisplayUuid: Platform.isMacOS && v is String
+                                ? v
+                                : '',
+                          ),
+                        ),
                 ),
               );
             },
@@ -459,9 +517,9 @@ class _SettingsPageState extends ConsumerState<SettingsPage> {
                 for (final (w, h, label) in HostCaptureConfig.resolutionOptions)
                   (w, h): '$label · $w×$h',
               },
-              onChanged: locked
+              onChanged: captureLocked
                   ? null
-                  : (v) => save(
+                  : (v) => saveCapture(
                       app.settings.copyWith(
                         hostMaxWidth: v.$1,
                         hostMaxHeight: v.$2,
@@ -474,9 +532,9 @@ class _SettingsPageState extends ConsumerState<SettingsPage> {
             trailing: _Switch(
               label: '限制帧率和码率',
               value: s.hostLimitVideoRates,
-              onChanged: locked
+              onChanged: captureLocked
                   ? null
-                  : (v) => save(app.settings.copyWith(hostLimitVideoRates: v)),
+                  : (v) => saveCapture(app.settings.copyWith(hostLimitVideoRates: v)),
             ),
           ),
           _Row(
@@ -486,9 +544,9 @@ class _SettingsPageState extends ConsumerState<SettingsPage> {
               options: {
                 for (final fps in HostCaptureConfig.fpsOptions) fps: '$fps FPS',
               },
-              onChanged: locked || !s.hostLimitVideoRates
+              onChanged: captureLocked || !s.hostLimitVideoRates
                   ? null
-                  : (v) => save(app.settings.copyWith(hostMaxFps: v)),
+                  : (v) => saveCapture(app.settings.copyWith(hostMaxFps: v)),
             ),
           ),
           _Row(
@@ -502,9 +560,9 @@ class _SettingsPageState extends ConsumerState<SettingsPage> {
                 }.toList()..sort())
                   m * 1000: '$m Mbps',
               },
-              onChanged: locked || !s.hostLimitVideoRates
+              onChanged: captureLocked || !s.hostLimitVideoRates
                   ? null
-                  : (v) => save(app.settings.copyWith(hostMaxBitrateKbps: v)),
+                  : (v) => saveCapture(app.settings.copyWith(hostMaxBitrateKbps: v)),
             ),
           ),
           if (Platform.isMacOS)
@@ -514,9 +572,9 @@ class _SettingsPageState extends ConsumerState<SettingsPage> {
               trailing: _Switch(
                 label: '固定帧率传输',
                 value: s.hostFixedFrameRate,
-                onChanged: locked
+                onChanged: captureLocked
                     ? null
-                    : (v) => save(app.settings.copyWith(hostFixedFrameRate: v)),
+                    : (v) => saveCapture(app.settings.copyWith(hostFixedFrameRate: v)),
               ),
             ),
           _Row(
@@ -528,25 +586,28 @@ class _SettingsPageState extends ConsumerState<SettingsPage> {
                 VideoCodecPref.h264: 'H.264',
                 VideoCodecPref.hevc: 'HEVC',
               },
-              onChanged: locked
+              onChanged: captureLocked
                   ? null
-                  : (v) => save(app.settings.copyWith(hostCodec: v)),
+                  : (v) => saveCapture(app.settings.copyWith(hostCodec: v)),
             ),
           ),
-          _Row(
-            title: '编码器模式',
-            trailing: _Popup<HostEncoderMode>(
-              value: s.hostEncoderMode,
-              options: const {
-                HostEncoderMode.auto: '自动',
-                HostEncoderMode.hardware: '硬件编码',
-                HostEncoderMode.software: '软件编码',
-              },
-              onChanged: locked
-                  ? null
-                  : (v) => save(app.settings.copyWith(hostEncoderMode: v)),
+          if (Platform.isLinux)
+            const _Row(title: '编码器模式', trailing: _Pill('软件编码'))
+          else
+            _Row(
+              title: '编码器模式',
+              trailing: _Popup<HostEncoderMode>(
+                value: s.hostEncoderMode,
+                options: const {
+                  HostEncoderMode.auto: '自动',
+                  HostEncoderMode.hardware: '硬件编码',
+                  HostEncoderMode.software: '软件编码',
+                },
+                onChanged: captureLocked
+                    ? null
+                    : (v) => saveCapture(app.settings.copyWith(hostEncoderMode: v)),
+              ),
             ),
-          ),
         ],
       ),
       const _Header('访问与安全'),
@@ -703,29 +764,35 @@ class _SettingsPageState extends ConsumerState<SettingsPage> {
             ),
           ),
           if (Platform.isMacOS)
-            _Row(
-              title: _hostLockScreenLabel,
-              caption: '被控串流结束后锁定本机屏幕，需要Osmium的辅助功能权限。',
-              trailing: _Switch(
-                label: _hostLockScreenLabel,
-                value: s.hostLockScreenAfterSession,
-                onChanged: locked
-                    ? null
-                    : (v) async {
-                        if (v &&
-                            (await _platform.hostPermissionStatus())['input'] !=
-                                true) {
-                          if (mounted) {
-                            await _platform.openHostPermissionSettings('input');
+            FutureBuilder(
+              future: _hostPermissions,
+              builder: (_, snapshot) => _Row(
+                title: _hostLockScreenLabel,
+                caption: s.hostLockScreenAfterSession &&
+                        snapshot.data?['input'] == false
+                    ? '自动锁屏暂不可用，请恢复 Osmium 的辅助功能权限。'
+                    : '被控串流结束后锁定本机屏幕，需要 Osmium 的辅助功能权限。',
+                trailing: _Switch(
+                  label: _hostLockScreenLabel,
+                  value: s.hostLockScreenAfterSession,
+                  onChanged: locked
+                      ? null
+                      : (v) async {
+                          if (v &&
+                              (await _platform.hostPermissionStatus())['input'] !=
+                                  true) {
+                            if (mounted) {
+                              await _platform.openHostPermissionSettings('input');
+                            }
+                            return;
                           }
-                          return;
-                        }
-                        if (mounted && !app.host.streaming) {
-                          await save(
-                            app.settings.copyWith(hostLockScreenAfterSession: v),
-                          );
-                        }
-                      },
+                          if (mounted && !app.host.streaming) {
+                            await save(
+                              app.settings.copyWith(hostLockScreenAfterSession: v),
+                            );
+                          }
+                        },
+                ),
               ),
             ),
         ],
@@ -856,6 +923,22 @@ class _SettingsPageState extends ConsumerState<SettingsPage> {
             ),
         ],
       ),
+      const _Header('高级选项'),
+      _Group(
+        children: [
+          _Row(
+            title: _captureEditing,
+            caption: '允许调整画质、帧率和编码设置，下次连接生效。访问权限和安全设置仍需在断开后修改。',
+            trailing: _Switch(
+              label: _captureEditing,
+              value: s.allowCaptureSettingsWhileControlled,
+              onChanged: locked || app.host.controllerName != null
+                  ? null
+                  : (v) => save(app.settings.copyWith(allowCaptureSettingsWhileControlled: v)),
+            ),
+          ),
+        ],
+      ),
     ];
   }
 
@@ -927,10 +1010,10 @@ class _SettingsPageState extends ConsumerState<SettingsPage> {
   // 画面
 
   List<Widget> _video(AppController app) {
-    final s = app.settings;
+    final s = app.settings.forDecoder;
     final save = app.updateSettings;
     final selected = (s.desiredWidth, s.desiredHeight);
-    const presets = [(1280, 720), (1920, 1080), (2560, 1440), (3840, 2160), (5120, 2880), (7680, 4320)];
+    final presets = OsmiumConstants.resolutionPresets;
     final rates = {...OsmiumConstants.fpsPresets, s.desiredFps}.toList()
       ..sort();
     final rec = OsmiumSettings.recommendedBitrateKbps(
@@ -952,7 +1035,9 @@ class _SettingsPageState extends ConsumerState<SettingsPage> {
           _Row(
             icon: CupertinoIcons.viewfinder,
             title: '分辨率',
-            caption: '串流编码尺寸上限，超出时等比缩小，不会修改远端显示器分辨率',
+            caption: selected != (app.settings.desiredWidth, app.settings.desiredHeight)
+                ? '原分辨率超过 Linux 解码上限，已按 ${s.desiredWidth}×${s.desiredHeight} 请求串流'
+                : '串流编码尺寸上限，超出时等比缩小，不会修改远端显示器分辨率',
             trailing: Row(
               mainAxisSize: MainAxisSize.min,
               children: [
@@ -1162,7 +1247,7 @@ class _SettingsPageState extends ConsumerState<SettingsPage> {
   }
 
   Future<void> _customResolution(AppController app) async {
-    final s = app.settings;
+    final s = app.settings.forDecoder;
     final value = await showOsmiumTextInput(
       context,
       title: '自定义分辨率',
@@ -1181,6 +1266,10 @@ class _SettingsPageState extends ConsumerState<SettingsPage> {
         w.isOdd ||
         h.isOdd) {
       OsmiumToast.show(context, '请输入有效的偶数分辨率，如 1920×1080');
+      return;
+    }
+    if (OsmiumConstants.fitDecoderResolution(w, h) != (w, h)) {
+      OsmiumToast.show(context, '超过 Linux 解码上限，请将总像素数降至 16,777,216 以内');
       return;
     }
     await app.updateSettings(
@@ -1878,6 +1967,15 @@ class _SettingsPageState extends ConsumerState<SettingsPage> {
   List<Widget> _about() {
     final theme = MacosTheme.of(context);
     void open(String url) => _platform.openExternalUrl(url);
+    String displayVersion(String? installed) {
+      if (installed == null) return '';
+      final version = installed.split('+').first;
+      final display = RegExp(r'^\d+\.\d+\.\d+$').hasMatch(version)
+          ? '$version.0'
+          : version;
+      return 'Version $display${installed.substring(version.length)}';
+    }
+
     return [
       OsmiumCard(
         padding: const EdgeInsets.fromLTRB(24, 24, 24, 34),
@@ -1907,7 +2005,7 @@ class _SettingsPageState extends ConsumerState<SettingsPage> {
             trailing: FutureBuilder(
               future: _version,
               builder: (_, v) => OsmiumText(
-                v.data == null ? '' : 'Version ${v.data}',
+                displayVersion(v.data),
                 style: theme.typography.body.copyWith(
                   color: OsmiumMacTheme.secondaryText(context),
                   fontFeatures: OsmiumMacTheme.tabular,

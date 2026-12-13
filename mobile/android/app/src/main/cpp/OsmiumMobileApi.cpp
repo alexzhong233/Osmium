@@ -150,6 +150,7 @@ namespace
         std::atomic<uint32_t> renderedFramesWindow{0};
         std::atomic<uint32_t> micSeqCounter{1};
         std::atomic<uint32_t> actionSeqCounter{1};
+        std::atomic<uint32_t> inputBackendRequest{0};
 
         // Keys/buttons this client has sent down; mirrored to the host in InputStateSync snapshots
         // so a lost release can never leave the host stuck.
@@ -450,7 +451,7 @@ namespace
                 uint64_t bytes = ctx->bytesRecvWindow.exchange(0, std::memory_order_relaxed);
                 uint32_t rendered = ctx->renderedFramesWindow.exchange(0, std::memory_order_relaxed);
                 ctx->bitrateKbps.store(static_cast<uint32_t>((bytes * 8ULL) / dtMs), std::memory_order_relaxed);
-                ctx->fps.store(static_cast<uint32_t>((rendered * 1000ULL) / dtMs), std::memory_order_relaxed);
+                ctx->fps.store(static_cast<uint32_t>((rendered * 1000ULL + dtMs / 2) / dtMs), std::memory_order_relaxed);
                 lastStatsMs = nowMs;
             }
 
@@ -837,6 +838,7 @@ namespace
         };
 #endif
         bool needsVideoAfterLinkGap = false;
+        int pendingPollMs = 1;
 
         auto onRendered = [&](uint32_t rendered, uint32_t decUs, uint64_t renderedCaptureUs, bool resetIdrBackoff)
         {
@@ -870,12 +872,13 @@ namespace
             bool hasFrame = false;
             bool gateWaiting = false;
             size_t queuedAfterPop = 0;
+            uint32_t queuedHead = 0;
             uint64_t queueSpanMs = 0;
             uint32_t gateDropped = 0;
             const uint64_t rttMs = static_cast<uint64_t>(ctx->transport->GetRttMs());
             const uint64_t reorderGraceMs =
                 std::clamp<uint64_t>(rttMs / 2ULL + 25ULL, 25ULL, 140ULL);
-            const int waitMs = ctx->decoder.HasInFlightFrames() ? 4 : 30;
+            const int waitMs = ctx->decoder.HasInFlightFrames() ? pendingPollMs : 30;
             {
                 std::unique_lock<std::mutex> lock(ctx->frameQueueMutex);
                 ctx->frameQueueCv.wait_for(
@@ -887,6 +890,7 @@ namespace
                     ctx->frameQueue, MobileTransport::NowMillis(), gateDropped, frame, reorderGraceMs);
                 gateWaiting = ctx->decodeGate.waitingForKeyframe;
                 queuedAfterPop = ctx->frameQueue.size();
+                if (queuedAfterPop) queuedHead = ctx->frameQueue.front().frameId;
                 if (ctx->frameQueue.size() >= 2 &&
                     ctx->frameQueue.back().captureTimeUs > ctx->frameQueue.front().captureTimeUs)
                 {
@@ -928,7 +932,11 @@ namespace
                 }
             }
 
-            if (hasFrame) ctx->transport->SetVideoReassemblyStalled(false);
+            if (hasFrame)
+            {
+                pendingPollMs = 1;
+                ctx->transport->SetVideoReassemblyStalled(false);
+            }
             if (!hasFrame)
             {
                 // Drain hardware-pipelined decoded frames immediately so we never sit idle
@@ -936,6 +944,7 @@ namespace
                 uint32_t drainDecUs = 0;
                 uint64_t drainCaptureUs = 0;
                 uint32_t drained = ctx->decoder.DrainPendingOutput(drainDecUs, &drainCaptureUs);
+                pendingPollMs = drained ? 1 : std::min(4, pendingPollMs * 2);
                 if (drained > 0)
                 {
                     onRendered(drained, drainDecUs, drainCaptureUs, !gateWaiting && queuedAfterPop <= osmium::kVideoMaxOrderedBacklog);
@@ -991,7 +1000,12 @@ namespace
                 {
                     ctx->RequestIdr(220);
                 }
-                if (queuedAfterPop > 0) std::this_thread::sleep_for(std::chrono::milliseconds(1));
+                if (queuedAfterPop > 0)
+                {
+                    std::unique_lock<std::mutex> lock(ctx->frameQueueMutex);
+                    if (ctx->frameQueue.size() == queuedAfterPop && ctx->frameQueue.front().frameId == queuedHead)
+                        ctx->frameQueueCv.wait_for(lock, std::chrono::milliseconds(std::min(2, pendingPollMs)));
+                }
                 continue;
             }
 
@@ -1020,7 +1034,7 @@ namespace
 #if defined(__ANDROID__) || defined(OSMIUM_IOS_CLIENT)
             if (ctx->decoder.ConsumeYuv444DecodeFailure() && discardIncompatibleFrame(frame.colorFlags, true)) continue;
 #endif
-            if (h264DecodeFailure || (rendered == 0 && ctx->decoder.IsWaitingForKeyFrame()))
+            if (h264DecodeFailure || ctx->decoder.IsWaitingForKeyFrame())
             {
                 {
                     std::lock_guard<std::mutex> lock(ctx->frameQueueMutex);
@@ -2035,6 +2049,23 @@ extern "C"
         ctx->SendMustExecuteAction(osmium::proto::AppPacketType::ControlVideoParams, &pkt, sizeof(pkt));
     }
 
+    void OsmiumMobile_SetInputBackend(void* session, int32_t useDriver)
+    {
+        OsmiumMobile_SelectInputBackend(session, static_cast<int32_t>(
+            useDriver ? osmium::proto::InputBackend::VirtualHid : osmium::proto::InputBackend::UserMode));
+    }
+
+    void OsmiumMobile_SelectInputBackend(void* session, int32_t backend)
+    {
+        if (!session || !osmium::proto::IsSelectableInputBackend(backend)) return;
+        auto* ctx = static_cast<MobileSessionContext*>(session);
+        OsmiumMobile_ReleaseHeldInput(session, 1);
+        osmium::proto::ControlKeyboardPayload packet{};
+        packet.request = ++ctx->inputBackendRequest;
+        packet.backend = static_cast<osmium::proto::InputBackend>(backend);
+        ctx->SendMustExecuteAction(osmium::proto::AppPacketType::ControlKeyboard, &packet, sizeof(packet));
+    }
+
     void OsmiumMobile_SetMouseMode(void* session, int32_t mouseMode, int32_t hideHostCursor)
     {
         if (!session) return;
@@ -2093,13 +2124,13 @@ extern "C"
         ctx->SendMustExecuteAction(osmium::proto::AppPacketType::ControlVirtualAudio, &pkt, sizeof(pkt));
     }
 
-    void OsmiumMobile_SetMicCaptureEnabled(void* session, int32_t enabled)
+    int32_t OsmiumMobile_SetMicCaptureEnabled(void* session, int32_t enabled)
     {
-        if (!session) return;
+        if (!session) return 0;
         auto* ctx = static_cast<MobileSessionContext*>(session);
         if (enabled)
         {
-            ctx->audio.StartMicCapture(
+            return ctx->audio.StartMicCapture(
                 [ctx](const uint8_t* opusData, uint16_t payloadBytes,
                       uint16_t sampleRate, uint8_t channels, uint16_t sampleCount)
                 {
@@ -2121,10 +2152,8 @@ extern "C"
                         osmium::proto::AppPacketType::ClientMicAudioFrame, buf.data(), buf.size());
                 });
         }
-        else
-        {
-            ctx->audio.StopMicCapture();
-        }
+        ctx->audio.StopMicCapture();
+        return 1;
     }
 
     void OsmiumMobile_SendSystemAction(void* session, int32_t action)
@@ -2134,6 +2163,21 @@ extern "C"
         osmium::proto::ControlSystemActionPayload pkt{};
         pkt.action = action;
         ctx->SendMustExecuteAction(osmium::proto::AppPacketType::ControlSystemAction, &pkt, sizeof(pkt));
+    }
+
+    int32_t OsmiumMobile_SendLockPin(void* session, uint64_t readyAtMs, const uint8_t* digits, int32_t length)
+    {
+        auto* ctx = static_cast<MobileSessionContext*>(session);
+        if (!ctx || !ctx->transport || !ctx->sessionActive.load() || ctx->stopFlag.load() ||
+            !ctx->transport->IsEncryptionEnabled() || !readyAtMs || !osmium::proto::ValidLockPin(digits, length))
+            return 0;
+        osmium::proto::InputLockPinPayload packet{};
+        packet.readyAtMs = readyAtMs;
+        packet.length = static_cast<uint8_t>(length);
+        std::memcpy(packet.digits, digits, length);
+        const bool sent = ctx->transport->SendEncrypted(osmium::proto::AppPacketType::InputLockPin, &packet, sizeof(packet));
+        mbedtls_platform_zeroize(&packet, sizeof(packet));
+        return sent ? 1 : 0;
     }
 
     void OsmiumMobile_RequestIdr(void* session)

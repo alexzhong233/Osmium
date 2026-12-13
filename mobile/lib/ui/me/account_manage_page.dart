@@ -11,11 +11,13 @@ import 'package:osmium_mobile/core/i18n/osmium_l10n.dart';
 import 'package:osmium_mobile/core/models/account_models.dart';
 import 'package:osmium_mobile/core/theme/osmium_motion.dart';
 import 'package:osmium_mobile/core/theme/osmium_theme.dart';
+import 'package:osmium_mobile/ui/shared/app_background.dart';
 import 'package:osmium_mobile/services/permissions/file_permission_service.dart';
 import 'package:osmium_mobile/state/app_controller.dart';
 import 'package:osmium_mobile/ui/auth/captcha_webview_page.dart';
 import 'package:osmium_mobile/ui/me/avatar_crop_page.dart';
 import 'package:osmium_mobile/ui/shared/home_widgets.dart';
+import 'package:osmium_mobile/ui/shared/osmium_text_field.dart';
 import 'package:osmium_mobile/ui/shared/osmium_ui_kit.dart';
 import 'package:osmium_mobile/ui/widgets/osmium_motion_widgets.dart';
 import 'package:osmium_mobile/ui/widgets/social_brand_icons.dart';
@@ -1221,7 +1223,7 @@ class _AccountManagePageState extends ConsumerState<AccountManagePage> {
     final bottomPad = MediaQuery.paddingOf(context).bottom;
 
     if (!app.isLoggedIn || acct == null) {
-      return Scaffold(
+      return AppBackgroundScaffold(
         backgroundColor: OsmiumColors.pageBg(isDark),
         body: Column(
           children: [
@@ -1248,7 +1250,7 @@ class _AccountManagePageState extends ConsumerState<AccountManagePage> {
     final canSetPassword = acct.hasEmail && !acct.hasPassword;
     final oauthBindings = app.oauthBindings;
 
-    final page = Scaffold(
+    final page = AppBackgroundScaffold(
       backgroundColor: OsmiumColors.pageBg(isDark),
       body: Stack(
         children: [
@@ -1566,12 +1568,11 @@ class _AccountManagePageState extends ConsumerState<AccountManagePage> {
           mainAxisSize: MainAxisSize.min,
           crossAxisAlignment: CrossAxisAlignment.stretch,
           children: [
-            MiuixTextField(
+            OsmiumTextField(
               cornerRadius: OsmiumFieldDefaults.cornerRadius,
               insideMargin: OsmiumFieldDefaults.floatingMargin,
               controller: _nicknameCtrl,
               label: context.l10n.displayName,
-              singleLine: true,
               autofocus: true,
               onSubmitted: (_) => _saveNickname(),
             ),
@@ -1649,22 +1650,20 @@ class _AccountManagePageState extends ConsumerState<AccountManagePage> {
                 color: colors.onSurfaceVariantSummary,
               ),
               const SizedBox(height: 10),
-              MiuixTextField(
+              OsmiumTextField(
                 cornerRadius: OsmiumFieldDefaults.cornerRadius,
                 insideMargin: OsmiumFieldDefaults.floatingMargin,
                 controller: _currentEmailCtrl,
                 label: context.l10n.currentEmail,
-                singleLine: true,
                 keyboardType: TextInputType.emailAddress,
                 textInputAction: TextInputAction.next,
               ),
               const SizedBox(height: 12),
-              MiuixTextField(
+              OsmiumTextField(
                 cornerRadius: OsmiumFieldDefaults.cornerRadius,
                 insideMargin: OsmiumFieldDefaults.floatingMargin,
                 controller: _emailPasswordCtrl,
                 label: context.l10n.currentPassword,
-                singleLine: true,
                 obscureText: _obscureEmailPassword,
                 textInputAction: TextInputAction.next,
                 trailingIcon: MiuixIconButton(
@@ -1687,14 +1686,13 @@ class _AccountManagePageState extends ConsumerState<AccountManagePage> {
               ),
               const SizedBox(height: 12),
             ],
-            MiuixTextField(
+            OsmiumTextField(
               cornerRadius: OsmiumFieldDefaults.cornerRadius,
               insideMargin: OsmiumFieldDefaults.floatingMargin,
               controller: _newEmailCtrl,
               label: isAddEmail
                   ? context.l10n.emailAddress
                   : context.l10n.newEmail,
-              singleLine: true,
               keyboardType: TextInputType.emailAddress,
               textInputAction: TextInputAction.next,
             ),
@@ -1702,12 +1700,11 @@ class _AccountManagePageState extends ConsumerState<AccountManagePage> {
             Row(
               children: [
                 Expanded(
-                  child: MiuixTextField(
+                  child: OsmiumTextField(
                     cornerRadius: OsmiumFieldDefaults.cornerRadius,
                     insideMargin: OsmiumFieldDefaults.floatingMargin,
                     controller: _emailCodeCtrl,
                     label: context.l10n.code,
-                    singleLine: true,
                     keyboardType: TextInputType.number,
                     textInputAction: TextInputAction.done,
                     onSubmitted: (_) => _confirmChangeEmail(),
@@ -1797,12 +1794,11 @@ class _AccountManagePageState extends ConsumerState<AccountManagePage> {
               ),
               const SizedBox(height: 10),
             ],
-            MiuixTextField(
+            OsmiumTextField(
               cornerRadius: OsmiumFieldDefaults.cornerRadius,
               insideMargin: OsmiumFieldDefaults.floatingMargin,
               controller: _setPwdConfirmEmailCtrl,
               label: context.l10n.confirmEmail,
-              singleLine: true,
               keyboardType: TextInputType.emailAddress,
               textInputAction: TextInputAction.next,
             ),
@@ -1810,12 +1806,11 @@ class _AccountManagePageState extends ConsumerState<AccountManagePage> {
             Row(
               children: [
                 Expanded(
-                  child: MiuixTextField(
+                  child: OsmiumTextField(
                     cornerRadius: OsmiumFieldDefaults.cornerRadius,
                     insideMargin: OsmiumFieldDefaults.floatingMargin,
                     controller: _setPwdCodeCtrl,
                     label: context.l10n.emailCode,
-                    singleLine: true,
                     keyboardType: TextInputType.number,
                     textInputAction: TextInputAction.next,
                   ),
@@ -1832,12 +1827,11 @@ class _AccountManagePageState extends ConsumerState<AccountManagePage> {
               ],
             ),
             const SizedBox(height: 12),
-            MiuixTextField(
+            OsmiumTextField(
               cornerRadius: OsmiumFieldDefaults.cornerRadius,
               insideMargin: OsmiumFieldDefaults.floatingMargin,
               controller: _setPwdNewCtrl,
               label: context.l10n.signInPassword8128Characters,
-              singleLine: true,
               obscureText: _obscureSetPwd,
               textInputAction: TextInputAction.next,
               trailingIcon: MiuixIconButton(
@@ -1854,12 +1848,11 @@ class _AccountManagePageState extends ConsumerState<AccountManagePage> {
               ),
             ),
             const SizedBox(height: 12),
-            MiuixTextField(
+            OsmiumTextField(
               cornerRadius: OsmiumFieldDefaults.cornerRadius,
               insideMargin: OsmiumFieldDefaults.floatingMargin,
               controller: _setPwdConfirmCtrl,
               label: context.l10n.confirmSignInPassword,
-              singleLine: true,
               obscureText: _obscureSetPwdConfirm,
               textInputAction: TextInputAction.done,
               onSubmitted: (_) => _confirmSetPassword(),
@@ -2228,34 +2221,31 @@ class _AccountManagePageState extends ConsumerState<AccountManagePage> {
               ),
               const SizedBox(height: 10),
             ],
-            MiuixTextField(
+            OsmiumTextField(
               cornerRadius: OsmiumFieldDefaults.cornerRadius,
               insideMargin: OsmiumFieldDefaults.floatingMargin,
               controller: _keyConfirmEmailCtrl,
               label: context.l10n.confirmEmail,
-              singleLine: true,
               keyboardType: TextInputType.emailAddress,
               textInputAction: TextInputAction.next,
             ),
             const SizedBox(height: 12),
-            MiuixTextField(
+            OsmiumTextField(
               cornerRadius: OsmiumFieldDefaults.cornerRadius,
               insideMargin: OsmiumFieldDefaults.floatingMargin,
               controller: _keyNameCtrl,
               label: context.l10n.keyNameOptional,
-              singleLine: true,
               textInputAction: TextInputAction.next,
             ),
             const SizedBox(height: 12),
             Row(
               children: [
                 Expanded(
-                  child: MiuixTextField(
+                  child: OsmiumTextField(
                     cornerRadius: OsmiumFieldDefaults.cornerRadius,
                     insideMargin: OsmiumFieldDefaults.floatingMargin,
                     controller: _keyOtpCtrl,
                     label: context.l10n.emailCode,
-                    singleLine: true,
                     keyboardType: TextInputType.number,
                     textInputAction: TextInputAction.done,
                     onSubmitted: (_) => _confirmCreateLoginKey(),
@@ -2451,22 +2441,20 @@ class _AccountManagePageState extends ConsumerState<AccountManagePage> {
               color: colors.onSurfaceVariantSummary,
             ),
             const SizedBox(height: 10),
-            MiuixTextField(
+            OsmiumTextField(
               cornerRadius: OsmiumFieldDefaults.cornerRadius,
               insideMargin: OsmiumFieldDefaults.floatingMargin,
               controller: _recCurrentEmailCtrl,
               label: context.l10n.currentEmail,
-              singleLine: true,
               keyboardType: TextInputType.emailAddress,
               textInputAction: TextInputAction.next,
             ),
             const SizedBox(height: 10),
-            MiuixTextField(
+            OsmiumTextField(
               cornerRadius: OsmiumFieldDefaults.cornerRadius,
               insideMargin: OsmiumFieldDefaults.floatingMargin,
               controller: _recPwdCtrl,
               label: context.l10n.currentPassword,
-              singleLine: true,
               obscureText: _obscureRecPwd,
               textInputAction: TextInputAction.next,
               trailingIcon: MiuixIconButton(
@@ -2485,12 +2473,11 @@ class _AccountManagePageState extends ConsumerState<AccountManagePage> {
             ),
             if (!_recEmailRemoveMode) ...[
               const SizedBox(height: 10),
-              MiuixTextField(
+              OsmiumTextField(
                 cornerRadius: OsmiumFieldDefaults.cornerRadius,
                 insideMargin: OsmiumFieldDefaults.floatingMargin,
                 controller: _recNewEmailCtrl,
                 label: context.l10n.newRecoveryEmail,
-                singleLine: true,
                 keyboardType: TextInputType.emailAddress,
                 textInputAction: TextInputAction.next,
               ),
@@ -2499,12 +2486,11 @@ class _AccountManagePageState extends ConsumerState<AccountManagePage> {
             Row(
               children: [
                 Expanded(
-                  child: MiuixTextField(
+                  child: OsmiumTextField(
                     cornerRadius: OsmiumFieldDefaults.cornerRadius,
                     insideMargin: OsmiumFieldDefaults.floatingMargin,
                     controller: _recOtpCtrl,
                     label: context.l10n.code,
-                    singleLine: true,
                     keyboardType: TextInputType.number,
                     textInputAction: TextInputAction.done,
                     onSubmitted: (_) => _confirmRecoveryEmail(),

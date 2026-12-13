@@ -73,6 +73,7 @@ namespace osmium::proto
         HostCursorImage = 0x4C,
         ClientCursorImageState = 0x4D,
         ControlDesktopPair = 0x4E,
+        InputLockPin = 0x4F,
         KcpSegment = 0x50,
         P2pUpgradeControl = 0x51,
         P2pPathProbe = 0x52
@@ -89,6 +90,10 @@ namespace osmium::proto
     constexpr uint8_t kVideoFlagYuv444 = 0x02;
     constexpr uint8_t kVideoFlagDesktopPair = 0x04;
     constexpr uint8_t kAppFlagHasActionSeq = 0x01;
+    constexpr uint8_t kKeyboardFlagHasNumLock = 0x02;
+    constexpr uint8_t kKeyboardFlagNumLockOn = 0x04;
+    // HostStatusJson echoes the completed ControlVirtualAudio sequence in reserved.
+    constexpr uint8_t kHostStatusFlagMicActive = 0x02;
     constexpr uint8_t kVideoIdrFlagDecoderFailure = 0x02;
     constexpr uint8_t kVideoIdrFlagHdrPlaybackFailure = 0x04;
     constexpr uint8_t kMouseMotionFlagModeChange = 0x01;
@@ -99,6 +104,19 @@ namespace osmium::proto
 
     enum class KeyboardEdge : uint8_t { Down = 1, Up = 2, Repeat = 3 };
     enum class KeyboardMapping : uint8_t { Physical = 0, Layout = 1 };
+    enum class InputBackend : uint8_t { UserMode = 0, VirtualKeyboard = 1, VirtualHid = 2, HidMaestro = 3 };
+
+    constexpr bool IsVirtualKeyboardMouse(InputBackend backend)
+    {
+        return backend == InputBackend::VirtualHid || backend == InputBackend::HidMaestro;
+    }
+
+    constexpr bool IsSelectableInputBackend(int32_t backend)
+    {
+        return backend == static_cast<int32_t>(InputBackend::UserMode) ||
+            backend == static_cast<int32_t>(InputBackend::VirtualHid) ||
+            backend == static_cast<int32_t>(InputBackend::HidMaestro);
+    }
 
 
     constexpr uint8_t kPingFlagHasTelemetry = 0x80;
@@ -153,7 +171,8 @@ namespace osmium::proto
         InstallVirtualDrivers = 4,
         UninstallVirtualDrivers = 5,
         EnablePrivacyScreen = 6,
-        DisablePrivacyScreen = 7
+        DisablePrivacyScreen = 7,
+        PrepareLockPin = 8
     };
 
 #pragma pack(push, 1)
@@ -323,7 +342,7 @@ namespace osmium::proto
     {
         AppPacketHeader hdr;
         uint32_t request;
-        uint8_t preferVirtualKeyboard;
+        InputBackend backend;
     };
 
     struct InputMouseMovePayload
@@ -502,6 +521,25 @@ namespace osmium::proto
     {
         AppPacketHeader hdr;
         int32_t action;
+    };
+
+    constexpr uint64_t kLockPinLifetimeMs = 5000;
+    constexpr int kMaxLockPinDigits = 127;
+
+    inline bool ValidLockPin(const uint8_t* digits, int length)
+    {
+        if (!digits || length < 4 || length > kMaxLockPinDigits) return false;
+        for (int i = 0; i < length; ++i)
+            if (digits[i] < '0' || digits[i] > '9') return false;
+        return true;
+    }
+
+    struct InputLockPinPayload
+    {
+        AppPacketHeader hdr;
+        uint64_t readyAtMs;
+        uint8_t length;
+        uint8_t digits[kMaxLockPinDigits];
     };
 
     struct ControlTextFocusPayload

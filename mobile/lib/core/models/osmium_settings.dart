@@ -120,6 +120,7 @@ class OsmiumSettings {
     this.networkOsdSize = NetworkOsdSize.medium,
     this.themePreference = ThemePreference.system,
     this.themeColorArgb = defaultThemeColorArgb,
+    this.useBackgroundAccent = true,
     this.languagePreference = AppLanguage.system,
     this.sharedClipboardEnabled = true,
     this.clipboardInlineMb = 5,
@@ -162,7 +163,9 @@ class OsmiumSettings {
   final bool unlockBitrate;
   final VideoCodecPref codecPref;
 
-  static const int defaultThemeColorArgb = 0xFF3FDEB8;
+  static const int slateArgb = 0xFF64748B;
+  static const int defaultThemeColorArgb = slateArgb;
+  static const int skyBlueArgb = 0xFF2F80ED;
   static const int defaultMaxBitrateKbps = 150000;
   static const int unlockedMaxBitrateKbps = 500000;
   static const double minCursorScale = 0.5;
@@ -197,8 +200,13 @@ class OsmiumSettings {
   }) {
     final effW = width > 0 ? width : 1920;
     final effH = height > 0 ? height : 1080;
-    final fpsFactor = (fps <= 60 ? fps : math.sqrt(fps / 60.0) * 60.0) / 30.0;
     final pixels = effW * effH;
+    final highResWeight = ((pixels - 1920 * 1080) / (2560 * 1440 - 1920 * 1080))
+        .clamp(0.0, 1.0);
+    final linearFpsLimit = 60.0 + 120.0 * highResWeight;
+    final fpsFactor = fps <= linearFpsLimit
+        ? fps / 30.0
+        : linearFpsLimit / 30.0 * math.pow(fps / linearFpsLimit, 0.75);
     const table = <(int, double)>[
       (640 * 360, 1.0),
       (854 * 480, 2.0),
@@ -250,6 +258,7 @@ class OsmiumSettings {
 
   /// User-selected ARGB accent color (opaque `0xFFRRGGBB`).
   final int themeColorArgb;
+  final bool useBackgroundAccent;
 
   /// Language used by the UI; [AppLanguage.system] follows the OS.
   final AppLanguage languagePreference;
@@ -313,6 +322,7 @@ class OsmiumSettings {
     NetworkOsdSize? networkOsdSize,
     ThemePreference? themePreference,
     int? themeColorArgb,
+    bool? useBackgroundAccent,
     AppLanguage? languagePreference,
     bool? sharedClipboardEnabled,
     int? clipboardInlineMb,
@@ -372,6 +382,7 @@ class OsmiumSettings {
       themeColorArgb: themeColorArgb != null
           ? normalizeThemeColorArgb(themeColorArgb)
           : this.themeColorArgb,
+      useBackgroundAccent: useBackgroundAccent ?? this.useBackgroundAccent,
       languagePreference: languagePreference ?? this.languagePreference,
       sharedClipboardEnabled:
           sharedClipboardEnabled ?? this.sharedClipboardEnabled,
@@ -430,6 +441,8 @@ class OsmiumSettings {
     'networkOsdSize': networkOsdSize.index,
     'themePreference': themePreference.index,
     'themeColorArgb': themeColorArgb,
+    'useBackgroundAccent': useBackgroundAccent,
+    'useDefaultThemeColor': themeColorArgb == defaultThemeColorArgb,
     'languagePreference': languagePreference.name,
     'sharedClipboardEnabled': sharedClipboardEnabled,
     'clipboardInlineMb': clipboardInlineMb,
@@ -459,6 +472,10 @@ class OsmiumSettings {
 
   static int _themeColorArgbFromJson(Map<String, dynamic> json) {
     final raw = json['themeColorArgb'];
+    final useDefault = json['useDefaultThemeColor'];
+    if (useDefault == true || (useDefault == null && raw == skyBlueArgb)) {
+      return defaultThemeColorArgb;
+    }
     if (raw is int) return normalizeThemeColorArgb(raw);
     if (raw is num) return normalizeThemeColorArgb(raw.toInt());
     if (raw is String) {
@@ -591,6 +608,7 @@ class OsmiumSettings {
         ThemePreference.system,
       ),
       themeColorArgb: _themeColorArgbFromJson(json),
+      useBackgroundAccent: json['useBackgroundAccent'] != false,
       languagePreference: _languagePreferenceFromJson(json),
       sharedClipboardEnabled: json['sharedClipboardEnabled'] != false,
       clipboardInlineMb:

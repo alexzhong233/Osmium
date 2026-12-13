@@ -10,6 +10,17 @@ using Osmium.Core.Services;
 
 namespace Osmium.Core.Network;
 
+public enum PeerSessionResult { Unconfirmed, Applied, Changed, Failed }
+
+public sealed record PeerSessionTarget(string HostDeviceId, string SessionId, string ControllerDeviceId, string? ControllerUserId)
+{
+    public static PeerSessionTarget? From(AccountDeviceDto? device) =>
+        device is { IsOnline: true, IsBeingControlled: true } &&
+        !string.IsNullOrWhiteSpace(device.ActiveSessionId) && !string.IsNullOrWhiteSpace(device.ControllerDeviceId)
+            ? new(device.DeviceId, device.ActiveSessionId, device.ControllerDeviceId, device.ControllerUserId)
+            : null;
+}
+
 public enum SignalingConnectionState
 {
     Disconnected,
@@ -172,6 +183,7 @@ public sealed class ExtendedDisplayInviteReplyEventArgs : EventArgs
 
 public sealed class ConnectChallengeEventArgs : EventArgs
 {
+    public bool ViewOnly { get; init; }
     public bool BoundAuth { get; init; }
 
     public bool EncryptionRequired
@@ -787,6 +799,7 @@ public sealed partial class SignalingClient : IDisposable
     private readonly SemaphoreSlim _sendLock = new(1, 1);
     private readonly object _stateLock = new();
     private readonly object _heartbeatLock = new();
+    private readonly RouteIpv4Resolver _routeIpv4 = new();
     private readonly object _wakeLock = new();
 
     private ClientWebSocket? _ws;
@@ -798,8 +811,11 @@ public sealed partial class SignalingClient : IDisposable
     private long _activeConnectStartedTickMs;
     private int _disposed;
     private volatile bool _isTransportRegistered;
-    private volatile bool _accountAuthenticated;
+    private volatile ClientWebSocket? _peerSessionSocket;
+    private sealed record AuthenticatedLogin(ClientWebSocket Socket, long Generation);
+    private volatile AuthenticatedLogin? _authenticatedLogin;
     private volatile bool _registerInFlight;
+    private volatile bool _statusPending;
     private int _consecutiveFailures;
     private int _lastSignalingRttMs;
     private TaskCompletionSource<bool>? _pendingRegister;
@@ -813,6 +829,7 @@ public sealed partial class SignalingClient : IDisposable
     private string _deviceName = Environment.MachineName;
     private bool _allowRemote = true;
     private bool _allowQuickLaunch;
+    private bool _registeredStandaloneFiles;
     private string _ltoken = string.Empty;
     private string _registeredLtoken = string.Empty;
     private string _lastRegisterDeviceId = string.Empty;
@@ -821,8 +838,12 @@ public sealed partial class SignalingClient : IDisposable
     private string _rejectedAuthDeviceId = string.Empty;
     private LocalPowerProfile? _powerProfile;
 
-    public bool IsAccountAuthenticated => _isTransportRegistered && _accountAuthenticated;
+    internal Func<bool> CanHostStandaloneFiles { private get; set; } = static () => false;
+    public bool IsAccountAuthenticated => _isTransportRegistered &&
+                                          _authenticatedLogin is { } login && login.Socket == _ws;
+    public bool SupportsPeerSessionActions => _isTransportRegistered && _peerSessionSocket is { } socket && socket == _ws;
     internal bool IsTransportRegistered => _isTransportRegistered;
+    internal Func<bool> CanHostInput { private get; set; } = static () => false;
 
     public bool IsDeviceIdRejectedForAuth(string? deviceId)
     {
@@ -831,8 +852,9 @@ public sealed partial class SignalingClient : IDisposable
                string.Equals(normalized, _rejectedAuthDeviceId, StringComparison.Ordinal);
     }
 
-    public void ClearRejectedAuthDeviceId()
+    internal void ResetAccountAuth()
     {
+        _authenticatedLogin = null;
         _rejectedAuthDeviceId = string.Empty;
     }
 
@@ -938,8 +960,9 @@ public sealed partial class SignalingClient : IDisposable
 
     public const string PeerOfflineReason = "PEER_SIGNALING_OFFLINE";
     public event Action<string, string>? SignalingErrorReceived;
-    public event Action<IReadOnlyList<AccountDeviceDto>>? AccountDevicesSyncReceived;
-    public event Action<string>? AccountRevokedReceived;
+    internal event Action<long, IReadOnlyList<AccountDeviceDto>>? AccountDevicesSyncReceived;
+    internal Func<string, long?>? GetLoginGeneration { private get; set; }
+    internal event Action<long>? AccountRevokedReceived;
     public event Action<PowerCommandEventArgs>? PowerCommandReceived;
     public event Action<PowerWolRelayEventArgs>? PowerWolRelayReceived;
     public event Action? QuickLaunchAppsSyncReceived;
@@ -999,7 +1022,7 @@ public sealed partial class SignalingClient : IDisposable
         _allowQuickLaunch = allowQuickLaunch;
         if (ltoken != null) _ltoken = ltoken;
         if (powerProfile != null) _powerProfile = powerProfile;
-        _accountAuthenticated = false;
+        _authenticatedLogin = null;
         _registerInFlight = false;
         _registeredLtoken = string.Empty;
         _lastRegisterDeviceId = string.Empty;
@@ -1029,7 +1052,7 @@ public sealed partial class SignalingClient : IDisposable
 
         if (idChanged)
         {
-            _accountAuthenticated = false;
+            _authenticatedLogin = null;
             if (_isTransportRegistered)
             {
                 _ = ReRegisterActiveSocketAsync();
@@ -1045,22 +1068,26 @@ public sealed partial class SignalingClient : IDisposable
         string reqDeviceId = _deviceId;
         string reqLtoken = _ltoken;
         _registerInFlight = true;
-        _accountAuthenticated = false;
+        _authenticatedLogin = null;
         _previousRegisterDeviceId = _lastRegisterDeviceId;
         _lastRegisterDeviceId = reqDeviceId;
         _lastRegisterLtoken = reqLtoken;
         _registeredLtoken = reqLtoken;
         _pendingFallbackDeviceSecret = DeviceIdentity.GenerateDeviceSecret();
+        _registeredStandaloneFiles = CanHostStandaloneFiles();
         bool sent = await SendJsonAsync(ws, new
         {
             type = "register",
+            routeIpv4 = _routeIpv4.Address,
             deviceId = reqDeviceId,
             deviceSecret = _deviceSecret,
             fallbackDeviceSecret = _pendingFallbackDeviceSecret,
             instanceId = _instanceId,
             supportsDeviceIdReassign = true,
             deviceName = _deviceName,
+            allowInput = _allowRemote && CanHostInput(),
             allowRemote = _allowRemote,
+            allowStandaloneFiles = _registeredStandaloneFiles,
             allowQuickLaunch = _allowQuickLaunch,
             capabilities = new { remoteUpdate = CanReceiveRemoteUpdate },
             clientVersion = AppVersionInfo.Current,
@@ -1090,7 +1117,7 @@ public sealed partial class SignalingClient : IDisposable
     private void StopInternal(bool resetState)
     {
         _isTransportRegistered = false;
-        _accountAuthenticated = false;
+        _authenticatedLogin = null;
         _registerInFlight = false;
         CompletePendingRegister(false);
         CompletePendingPong(false);
@@ -1120,9 +1147,9 @@ public sealed partial class SignalingClient : IDisposable
         if (string.Equals(next, _ltoken, StringComparison.Ordinal) &&
             _isTransportRegistered &&
             (string.IsNullOrEmpty(next)
-                ? !_accountAuthenticated
+                ? !IsAccountAuthenticated
                 : (string.Equals(next, _registeredLtoken, StringComparison.Ordinal) &&
-                   (_accountAuthenticated || _registerInFlight))))
+                   (IsAccountAuthenticated || _registerInFlight))))
         {
             return;
         }
@@ -1130,7 +1157,7 @@ public sealed partial class SignalingClient : IDisposable
         _ltoken = next;
         if (string.IsNullOrEmpty(next))
         {
-            _accountAuthenticated = false;
+            _authenticatedLogin = null;
             _rejectedAuthDeviceId = string.Empty;
         }
 
@@ -1185,13 +1212,17 @@ public sealed partial class SignalingClient : IDisposable
         _deviceName = deviceName;
         if (powerProfile != null) _powerProfile = powerProfile;
         if (allowQuickLaunch.HasValue) _allowQuickLaunch = allowQuickLaunch.Value;
-        if (!_isTransportRegistered) return;
+        _statusPending = true;
+        if (!_isTransportRegistered || _registerInFlight) return;
+        _statusPending = false;
 
         var profile = _powerProfile;
         await SendJsonAsync(new
         {
             type = "update_status",
+            allowInput = allowRemote && CanHostInput(),
             allowRemote,
+            allowStandaloneFiles = CanHostStandaloneFiles(),
             allowQuickLaunch = _allowQuickLaunch,
             deviceName,
             powerProfile = profile == null
@@ -1222,6 +1253,7 @@ public sealed partial class SignalingClient : IDisposable
         await SendJsonAsync(new
         {
             type = "connect_request",
+            routeIpv4 = _routeIpv4.Address,
             sessionId,
             targetDeviceId,
             clientName = _deviceName,
@@ -1244,7 +1276,8 @@ public sealed partial class SignalingClient : IDisposable
         string hostChallengeNonceBase64,
         bool enableEncryption = true,
         bool webrtcSupported = true,
-        bool relayOnly = false)
+        bool relayOnly = false,
+        bool viewOnly = false)
     {
         await SendJsonAsync(new
         {
@@ -1256,6 +1289,7 @@ public sealed partial class SignalingClient : IDisposable
             boundAuth = true,
             enableEncryption,
             webrtcSupported,
+            viewOnly,
             relayOnly
         });
     }
@@ -1301,6 +1335,7 @@ public sealed partial class SignalingClient : IDisposable
             return await SendJsonAsync(new
             {
                 type = "connect_auth",
+                routeIpv4 = _routeIpv4.Address,
                 sessionId,
                 targetDeviceId,
                 authTag = authTagBase64
@@ -1311,6 +1346,7 @@ public sealed partial class SignalingClient : IDisposable
         return await SendJsonAsync(new
         {
             type = "connect_auth",
+            routeIpv4 = _routeIpv4.Address,
             sessionId,
             targetDeviceId,
             authTag = authTagBase64,
@@ -1332,6 +1368,7 @@ public sealed partial class SignalingClient : IDisposable
             return await SendJsonAsync(new
             {
                 type = "connect_auth_verified",
+                routeIpv4 = _routeIpv4.Address,
                 sessionId,
                 targetClientDeviceId,
                 hostVersion
@@ -1344,6 +1381,7 @@ public sealed partial class SignalingClient : IDisposable
         return await SendJsonAsync(new
         {
             type = "connect_auth_verified",
+            routeIpv4 = _routeIpv4.Address,
             sessionId,
             targetClientDeviceId,
             hostVersion,
@@ -1362,6 +1400,7 @@ public sealed partial class SignalingClient : IDisposable
         return await SendJsonAsync(new
         {
             type = "bridge_candidates",
+            routeIpv4 = _routeIpv4.Address,
             sessionId,
             candidates = candDoc.RootElement,
             audioCandidates = audioCandDoc.RootElement,
@@ -1385,6 +1424,7 @@ public sealed partial class SignalingClient : IDisposable
         if (!await SendJsonAsync(new
             {
                 type = "relay_fallback",
+                routeIpv4 = _routeIpv4.Address,
                 sessionId,
                 channel
             }, ct)) ReleaseRelayChannel(sessionId, channel);
@@ -1534,7 +1574,14 @@ public sealed partial class SignalingClient : IDisposable
         long now = Environment.TickCount64;
         if (!immediate && now < Interlocked.Read(ref _nextRelayPathProbeAt)) return;
         Interlocked.Exchange(ref _nextRelayPathProbeAt, now + 35_000 + Random.Shared.Next(10_001));
-        _ = SendJsonAsync(new { type = "relay_path_request" });
+        _ = SendRelayPathRequestAsync(_ws);
+    }
+
+    private async Task SendRelayPathRequestAsync(ClientWebSocket? socket)
+    {
+        await _routeIpv4.RefreshAsync().ConfigureAwait(false);
+        if (socket != null && socket == _ws)
+            await SendJsonAsync(socket, new { type = "relay_path_request", routeIpv4 = _routeIpv4.Address });
     }
 
     internal async Task<bool> WaitForRelaySwitchCommitAsync(RelayFallbackEventArgs route, CancellationToken ct)
@@ -1708,7 +1755,7 @@ public sealed partial class SignalingClient : IDisposable
     public async Task SendSessionConfirmAsync(string sessionId)
     {
         if (string.IsNullOrWhiteSpace(sessionId) || _pendingSessionEnds.ContainsKey(sessionId)) return;
-        _liveSessions[sessionId] = (_serverUrl, _deviceId);
+        _liveSessions.TryAdd(sessionId, ((_serverUrl, _deviceId), false));
         if (!_isTransportRegistered) return;
         await SendJsonAsync(new
         {
@@ -1756,7 +1803,7 @@ public sealed partial class SignalingClient : IDisposable
     {
         if (string.IsNullOrWhiteSpace(sessionId)) return;
         ReleaseRelayChannel(sessionId);
-        _liveSessions.TryRemove(sessionId, out _);
+        ForgetLiveSession(sessionId);
         var notice = _pendingSessionEnds.GetOrAdd(sessionId, _ => new SessionEndNotice(
             sessionId, targetDeviceId, reason, role, failed, _serverUrl, _deviceId, Environment.TickCount64 + 120_000));
         if (_pendingSessionEnds.Count > 128)
@@ -1767,14 +1814,33 @@ public sealed partial class SignalingClient : IDisposable
         await SendSessionEndNoticeAsync(_ws, notice);
     }
 
-    public async Task SendAccountForceDisconnectAsync(string targetHostDeviceId)
+    private readonly System.Collections.Concurrent.ConcurrentDictionary<string, TaskCompletionSource<PeerSessionResult>>
+        _peerActions = new();
+
+    public async Task<PeerSessionResult> SendPeerSessionActionAsync(PeerSessionTarget target, bool blacklist)
     {
-        if (!_isTransportRegistered) return;
-        await SendJsonAsync(new
+        // Older servers ignore the expected session. Send only on the socket that advertised support.
+        var socket = _peerSessionSocket;
+        if (!_isTransportRegistered || socket == null || socket != _ws) return PeerSessionResult.Failed;
+        string requestId = Guid.NewGuid().ToString("N");
+        var reply = new TaskCompletionSource<PeerSessionResult>(TaskCreationOptions.RunContinuationsAsynchronously);
+        _peerActions[requestId] = reply;
+        try
         {
-            type = "account_force_disconnect",
-            targetHostDeviceId = DeviceIdentity.NormalizeDeviceId(targetHostDeviceId)
-        });
+            if (!await SendJsonAsync(socket, new
+            {
+                type = blacklist ? "account_blacklist_user" : "account_force_disconnect",
+                requestId,
+                targetHostDeviceId = target.HostDeviceId,
+                expectedSessionId = target.SessionId,
+                expectedControllerDeviceId = target.ControllerDeviceId,
+                expectedControllerUserId = target.ControllerUserId ?? string.Empty
+            })) return PeerSessionResult.Failed;
+
+            return await reply.Task.WaitAsync(TimeSpan.FromSeconds(8));
+        }
+        catch (TimeoutException) { return PeerSessionResult.Unconfirmed; }
+        finally { _peerActions.TryRemove(requestId, out _); }
     }
 
     public async Task SendAccountBlacklistUserAsync(string targetHostDeviceId)

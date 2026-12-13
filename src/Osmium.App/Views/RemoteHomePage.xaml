@@ -39,7 +39,10 @@
                               FontSize="18"
                               Foreground="{ThemeResource TextFillColorPrimaryBrush}" />
                     <Button.Flyout>
-                        <MenuFlyout x:Name="DeviceHeaderFlyout">
+                        <MenuFlyout x:Name="DeviceHeaderFlyout"
+                                    Placement="Bottom"
+                                    ShouldConstrainToRootBounds="True"
+                                    MenuFlyoutPresenterStyle="{StaticResource OsmiumDeviceHeaderMenuPresenterStyle}">
                             <MenuFlyoutItem x:Name="MenuGoAssistItem" Click="GoToRemoteConnect_Click" />
                             <MenuFlyoutItem x:Name="MenuOpenHostItem" Click="OpenHostSettings_Click" />
                             <MenuFlyoutItem x:Name="MenuRenameLocalDeviceItem" Click="RenameLocalDevice_Click"
@@ -144,7 +147,7 @@
                                 IsHitTestVisible="False">
                             <StackPanel HorizontalAlignment="Center"
                                         VerticalAlignment="Center"
-                                        Spacing="6">
+                                        Spacing="14">
                                 <TextBlock x:Name="HostControllingTitleText"
                                            FontSize="22"
                                            FontWeight="SemiBold"

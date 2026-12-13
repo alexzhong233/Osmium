@@ -1,7 +1,9 @@
-import { socket } from '@kit.NetworkKit';
+import { connection, socket } from '@kit.NetworkKit';
 import { BusinessError } from '@kit.BasicServicesKit';
 import { Bytes } from './Bytes';
 import { Crypto } from './Crypto';
+import { StunIpv4 } from './StunIpv4';
+import { isPublicIpv4 } from './RouteIpv4';
 import { Candidate, Wire, WireCodec, WireFrame } from './Wire';
 
 export class UdpEndpoint {
@@ -21,6 +23,10 @@ export class UdpTransport {
   private role: number = Wire.ROLE_CLIENT;
   private sequence: number = 0;
   private localPort: number = 0;
+  private binding: Promise<boolean> | null = null;
+  private stun: StunIpv4 | null = null;
+  private mapped: Candidate | null = null;
+  private onMapped: ((candidate: Candidate) => void) | null = null;
   private remote: UdpEndpoint | null = null;
   private candidates: Candidate[] = [];
   private established: boolean = false;
@@ -31,15 +37,36 @@ export class UdpTransport {
 
   private maxRecvSeq: number = 0;
   private recvSeen: Uint8Array = new Uint8Array(64);
+  private lossBoundary: number = -1;
+  private receivedForLoss: number = 0;
 
   onFrame: ((frame: WireFrame) => void) | null = null;
   onEstablished: ((endpoint: string) => void) | null = null;
   onError: ((message: string) => void) | null = null;
 
-  async bind(): Promise<boolean> {
-    if (this.udp !== null) {
-      return true;
-    }
+  bind(): Promise<boolean> {
+    if (this.binding === null) this.binding = this.bindSocket();
+    return this.binding;
+  }
+
+  async prepare(host: string, port: number): Promise<void> {
+    try {
+      if (!await this.bind() || this.closed || host.length === 0 || host.length > 253 ||
+        !Number.isInteger(port) || port < 1024 || port > 65535) return;
+      const addresses = await connection.getAddressesByName(host);
+      for (let i = 0; i < addresses.length; i++) {
+        if (this.closed || this.established) return;
+        const address = addresses[i].address;
+        if (!isPublicIpv4(address)) continue;
+        const probe = new StunIpv4(address, port);
+        this.stun = probe;
+        this.sendTo(probe.packet, address, port);
+        return;
+      }
+    } catch (_) {}
+  }
+
+  private async bindSocket(): Promise<boolean> {
     const udp = socket.constructUDPSocketInstance();
     this.udp = udp;
     udp.on('message', (info: socket.SocketMessageInfo) => {
@@ -65,12 +92,33 @@ export class UdpTransport {
     }
   }
 
-  localCandidate(ip: string): Candidate {
+  localCandidates(ip: string, publish: (items: Object[]) => void): Object[] {
     const c = new Candidate();
     c.ip = ip;
     c.port = this.localPort;
     c.type = 'lan4';
-    return c;
+    const items: Object[] = [c];
+    if (this.mapped !== null) {
+      items.push(this.mapped);
+    } else {
+      this.onMapped = (mapped: Candidate) => {
+        items.push(mapped);
+        publish(items);
+      };
+    }
+    return items;
+  }
+
+  /** `Wire.ROLE_CLIENT` (default) or `Wire.ROLE_HOST`. Must precede setKeys(). */
+  setRole(role: number): void {
+    if (this.codec !== null) {
+      return;
+    }
+    this.role = role;
+  }
+
+  roleValue(): number {
+    return this.role;
   }
 
   /** Must be called after the ECDH key exchange, before connect_auth. */
@@ -78,11 +126,24 @@ export class UdpTransport {
     this.token = sessionToken;
     const c2h = Crypto.deriveDirectionalSubkey(aesKey32, 'OSM1-C2H-AES256-GCM');
     const h2c = Crypto.deriveDirectionalSubkey(aesKey32, 'OSM1-H2C-AES256-GCM');
-    this.codec = new WireCodec(c2h, h2c, noncePrefix, this.role);
+    if (this.role === Wire.ROLE_HOST) {
+      this.codec = new WireCodec(h2c, c2h, noncePrefix, this.role);
+    } else {
+      this.codec = new WireCodec(c2h, h2c, noncePrefix, this.role);
+    }
   }
 
   setRemoteCandidates(candidates: Candidate[]): void {
     this.candidates = candidates;
+  }
+
+  addRemoteCandidate(candidate: Candidate): void {
+    if (this.closed || this.established || this.candidates.length >= 24 ||
+      candidate.type !== 'srflx' || !isPublicIpv4(candidate.ip) ||
+      !Number.isInteger(candidate.port) || candidate.port < 1 || candidate.port > 65535) return;
+    if (!this.candidates.some((c: Candidate): boolean => c.ip === candidate.ip && c.port === candidate.port)) {
+      this.candidates.push(candidate);
+    }
   }
 
   isEstablished(): boolean {
@@ -115,8 +176,10 @@ export class UdpTransport {
         return;
       }
       const packet = WireCodec.buildPunch(this.role, this.token, false, false);
+      const lanFirst = this.punchSent <= 2 && this.candidates.some((item: Candidate): boolean => item.type === 'lan4');
       for (let i = 0; i < this.candidates.length; i++) {
         const c = this.candidates[i];
+        if (lanFirst && c.type === 'srflx') continue;
         if (c.type === 'srflx' || c.type === 'lan4' || c.type === 'vpn4' || c.type === 'loopback') {
           this.sendTo(packet, c.ip, c.port);
         }
@@ -156,8 +219,21 @@ export class UdpTransport {
     if (this.closed) {
       return;
     }
+    if (this.stun !== null && fromAddress === this.stun.address && fromPort === this.stun.port) {
+      const mapped = this.stun.read(data, fromAddress, fromPort);
+      if (mapped !== null && !this.established) {
+        this.mapped = mapped;
+        this.stun = null;
+        this.onMapped?.(mapped);
+        this.onMapped = null;
+      }
+      return;
+    }
+    if (this.codec === null) return;
     const punch = WireCodec.parsePunch(data, this.token);
     if (punch !== null) {
+      if (this.established && this.remote !== null && !isPublicIpv4(this.remote.address) &&
+        isPublicIpv4(fromAddress)) return;
       if (punch.role === this.role) {
         return;
       }
@@ -204,9 +280,25 @@ export class UdpTransport {
     if (!this.acceptSequence(frame.sequence)) {
       return;
     }
+    if (this.lossBoundary < 0) this.lossBoundary = frame.sequence - 1;
+    if (frame.sequence > this.lossBoundary) this.receivedForLoss++;
     if (this.onFrame !== null) {
       this.onFrame(frame);
     }
+  }
+
+  sampleLossPermille(): number {
+    const grace = 16;
+    const boundary = this.maxRecvSeq - grace;
+    const expected = boundary - this.lossBoundary;
+    if (this.lossBoundary < 0 || expected < 32) return 0;
+    let pending = 0;
+    for (let i = 0; i < grace; i++) pending += this.recvSeen[i];
+    const received = this.receivedForLoss - pending;
+    this.receivedForLoss = pending;
+    this.lossBoundary = boundary;
+    if (expected > 65536) return 0;
+    return Math.ceil(Math.max(0, expected - received) * 1000 / expected);
   }
 
   private adoptPeer(address: string, port: number): void {
@@ -245,12 +337,8 @@ export class UdpTransport {
       if (adv >= 64) {
         this.recvSeen.fill(0);
       } else {
-        for (let i = 63; i >= adv; i--) {
-          this.recvSeen[i] = this.recvSeen[i - adv];
-        }
-        for (let i = 0; i < adv; i++) {
-          this.recvSeen[i] = 0;
-        }
+        this.recvSeen.copyWithin(adv, 0, 64 - adv);
+        this.recvSeen.fill(0, 0, adv);
       }
       this.recvSeen[0] = 1;
       this.maxRecvSeq = seq;
@@ -276,6 +364,8 @@ export class UdpTransport {
 
   close(): void {
     this.closed = true;
+    this.stun = null;
+    this.onMapped = null;
     this.established = false;
     this.stopPunchTimer();
     const udp = this.udp;

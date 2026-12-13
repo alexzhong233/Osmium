@@ -11,6 +11,8 @@ namespace Osmium.Core.Network;
 
 public sealed class HostStatusDisplayDto
 {
+    [JsonPropertyName("displayKey")] public string? DisplayKey { get; set; }
+
     [JsonPropertyName("left")] public int? Left { get; set; }
     [JsonPropertyName("top")] public int? Top { get; set; }
     [JsonPropertyName("index")]
@@ -107,6 +109,9 @@ public sealed class HostKeyboardStatusDto
     [JsonPropertyName("inputAllowed")] public bool InputAllowed { get; set; }
     [JsonPropertyName("virtualAllowed")] public bool VirtualAllowed { get; set; }
     [JsonPropertyName("virtualStatus")] public int VirtualStatus { get; set; }
+    [JsonPropertyName("inputBackend")] public int? InputBackend { get; set; }
+    [JsonPropertyName("hidMaestroAvailable")] public bool? HidMaestroAvailable { get; set; }
+    [JsonPropertyName("failedBackend")] public int? FailedBackend { get; set; }
 }
 
 public enum SessionVirtualDisplayResult
@@ -152,6 +157,8 @@ public sealed class HostSessionStatusDto
 
     [JsonPropertyName("transportRoute")]
     public int TransportRoute { get; set; }
+
+    [JsonPropertyName("displayFirstFrameId")] public uint DisplayFirstFrameId { get; set; }
 
     [JsonPropertyName("activeDisplayIndex")]
     public int ActiveDisplayIndex
@@ -269,6 +276,12 @@ public sealed class HostSessionStatusDto
 
     [JsonPropertyName("secureDesktopActive")]
     public bool SecureDesktopActive { get; set; }
+
+    [JsonPropertyName("lockPinSupported")]
+    public bool LockPinSupported { get; set; }
+
+    [JsonPropertyName("lockPinReadyAt")]
+    public long LockPinReadyAt { get; set; }
 
     [JsonIgnore]
     public bool RequiresSecureDesktopInput => ScreenLocked || SecureDesktopActive;
@@ -406,6 +419,8 @@ public sealed class RemoteSessionLaunchArgs
 
     public bool Encrypted { get; init; }
     public bool IsLan { get; init; }
+    public string? LockPinOwner { get; init; }
+    public bool ViewOnly { get; init; }
 
     public Action<IntPtr>? OnClientHandleReady
     {
@@ -546,8 +561,10 @@ public sealed partial class P2PCoordinator : IDisposable
     private readonly Dictionary<string, ClientSessionState> _clientSessions = new(StringComparer.Ordinal);
     private sealed record PendingIncomingPeer(string PeerId, bool ExtendedDisplay, CancellationTokenSource Lifetime, bool FileTransferOnly = false)
     {
+        public bool ReservesControlSlot => !ExtendedDisplay && !FileTransferOnly;
         public TaskCompletionSource Released { get; } = new(TaskCreationOptions.RunContinuationsAsynchronously);
         public volatile bool HandshakeStarted;
+        public volatile bool StartingWithInput;
     }
 
     private readonly Dictionary<string, PendingIncomingPeer> _pendingIncomingPeers =
@@ -568,7 +585,7 @@ public sealed partial class P2PCoordinator : IDisposable
     private volatile int _hostRemoteMaxFileTransferMb = 256;
     private WindowsClipboardSync? _hostClipboardSync;
 
-    public Func<IncomingConnectEventArgs, CancellationToken, Task<bool>>? ConfirmIncomingConnectionAsync
+    public Func<IncomingConnectEventArgs, bool, CancellationToken, Task<bool>>? ConfirmIncomingConnectionAsync
     {
         get;
         set;
@@ -632,6 +649,17 @@ public sealed partial class P2PCoordinator : IDisposable
     public event Action<string, string>? ClientSessionEnded;
     public event Action<int>? ConnectCooldownChanged;
     public event Action? RemoteSessionStateChanged;
+    public event Action? HostSettingsLockChanged;
+
+    // Native input can start before the host handle is published or the session is confirmed.
+    public bool IsHostSettingsLocked
+    {
+        get
+        {
+            lock (_clientLock) return HasActiveHostPipeline || _pendingIncomingPeers.Values.Any(peer => peer.StartingWithInput);
+        }
+    }
+
     public bool HasActiveHostPipeline => _activeHostHandle != IntPtr.Zero || _stoppingHost;
     public bool IsHostStreaming => _activeHostHandle != IntPtr.Zero && _hostSessionEstablished;
     public bool IsHostViewOnly => _hostViewOnlySession;
@@ -652,6 +680,7 @@ public sealed partial class P2PCoordinator : IDisposable
     /// preference decides.
     /// </summary>
     public bool EffectiveAllowRemoteControl => _settings.Settings.AllowRemoteControl;
+    private bool EffectiveAllowInputControl => EffectiveAllowRemoteControl && _settings.Settings.HostAllowInputControl;
 
     public int ActiveClientSessionCount
     {
@@ -775,21 +804,12 @@ public sealed partial class P2PCoordinator : IDisposable
         _account = account;
         _log = log;
 
+        _signaling.CanHostInput = () => EffectiveAllowInputControl;
         _signaling.IncomingConnect += OnIncomingConnect;
         _signaling.SessionEnded += OnSignalingSessionEnded;
         _signaling.SessionEstablishedReceived += OnSignalingSessionEstablished;
         _signaling.ConnectCooldownUpdated += OnSignalingConnectCooldownUpdated;
         _account.SessionChanged += RevokeSessionVirtualDisplayOnAccountChange;
-    }
-
-    public async Task ForceDisconnectAccountDeviceAsync(string targetHostDeviceId)
-    {
-        string norm = DeviceIdentity.NormalizeDeviceId(targetHostDeviceId);
-        await _signaling.SendAccountForceDisconnectAsync(norm);
-        if (norm == _settings.Identity.DeviceId && HasActiveHostPipeline)
-        {
-            StopHostSession();
-        }
     }
 
     public async Task BlacklistControllerOnDeviceAsync(string targetHostDeviceId)
@@ -1165,6 +1185,9 @@ public sealed partial class P2PCoordinator : IDisposable
             return (false, Tr("Conn_InvalidId", "Please enter a valid target Device ID"));
         }
 
+        if (!fileTransferOnly)
+            viewOnly |= _account.FindPeerDevice(normalizedTarget)?.AllowInput == false;
+
         string ReverseSessionMessage()
             => Tr("Conn_ReverseSession", OsmiumErrorCode.ReverseSession.ToString());
 
@@ -1264,6 +1287,9 @@ public sealed partial class P2PCoordinator : IDisposable
         bool firstClientSession;
         lock (_clientLock)
         {
+            if (fileTransferOnly && _updateHandoff)
+                return (false, Tr("Conn_UpdateInProgress", "Osmium is updating. Try again after the update."));
+
             if (!fileTransferOnly && HasIncomingSessionLocked(normalizedTarget))
             {
                 return (false, ReverseSessionMessage());
@@ -1284,7 +1310,7 @@ public sealed partial class P2PCoordinator : IDisposable
         {
             // Announce that we are a controller, but keep the "accepting remote control" flag as
             // the user configured it: being a controller must not disable being a host (#28).
-            _ = _signaling.UpdateStatusAsync(_settings.Settings.AllowRemoteControl, _settings.Identity.DeviceName);
+            _ = _signaling.UpdateStatusAsync(EffectiveAllowRemoteControl, _settings.Identity.DeviceName);
         }
 
         RemoteSessionStateChanged?.Invoke();
@@ -1338,6 +1364,8 @@ public sealed partial class P2PCoordinator : IDisposable
             try
             {
                 bool clientEncrypt = fileTransferOnly || _signaling.EncryptionRequired || _settings.Settings.EnableEncryption;
+                string? pinOwner = sameAccountConnect && clientEncrypt && _account.IsLoggedIn
+                    ? _account.CurrentUserId : null;
                 ReportStage(Tr("Conn_Requesting", "Connecting to {0}...",
                     DeviceIdentity.FormatDeviceId(normalizedTarget)));
 
@@ -1360,6 +1388,11 @@ public sealed partial class P2PCoordinator : IDisposable
                     fileTransferOnly);
                 pendingCancellation = ct.Register(() =>
                     ReportClientSessionFailure(sessionId, "Client canceled connection", pendingOnly: true));
+
+                string RemoteDisabledMessage() => fileTransferOnly
+                    ? Tr("FileTransfer_RemotePermissionRequired",
+                        "This server requires the target device to allow remote control even for standalone file transfers.")
+                    : Tr("Conn_TargetRemoteDisabled", "Target device has disabled remote control");
 
                 (bool rejected, string rejectMsg) FormatReject(ConnectRejectEventArgs rej)
                 {
@@ -1402,8 +1435,7 @@ public sealed partial class P2PCoordinator : IDisposable
                             case OsmiumErrorCode.DeviceOffline:
                                 return (true, Tr("Conn_TargetOffline", "Target device is currently offline"));
                             case OsmiumErrorCode.RemoteDisabled:
-                                return (true,
-                                    Tr("Conn_TargetRemoteDisabled", "Target device has disabled remote control"));
+                                return (true, RemoteDisabledMessage());
                             case OsmiumErrorCode.SelfConnect:
                                 return (true, Tr("Conn_SelfConnect", "Cannot connect to this device itself"));
                             case OsmiumErrorCode.ReverseSession:
@@ -1415,7 +1447,7 @@ public sealed partial class P2PCoordinator : IDisposable
 
                     if (string.Equals(rej.Code, "REMOTE_DISABLED", StringComparison.OrdinalIgnoreCase))
                     {
-                        return (true, Tr("Conn_TargetRemoteDisabled", "Target device has disabled remote control"));
+                        return (true, RemoteDisabledMessage());
                     }
 
                     if (string.Equals(rej.Code, "ENCRYPTION_MISMATCH", StringComparison.OrdinalIgnoreCase))
@@ -1428,6 +1460,11 @@ public sealed partial class P2PCoordinator : IDisposable
                     if (string.Equals(rej.Code, "INVALID_ACCESS_CODE", StringComparison.OrdinalIgnoreCase))
                     {
                         return (true, Tr("Conn_InvalidCode", "Incorrect access code"));
+                    }
+
+                    if (string.Equals(rej.Code, "AUTH_TIMEOUT", StringComparison.OrdinalIgnoreCase))
+                    {
+                        return (true, Tr("Conn_AuthTimeout", "Verification timed out"));
                     }
 
                     if (string.Equals(rej.Code, ApprovalTimeoutCode, StringComparison.OrdinalIgnoreCase))
@@ -1514,8 +1551,10 @@ public sealed partial class P2PCoordinator : IDisposable
 
                 string encodedNonce = challenge.HostChallengeNonceBase64;
                 bool fileChallenge = encodedNonce.StartsWith(FileWorkspaceSignaling.ChallengePrefix, StringComparison.Ordinal);
-                if (fileTransferOnly && challenge.RelayOnly)
-                    return (false, FileWorkspaceP2pFailure());
+                // The host's authentication deadline expires before the 35s direct retry window.
+                if (challenge.RelayOnly && !relayFallbackAllowed)
+                    return (false, fileTransferOnly ? FileWorkspaceP2pFailure() :
+                        Tr("Conn_ModeRelayRequired", "The target requires a Cloud Relay connection, which the current connection method does not allow"));
                 if (fileChallenge != fileTransferOnly ||
                     (fileTransferOnly && string.IsNullOrWhiteSpace(challenge.SameAccountAuthSecret)))
                     return (false, Tr("FileTransfer_ChannelUnavailable", "The target did not accept the file channel."));
@@ -1546,14 +1585,6 @@ public sealed partial class P2PCoordinator : IDisposable
                 aesKey = DeriveSessionAesKey(clientEcdh, hostPubBytes, sessionToken);
                 authTag = ComputeAccessAuthTag(effectiveCode, sessionToken, challengeNonce, clientPubBytes,
                     hostPubBytes);
-
-                if (challenge.RelayOnly && !relayFallbackAllowed)
-                {
-                    ReportStage(Tr("Conn_ModeAutoFallback",
-                        "Connection method timed out, switching back to Automatic..."));
-                    await RelaxToAutoAsync(ct);
-                    ct.ThrowIfCancellationRequested();
-                }
 
                 relayOnly |= challenge.RelayOnly;
                 if (!relayOnly && _settings.Settings.StunPortOverride <= 0 &&
@@ -1588,7 +1619,7 @@ public sealed partial class P2PCoordinator : IDisposable
                 }
 
                 // "Direct only" advertises only addresses the peer can reach without punching.
-                string advertisedCandidatesJson = localCandidatesJson;
+                string advertisedCandidatesJson = relayOnly ? "[]" : localCandidatesJson;
                 if (!punchEnabled)
                 {
                     advertisedCandidatesJson = StripPunchCandidates(localCandidatesJson);
@@ -1602,8 +1633,7 @@ public sealed partial class P2PCoordinator : IDisposable
                         sessionId,
                         normalizedTarget,
                         Convert.ToBase64String(challenge.BoundAuth || fileTransferOnly ? BindSignalingAuthTag(aesKey, authTag) : authTag),
-                        relayOnly ? "[]" : advertisedCandidatesJson,
-                        ct, fileWorkspace: fileTransferOnly))
+                        advertisedCandidatesJson, ct, fileWorkspace: fileTransferOnly))
                 {
                     return (false,
                         Tr("Conn_Offline", "Device is offline; please check network connection or server URL"));
@@ -1631,7 +1661,7 @@ public sealed partial class P2PCoordinator : IDisposable
                         {
                             if (!await _signaling.SendBridgeCandidatesAsync(
                                     sessionId,
-                                    relayOnly ? "[]" : advertisedCandidatesJson,
+                                    advertisedCandidatesJson,
                                     ct: ct, fileWorkspace: fileTransferOnly))
                             {
                                 return (false,
@@ -1691,7 +1721,7 @@ public sealed partial class P2PCoordinator : IDisposable
                         {
                             try
                             {
-                                await _signaling.SendBridgeCandidatesAsync(sessionId, localCandidatesJson,
+                                await _signaling.SendBridgeCandidatesAsync(sessionId, advertisedCandidatesJson,
                                     ct: ct, fileWorkspace: fileTransferOnly);
                             }
                             catch
@@ -1864,6 +1894,12 @@ public sealed partial class P2PCoordinator : IDisposable
                 var s = _settings.Settings;
                 var clientCfg = CreateClientConfig(normalizedTarget,
                     $"Osmium - {challenge.HostName} ({DeviceIdentity.FormatDeviceId(normalizedTarget)})");
+                bool viewer = !fileTransferOnly && (viewOnly || challenge.ViewOnly);
+                if (viewer)
+                {
+                    clientCfg.EnableVirtualMic = clientCfg.EnableVirtualSpeaker = 0;
+                    clientCfg.LocalMicDeviceId = null;
+                }
                 if (transportRoute == 4)
                     clientCfg.BitrateKbps = Math.Min(clientCfg.BitrateKbps, _signaling.RelayBitrateLimitKbps(sessionId));
 
@@ -2006,8 +2042,9 @@ public sealed partial class P2PCoordinator : IDisposable
                             : (!string.IsNullOrWhiteSpace(challenge.ControllerUserName)
                                 ? challenge.ControllerUserName
                                 : _account.GetEffectiveLocalDeviceName()));
-                    string displayHeader = Tr("Session_WhoControllingWhomFmt", "{0} is controlling {1}", controllerWho,
-                        hostWhom);
+                    string displayHeader = viewer
+                        ? $"{Tr("Peer_ViewOnlyAction", "View only")} · {hostWhom}"
+                        : Tr("Session_WhoControllingWhomFmt", "{0} is controlling {1}", controllerWho, hostWhom);
                     if (!string.IsNullOrWhiteSpace(_signaling.ResolvedServerIp))
                     {
                         sigIp = _signaling.ResolvedServerIp;
@@ -2032,8 +2069,11 @@ public sealed partial class P2PCoordinator : IDisposable
                         SignalingServerHost = sigHost,
                         SignalingServerIp = sigIp,
                         InitialConfig = clientCfg,
+                        ViewOnly = viewer,
                         KcpEnabled = effectiveKcp,
                         Encrypted = clientEncrypt,
+                        LockPinOwner = !viewer && !string.IsNullOrWhiteSpace(challenge.SameAccountAuthSecret)
+                            ? pinOwner : null,
                     };
 
                     lock (_clientLock)
@@ -2084,6 +2124,9 @@ public sealed partial class P2PCoordinator : IDisposable
 
                     return (true, Tr("Conn_SessionEnded", "Session ended"));
                 }
+
+                // The legacy SDL window always forwards input.
+                if (viewer) return (false, Tr("Session_ViewOnlyUnavailable", "Unable to start a view-only session."));
 
                 // Kept as locals (not fields) so concurrent sessions each own their native
                 // callbacks; a shared field would drop the delegate of the session started first
@@ -2186,6 +2229,7 @@ public sealed partial class P2PCoordinator : IDisposable
         finally
         {
             pendingCancellation.Dispose();
+            _signaling.ForgetLiveSession(sessionId);
             if (requestSent && !launchedSessionHandledEnd)
             {
                 ReportClientSessionFailure(sessionId, "Client connection failed before session established");
@@ -2213,7 +2257,7 @@ public sealed partial class P2PCoordinator : IDisposable
 
             if (noMoreClientSessions)
             {
-                _ = _signaling.UpdateStatusAsync(_settings.Settings.AllowRemoteControl, _settings.Identity.DeviceName);
+                _ = _signaling.UpdateStatusAsync(EffectiveAllowRemoteControl, _settings.Identity.DeviceName);
             }
 
             RemoteSessionStateChanged?.Invoke();

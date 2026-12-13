@@ -177,6 +177,10 @@ private final class VideoTexture: NSObject {
   }
 
   func presentGeometry(_ generation: Int64) -> (id: Int64, size: CGSize)? {
+    // A retry can follow a lost reply after the texture was already committed.
+    if pending == nil, presentationGeneration == generation, let displayedSize {
+      return (presentationId, displayedSize)
+    }
     guard let waiting = pending, waiting.geometry == generation else { return nil }
     if let displayedSize, displayedSize != waiting.size {
       let next = VideoPresentationTexture()
@@ -270,8 +274,9 @@ final class OsmiumNativePlugin: NSObject, FlutterPlugin {
   private static let remoteClipboardType = NSPasteboard.PasteboardType("com.osmium.clipboard.remote")
   private var pads: [GCController] = []
   private var lastStates: [Int: [String: Int]] = [:]
-  private var swapFaceButtons = false
-  private var backgroundGamepad = false
+  // The main engine configures all session windows. Keep controller state per window.
+  private static var swapFaceButtons = false
+  private static var backgroundGamepad = false
   private var hostAttention = 0
   private var hostNotification: UUID?
   private weak var windowRegistrar: FlutterPluginRegistrar?
@@ -514,26 +519,22 @@ final class OsmiumNativePlugin: NSObject, FlutterPlugin {
         }
       } else if includeFormats, let item = board.pasteboardItems?.first {
         let limit = min(args["maxBytes"] as? Int ?? NativeClipboardFormat.maxBytes, NativeClipboardFormat.maxBytes)
-        var remaining = limit
-        var formats: [String: FlutterStandardTypedData] = [:]
-        var order: [String] = []
-        for type in item.types {
-          guard let name = NativeClipboardFormat.name(for: type.rawValue), formats[name] == nil else { continue }
-          guard let data = item.data(forType: type) else {
-            result(["revision": revision, "retry": true]); return
+        let copy = NativeClipboardFormat.Snapshot(item.types.map(\.rawValue), limit: limit)
+        Task { @MainActor in
+          let retry = ["revision": revision, "retry": true] as [String: Any]
+          for type in copy.types where copy.shouldRead(type) {
+            guard board.changeCount == revision, let data = item.data(forType: .init(type.identifier)) else {
+              result(retry); return
+            }
+            let accepted = type.isTIFF
+                ? await Task.detached { copy.append(type, data) }.value
+                : copy.append(type, data)
+            guard board.changeCount == revision else { result(retry); return }
+            guard accepted else { result(["revision": revision, "tooLarge": true]); return }
           }
-          guard NativeClipboardFormat.canPublish(data, as: type.rawValue), !data.isEmpty else { continue }
-          guard data.count <= remaining, order.count < NativeClipboardFormat.maxCount else {
-            result(["revision": revision, "tooLarge": true]); return
-          }
-          remaining -= data.count
-          formats[name] = FlutterStandardTypedData(bytes: data)
-          order.append(name)
+          result(board.changeCount == revision ? copy.result(revision: revision) ?? snapshot : retry)
         }
-        if !formats.isEmpty {
-          snapshot["formats"] = formats
-          snapshot["formatOrder"] = order
-        }
+        return
       }
       if snapshot.count == 1 && includeFiles && board.availableType(from: [.fileURL]) != nil {
         snapshot["retry"] = true
@@ -664,7 +665,13 @@ final class OsmiumNativePlugin: NSObject, FlutterPlugin {
         if a.y != b.y { return a.y < b.y }
         return lhs.0 < rhs.0
       }
-      result(displays.map { $0.1 })
+      let keys = OsmiumDisplayKeys(displays.map { NSNumber(value: $0.0) })
+      result(displays.indices.map { i -> [String: Any] in
+        let (id, label) = displays[i]
+        let uuid = CGDisplayCreateUUIDFromDisplayID(id)?.takeRetainedValue()
+        let legacy = uuid.map { CFUUIDCreateString(nil, $0) as String } ?? ""
+        return ["label": label, "displayKey": keys[i], "displayUUID": legacy, "displayID": Int(id)]
+      })
     case "hostPermissionStatus":
       result([
         "screen": hasHostScreenAccess(request: false),
@@ -703,14 +710,22 @@ final class OsmiumNativePlugin: NSObject, FlutterPlugin {
     case "hostPermissions":
       guard #available(macOS 12.3, *) else { result("unsupported"); return }
       let request = args["request"] as? Bool ?? false
+      let input = args["input"] as? Bool ?? true
       if !hasHostScreenAccess(request: request) {
         result("screen")
-      } else if !hasHostInputAccess(request: request) {
+      } else if input && !hasHostInputAccess(request: request) {
         result("input")
       } else { result("ready") }
     case "requestMicrophonePermission":
       AVCaptureDevice.requestAccess(for: .audio) { granted in DispatchQueue.main.async { result(granted) } }
-    case "getAppVersion": result(Bundle.main.object(forInfoDictionaryKey: "CFBundleShortVersionString"))
+    case "getAppVersion":
+      let version = Bundle.main.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String
+      if let version, let raw = Bundle.main.object(forInfoDictionaryKey: "CFBundleVersion") as? String,
+         let build = Int(raw), build > 0 {
+        result("\(version)+\(build)")
+      } else {
+        result(version)
+      }
     case "openExternalUrl":
       guard let text = args["url"] as? String, let url = URL(string: text),
             url.scheme == "https", url.host != nil, url.user == nil else { result(false); return }
@@ -735,9 +750,9 @@ final class OsmiumNativePlugin: NSObject, FlutterPlugin {
         (legacy.map { NSWorkspace.shared.open($0) } ?? false)
       result(opened)
     case "configureGamepad":
-      swapFaceButtons = args["swapFaceButtons"] as? Bool ?? false
-      backgroundGamepad = args["background"] as? Bool ?? false
-      GCController.shouldMonitorBackgroundEvents = backgroundGamepad
+      Self.swapFaceButtons = args["swapFaceButtons"] as? Bool ?? false
+      Self.backgroundGamepad = args["background"] as? Bool ?? false
+      GCController.shouldMonitorBackgroundEvents = Self.backgroundGamepad
       result(nil)
     default: result(FlutterMethodNotImplemented)
     }
@@ -1041,10 +1056,11 @@ final class OsmiumNativePlugin: NSObject, FlutterPlugin {
 
   private func pollGamepads() {
     syncControllers()
+    let swapFaceButtons = Self.swapFaceButtons
     // Also preserve the background-gamepad option for the most recent key window.
     let acceptsGamepad = NSApp.isActive
       ? window?.isKeyWindow == true
-      : backgroundGamepad && Self.lastKeyWindow === window
+      : Self.backgroundGamepad && Self.lastKeyWindow === window
     let count = acceptsGamepad ? pads.count : 0
     for i in Array(lastStates.keys) where i >= count {
       lastStates.removeValue(forKey: i)

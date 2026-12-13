@@ -16,11 +16,13 @@ import 'package:osmium_mobile/core/theme/osmium_motion.dart';
 import 'package:osmium_mobile/core/theme/osmium_theme.dart';
 import 'package:osmium_mobile/services/permissions/file_permission_service.dart';
 import 'package:osmium_mobile/services/session/aux_channel.dart';
+import 'package:osmium_mobile/services/session/lock_pin.dart';
 import 'package:osmium_mobile/services/session/remote_session_controller.dart';
 import 'package:osmium_mobile/ui/session/widgets/session_panel_widgets.dart';
 import 'package:osmium_mobile/ui/session/widgets/session_signals.dart';
 import 'package:osmium_mobile/ui/session/widgets/virtual_keyboard_overlay.dart';
 import 'package:osmium_mobile/ui/shared/osmium_ui_kit.dart';
+import 'package:osmium_mobile/ui/shared/miuix_dialogs.dart';
 
 /// Docked dark charcoal session control drawer flush beside [SessionRail].
 /// Supports two in-panel pages:
@@ -180,10 +182,11 @@ class _ControlPanelSheetState extends State<ControlPanelSheet>
   }
 
   Future<void> _pickAndSendFile() async {
+    if (!widget.controller.canSendFiles) return;
     await FilePermissionService.ensureFilePickerAccess(
       platformBridge: widget.controller.platformBridge,
     );
-    if (!mounted) return;
+    if (!mounted || !widget.controller.canSendFiles) return;
     FilePickerResult? result;
     try {
       result = await FilePicker.platform.pickFiles();
@@ -358,21 +361,23 @@ class _ControlPanelSheetState extends State<ControlPanelSheet>
         crossAxisAlignment: CrossAxisAlignment.stretch,
         children: [
           _buildQuickTilesRow(),
-          if (_volumeOpen) ...[
+          if (_volumeOpen && widget.controller.audioAvailable) ...[
             const SizedBox(height: 10),
             _buildVolumeGroup(),
           ],
-          SessionSectionTitle(context.l10n.controls),
-          SessionGroupButton(
-            icon: Icons.keyboard_alt_outlined,
-            label: context.l10n.floatingKeyboard,
-            onTap: () =>
-                widget.onOpenKeyboard(KeyboardOverlayMode.floatingIme),
-          ),
-          const SizedBox(height: 12),
-          _buildKeyMappingCard(isZh),
-          const SizedBox(height: 12),
-          _buildControlModeCard(isZh),
+          if (!widget.controller.viewOnlyLocked) ...[
+            SessionSectionTitle(context.l10n.controls),
+            SessionGroupButton(
+              icon: Icons.keyboard_alt_outlined,
+              label: context.l10n.floatingKeyboard,
+              onTap: () =>
+                  widget.onOpenKeyboard(KeyboardOverlayMode.floatingIme),
+            ),
+            const SizedBox(height: 12),
+            _buildKeyMappingCard(isZh),
+            const SizedBox(height: 12),
+            _buildControlModeCard(isZh),
+          ],
           SessionSectionTitle(context.l10n.display),
           _buildDisplayGroup(),
         ],
@@ -488,8 +493,10 @@ class _ControlPanelSheetState extends State<ControlPanelSheet>
               : Icons.volume_up_rounded,
           label: context.l10n.sound,
           active: !ctrl.audioMuted,
-          onTap: ctrl.toggleMute,
-          onLongPress: () => setState(() => _volumeOpen = !_volumeOpen),
+          onTap: ctrl.audioAvailable ? ctrl.toggleMute : null,
+          onLongPress: ctrl.audioAvailable
+              ? () => setState(() => _volumeOpen = !_volumeOpen)
+              : null,
         ),
       ),
       SizedBox(
@@ -644,6 +651,91 @@ class _ControlPanelSheetState extends State<ControlPanelSheet>
     );
   }
 
+  Widget _inputBackendSelector(RemoteSessionController ctrl) {
+    return ValueListenableBuilder<HostSessionStatusDto>(
+      valueListenable: widget.signals.hostStatus,
+      builder: (context, host, _) {
+        final input = host.inputBackend;
+        if (input == null || host.extendedDisplay) return const SizedBox.shrink();
+        final text = context.l10n;
+        final showMaestro =
+            ctrl.supportsHidMaestro && input.hidMaestroAvailable != null;
+        String label(RemoteInputBackend mode) => switch (mode) {
+          RemoteInputBackend.user => text.inputSystem,
+          RemoteInputBackend.usbIp => text.inputDriver,
+          RemoteInputBackend.hidMaestro => text.inputHidMaestro,
+        };
+        final restriction = switch (input) {
+          _ when !input.allowed => text.inputDriverNotAllowed,
+          _ when input.restricted => text.inputDriverRestricted,
+          _ => null,
+        };
+        final hint = restriction ?? switch (input.status) {
+          1 => text.inputDriverPreparing,
+          2 when input.failedBackend == RemoteInputBackend.hidMaestro.wireValue =>
+            text.inputHidMaestroFallback,
+          3 => text.inputDriverUnavailable,
+          _ when !input.installed && input.hidMaestroAvailable != true =>
+            text.inputDriverMissing,
+          _ => null,
+        };
+        return Column(
+          crossAxisAlignment: CrossAxisAlignment.stretch,
+          children: [
+            _LabeledRow(
+              label: text.inputBackend,
+              labelWidth: 88,
+              child: MobileOptionDropdown<RemoteInputBackend>(
+                options: [
+                  RemoteInputBackend.user,
+                  if (showMaestro) RemoteInputBackend.hidMaestro,
+                  RemoteInputBackend.usbIp,
+                ],
+                value: input.selected,
+                labelFor: label,
+                darkPopup: true,
+                anchorBuilder: (open) => SessionGroupButton(
+                  icon: Icons.expand_more_rounded,
+                  label: label(input.selected),
+                  onTap: open,
+                ),
+                onSelected: (backend) {
+                  if (backend != RemoteInputBackend.user && restriction != null) {
+                    ctrl.showToast(restriction);
+                    return;
+                  }
+                  if (backend == RemoteInputBackend.hidMaestro &&
+                      input.hidMaestroAvailable != true) {
+                    ctrl.showToast(text.inputHidMaestroDisabled);
+                    return;
+                  }
+                  if (backend == RemoteInputBackend.usbIp && !input.installed) {
+                    ctrl.showToast(text.inputDriverMissing);
+                    return;
+                  }
+                  ctrl.selectInputBackend(backend);
+                },
+              ),
+            ),
+            if (hint != null)
+              Padding(
+                padding: const EdgeInsets.only(bottom: 8),
+                child: Text(
+                  hint,
+                  style: TextStyle(
+                    fontFamily: OsmiumTheme.fontFamily,
+                    fontSize: 12,
+                    color: Colors.white.withValues(alpha: 0.78),
+                  ),
+                ),
+              ),
+            _panelDivider(),
+          ],
+        );
+      },
+    );
+  }
+
   /// Split-tab Control Mode card matching Image 8 ("屏幕触控" | "鼠标指针").
   Widget _buildControlModeCard(bool isZh) {
     final s = widget.settings;
@@ -700,6 +792,7 @@ class _ControlPanelSheetState extends State<ControlPanelSheet>
             child: Column(
               crossAxisAlignment: CrossAxisAlignment.stretch,
               children: [
+                if (ctrl.supportsInputBackendSelection) _inputBackendSelector(ctrl),
                 if (isDirect) ...[
                   SessionToggleRow(
                     label: context.l10n.pinchToZoom,
@@ -877,6 +970,7 @@ class _ControlPanelSheetState extends State<ControlPanelSheet>
     final s = widget.settings;
     final ctrl = widget.controller;
     final displays = ctrl.hostStatus.displays;
+    final extendedDisplay = widget.onChangeExtendedDisplayResolution != null;
     final applyVideo = widget.onSettingsChanged;
 
     return SessionGroup(
@@ -943,23 +1037,21 @@ class _ControlPanelSheetState extends State<ControlPanelSheet>
                 label: Text(context.l10n.extDisplayRotate),
               ),
             ),
-        ]
-        else ...[
-          _streamDisplayRow(
-            label: context.l10n.streamResolution,
-            options: s.streamResolutionOptions,
-            fixedLabel: streamResolutionLabel,
-            onSelect: (option) =>
-                applyVideo(widget.settings.withStreamResolution(option)),
-          ),
-          _streamDisplayRow(
-            label: context.l10n.frameRate,
-            options: s.streamFrameRateOptions,
-            fixedLabel: streamFrameRateLabel,
-            onSelect: (option) =>
-                applyVideo(widget.settings.withStreamFrameRate(option)),
-          ),
         ],
+        _streamDisplayRow(
+          label: context.l10n.streamResolution,
+          options: s.streamResolutionOptions(extendedDisplay: extendedDisplay),
+          fixedLabel: streamResolutionLabel,
+          onSelect: (option) =>
+              applyVideo(widget.settings.withStreamResolution(option)),
+        ),
+        _streamDisplayRow(
+          label: context.l10n.frameRate,
+          options: s.streamFrameRateOptions(extendedDisplay: extendedDisplay),
+          fixedLabel: streamFrameRateLabel,
+          onSelect: (option) =>
+              applyVideo(widget.settings.withStreamFrameRate(option)),
+        ),
         _panelDivider(),
         SessionToggleRow(
           label: context.l10n.autoBitrate,
@@ -1073,6 +1165,46 @@ class _ControlPanelSheetState extends State<ControlPanelSheet>
     );
   }
 
+  Future<void> _configureLockPin() async {
+    final ctrl = widget.controller;
+    final store = ctrl.lockPinStore;
+    if (store == null || !ctrl.canConfigureLockPin) return;
+    ctrl.cancelLockPin();
+    final l10n = context.l10n;
+    try {
+      final saved = await store.hasPin();
+      final paused = saved && await store.isPaused();
+      if (!mounted || !ctrl.canConfigureLockPin) return;
+      final result = await showMiuixInputDialog(
+        context: context,
+        title: l10n.lockPin,
+        summary: paused
+            ? l10n.lockPinPaused
+            : saved
+            ? l10n.lockPinEnabled
+            : l10n.lockPinHint,
+        initialValue: '',
+        obscureText: true,
+        keyboardType: TextInputType.number,
+        confirmLabel: l10n.lockPinSave,
+        extraActionLabel: saved ? l10n.actionDelete : null,
+        hintText: l10n.lockPinDigits,
+        validator: (pin) => LockPinStore.valid(pin) ? null : l10n.lockPinDigits,
+      );
+      if (result == null || !mounted || !ctrl.canConfigureLockPin) return;
+      if (result.isEmpty) {
+        await store.remove();
+      } else {
+        await store.save(result);
+      }
+      if (mounted && store.current) {
+        ctrl.showToast(result.isEmpty ? l10n.lockPinRemoved : l10n.lockPinSaved);
+      }
+    } catch (_) {
+      if (mounted) ctrl.showToast(l10n.lockPinStorageError);
+    }
+  }
+
   /// "更多" sub-panel matching Image 7: `<` back + centered "更多" header +
   /// stacked charcoal rounded action cards.
   Widget _buildMorePage(bool isLandscape, EdgeInsets pad) {
@@ -1093,11 +1225,12 @@ class _ControlPanelSheetState extends State<ControlPanelSheet>
         crossAxisAlignment: CrossAxisAlignment.stretch,
         children: [
           // Card 1: File Transfer (Image 7)
-          _MoreActionCard(
-            icon: Icons.drive_file_move_outlined,
-            title: isZh ? '文件传输' : context.l10n.sendFile,
-            onTap: _pickAndSendFile,
-          ),
+          if (ctrl.canSendFiles)
+            _MoreActionCard(
+              icon: Icons.drive_file_move_outlined,
+              title: isZh ? '文件传输' : context.l10n.sendFile,
+              onTap: _pickAndSendFile,
+            ),
           ValueListenableBuilder<AuxTransferProgressEvent?>(
             valueListenable: widget.signals.transfer,
             builder: (_, progress, _) {
@@ -1185,34 +1318,42 @@ class _ControlPanelSheetState extends State<ControlPanelSheet>
               ),
             ),
 
-          // Card 4: Port Mapping (Image 7 card slot)
-          _MoreActionCard(
-            icon: Icons.alt_route_rounded,
-            title: context.l10n.portMapping,
-            onTap: _openPortMapping,
-          ),
-          const SizedBox(height: 10),
-
-          // Card 5: Send Clipboard
-          _MoreActionCard(
-            icon: Icons.content_paste_go_rounded,
-            title: context.l10n.sendClipboard,
-            onTap: () {
-              ctrl.pushLocalClipboard();
-              widget.onClose();
-            },
-          ),
-          const SizedBox(height: 10),
+          if (!ctrl.viewOnlyLocked) ...[
+            // Card 4: Port Mapping (Image 7 card slot)
+            _MoreActionCard(
+              icon: Icons.alt_route_rounded,
+              title: context.l10n.portMapping,
+              onTap: _openPortMapping,
+            ),
+            const SizedBox(height: 10),
+          ],
+          if (!ctrl.viewOnly) ...[
+            // Card 5: Send Clipboard
+            _MoreActionCard(
+              icon: Icons.content_paste_go_rounded,
+              title: context.l10n.sendClipboard,
+              onTap: () {
+                ctrl.pushLocalClipboard();
+                widget.onClose();
+              },
+            ),
+            const SizedBox(height: 10),
+          ],
 
           // Card 6: Audio passthrough toggles
-          SessionGroup(
+          if (!ctrl.viewOnlyLocked) SessionGroup(
             children: [
-              SessionToggleRow(
-                label: context.l10n.microphone,
-                value: ctrl.micEnabled,
-                onChanged: (_) => ctrl.toggleMicPassthrough(),
-              ),
-              _panelDivider(),
+              if (ctrl.canUseMic) ...[
+                SessionToggleRow(
+                  label: context.l10n.microphone,
+                  subtitle: ctrl.hostStatus.micMode == HostMicMode.virtualInput
+                      ? null
+                      : context.l10n.micPlaybackHint,
+                  value: ctrl.micEnabled,
+                  onChanged: (_) => ctrl.toggleMicPassthrough(),
+                ),
+                _panelDivider(),
+              ],
               SessionToggleRow(
                 label: context.l10n.virtualAudioDevice,
                 value: ctrl.virtualSpeaker,
@@ -1235,9 +1376,17 @@ class _ControlPanelSheetState extends State<ControlPanelSheet>
           const SizedBox(height: 10),
 
           // Card 7: System actions
-          SessionGroup(
+          if (!ctrl.viewOnlyLocked) SessionGroup(
             padding: const EdgeInsets.all(10),
             children: [
+              if (ctrl.canConfigureLockPin) ...[
+                SessionGroupButton(
+                  icon: Icons.pin_outlined,
+                  label: context.l10n.lockPin,
+                  onTap: _configureLockPin,
+                ),
+                const SizedBox(height: 8),
+              ],
               Row(
                 children: [
                   Expanded(

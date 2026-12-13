@@ -6,6 +6,7 @@ import 'package:osmium_mobile/core/models/account_models.dart';
 import 'package:osmium_mobile/core/models/layout_exchange.dart';
 import 'package:osmium_mobile/core/models/touch_key_layout.dart';
 import 'package:osmium_mobile/core/theme/osmium_theme.dart';
+import 'package:osmium_mobile/ui/shared/app_background.dart';
 import 'package:osmium_mobile/services/account/account_service.dart';
 import 'package:osmium_mobile/ui/layouts/layout_submission_form.dart';
 import 'package:osmium_mobile/ui/shared/home_widgets.dart';
@@ -185,6 +186,8 @@ class _LayoutDetailsPageState extends State<LayoutDetailsPage> {
         1 => l10n.mouseLeft,
         2 => l10n.mouseMiddle,
         3 => l10n.mouseRight,
+        4 => l10n.mouseX1,
+        5 => l10n.mouseX2,
         _ => button.label,
       },
       TouchButtonAction.joystick =>
@@ -243,7 +246,7 @@ class _LayoutDetailsPageState extends State<LayoutDetailsPage> {
     );
     return PopScope(
       canPop: !_busy,
-      child: Scaffold(
+      child: AppBackgroundScaffold(
         backgroundColor: OsmiumColors.pageBg(isDark),
         body: Column(
           children: [

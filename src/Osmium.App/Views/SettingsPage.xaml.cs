@@ -22,8 +22,16 @@ public sealed partial class SettingsPage : Page
     private const int DevicesTabIndex = 6;
     private const int SponsorTabIndex = 8;
 
-    private static bool IsHostLockedTab(int index)
-        => index is CaptureSecurityTabIndex or RemotePowerTabIndex;
+    internal static bool CanEditHostVideo => !App.Engine.Coordinator.IsHostSettingsLocked ||
+        (App.Engine.SettingsService.Settings.AllowCaptureSettingsWhileControlled &&
+         !App.Engine.SettingsService.Settings.HostLockWindowDuringRemote);
+
+    private static bool IsHostLockedTab(int index) => index switch
+    {
+        CaptureSecurityTabIndex => !CanEditHostVideo,
+        RemotePowerTabIndex => App.Engine.Coordinator.IsHostSettingsLocked,
+        _ => false
+    };
 
     private bool _loading = true;
     private bool _suppressNavSelection = false;
@@ -33,6 +41,7 @@ public sealed partial class SettingsPage : Page
     public SettingsPage()
     {
         InitializeComponent();
+        AccentPicker.ColorCommitted += AccentPicker_ColorCommitted;
         SponsorQrImage.Source = QrCodeBitmap.Create(SponsorLink.NavigateUri.AbsoluteUri, targetPixels: 224);
         Loaded += SettingsPage_Loaded;
         Unloaded += SettingsPage_Unloaded;
@@ -54,6 +63,7 @@ public sealed partial class SettingsPage : Page
             });
         }
 
+        App.Engine.Coordinator.HostSettingsLockChanged += () => DispatcherQueue.TryEnqueue(ApplyHostSecurityLockState);
         App.Engine.Coordinator.HostSessionStarted += _ => DispatcherQueue.TryEnqueue(ApplyHostSecurityLockState);
         App.Engine.Coordinator.HostSessionEnded += _ => DispatcherQueue.TryEnqueue(ApplyHostSecurityLockState);
     }
@@ -79,7 +89,7 @@ public sealed partial class SettingsPage : Page
             int idx = GetTabIndex(initialTab);
             if (idx >= 0)
             {
-                if (IsHostLockedTab(idx) && App.Engine.Coordinator.IsHostStreaming) idx = 0;
+                if (IsHostLockedTab(idx)) idx = 0;
                 _currentTabIndex = idx;
             }
         }
@@ -87,6 +97,11 @@ public sealed partial class SettingsPage : Page
 
     private void SettingsPage_Loaded(object sender, RoutedEventArgs e)
     {
+        if (App.MainWindowInstance is { } window)
+        {
+            window.BackgroundChanged -= RefreshBackgroundSettings;
+            window.BackgroundChanged += RefreshBackgroundSettings;
+        }
         App.Engine.AccountService.SessionChanged -= OnAccountSessionChanged;
         App.Engine.AccountService.SessionChanged += OnAccountSessionChanged;
         App.Engine.AccountService.SameAccountDevicesChanged -= OnSameAccountDevicesChanged;
@@ -97,7 +112,7 @@ public sealed partial class SettingsPage : Page
         _loading = true;
         ApplyLocalization();
         LoadValues();
-        if (IsHostLockedTab(_currentTabIndex) && App.Engine.Coordinator.IsHostStreaming)
+        if (IsHostLockedTab(_currentTabIndex))
         {
             _currentTabIndex = 0;
         }
@@ -121,6 +136,8 @@ public sealed partial class SettingsPage : Page
 
     private void SettingsPage_Unloaded(object sender, RoutedEventArgs e)
     {
+        if (App.MainWindowInstance is { } window)
+            window.BackgroundChanged -= RefreshBackgroundSettings;
         App.Engine.AccountService.SessionChanged -= OnAccountSessionChanged;
         App.Engine.AccountService.SameAccountDevicesChanged -= OnSameAccountDevicesChanged;
         SystemServiceHelper.StatusChanged -= OnSystemServiceStatusChanged;
@@ -129,15 +146,21 @@ public sealed partial class SettingsPage : Page
     private void ApplyHostSecurityLockState()
     {
         if (NavTabCaptureSecurity == null) return;
-        bool locked = App.Engine.Coordinator.IsHostStreaming;
+        bool locked = App.Engine.Coordinator.IsHostSettingsLocked;
 
-        NavTabCaptureSecurity.IsEnabled = !locked;
+        AllowCaptureSettingsSwitch.IsEnabled = !locked;
+        NavTabCaptureSecurity.IsEnabled = CanEditHostVideo;
+        HostVideoNotice.Visibility = locked ? Visibility.Visible : Visibility.Collapsed;
+        var securityVisibility = locked ? Visibility.Collapsed : Visibility.Visible;
+        SecHostSecurityTitle.Visibility = HostSecuritySettings.Visibility = securityVisibility;
+        SecHostPermissionsTitle.Visibility = HostPermissionsSettings.Visibility = securityVisibility;
+        SecHostAlertsTitle.Visibility = HostAlertsSettings.Visibility = securityVisibility;
         if (NavTabRemotePower != null)
         {
             NavTabRemotePower.IsEnabled = !locked;
         }
 
-        if (locked && IsHostLockedTab(_currentTabIndex))
+        if (IsHostLockedTab(_currentTabIndex))
         {
             ApplyTabSelectionImmediate(0);
         }
@@ -153,15 +176,20 @@ public sealed partial class SettingsPage : Page
         UseFixedCodeSwitch.IsEnabled = !locked;
         FixedCodeBox.IsEnabled = !locked && UseFixedCodeSwitch.IsOn;
         FixedCodeBox.AllowReveal = !locked;
-        HostFixedFrameRateSwitch.IsEnabled = !locked;
+        HostDisplayCombo.IsEnabled = !locked;
+        HostFixedFrameRateSwitch.IsEnabled = CanEditHostVideo;
         HostDisplayBehaviorCombo.IsEnabled = !locked && WindowsCompatibility.SupportsVirtualDisplay;
         HostCaptureAudioSwitch.IsEnabled = !locked;
         HostAllowInputSwitch.IsEnabled = !locked;
         HostCaptureCursorSwitch.IsEnabled = !locked;
         HostWakeDisplayOnConnectSwitch.IsEnabled = !locked;
         HostDisableEnergySaverSwitch.IsEnabled = !locked;
+        HostAllowPrivacyScreenSwitch.IsEnabled = !locked && HostAllowInputSwitch.IsOn &&
+                                                 WindowsCompatibility.SupportsPrivacyScreen;
+        RefreshPrivacyWallpaperButtons();
         HostAllowDriverMgmtSwitch.IsEnabled = !locked;
         HostAllowVirtualKeyboardSwitch.IsEnabled = !locked && HostAllowInputSwitch.IsOn;
+        RefreshHidMaestroSetting();
         HostRequireDriverConfirmSwitch.IsEnabled = !locked && HostAllowDriverMgmtSwitch.IsOn;
         HostAllowFileTransferSwitch.IsEnabled = !locked;
         HostAllowQuickLaunchSwitch.IsEnabled = !locked;
@@ -214,7 +242,7 @@ public sealed partial class SettingsPage : Page
     {
         int targetIndex = GetTabIndex(tabKey);
         if (targetIndex < 0) return;
-        if (IsHostLockedTab(targetIndex) && App.Engine.Coordinator.IsHostStreaming) return;
+        if (IsHostLockedTab(targetIndex)) return;
 
         var navItem = GetNavItem(targetIndex);
         if (!Equals(SettingsNavView.SelectedItem, navItem))
@@ -233,7 +261,7 @@ public sealed partial class SettingsPage : Page
         if (args.SelectedItem is NavigationViewItem item && item.Tag is string tag)
         {
             int targetIndex = GetTabIndex(tag);
-            if (IsHostLockedTab(targetIndex) && App.Engine.Coordinator.IsHostStreaming)
+            if (IsHostLockedTab(targetIndex))
             {
                 _suppressNavSelection = true;
                 SettingsNavView.SelectedItem = GetNavItem(IsHostLockedTab(_currentTabIndex) ? 0 : _currentTabIndex);
@@ -266,7 +294,7 @@ public sealed partial class SettingsPage : Page
 
     private void SwitchSettingsTab(int targetIndex)
     {
-        if (IsHostLockedTab(targetIndex) && App.Engine.Coordinator.IsHostStreaming) return;
+        if (IsHostLockedTab(targetIndex)) return;
         int previousIndex = _currentTabIndex;
         if (targetIndex == previousIndex) return;
 
@@ -421,6 +449,7 @@ public sealed partial class SettingsPage : Page
         var s = App.Engine.SettingsService.Settings;
         var id = App.Engine.SettingsService.Identity;
 
+        App.Engine.RefreshDisplays();
         HostDisplayCombo.Items.Clear();
         var friendlyDisplays = DisplayHelper.GetFriendlyMonitorNamesByGdiDevice();
         foreach (var d in App.Engine.Displays)
@@ -438,10 +467,11 @@ public sealed partial class SettingsPage : Page
                 { Content = LocalizationService.GetString("Host_DefaultDisplay"), Tag = 0 });
         }
 
-        SelectByTag(HostDisplayCombo, s.HostDisplayIndex.ToString());
+        SelectByTag(HostDisplayCombo, P2PCoordinator.PreferredHostDisplay(s, App.Engine.Displays).ToString());
         HostDisplayBehaviorCombo.SelectedIndex = Enum.IsDefined(s.HostDisplayBehavior)
             ? (int)s.HostDisplayBehavior
             : (int)HostDisplayBehavior.Unchanged;
+        UpdateHostDisplayBehaviorDescription();
 
         SelectByTag(HostMaxResCombo, $"{s.HostMaxWidth}x{s.HostMaxHeight}");
         HostLimitVideoRatesSwitch.IsOn = s.HostLimitVideoRates;
@@ -458,7 +488,7 @@ public sealed partial class SettingsPage : Page
         SelectByTag(CodePolicyCombo, ((int)id.RefreshPolicy).ToString());
         UseFixedCodeSwitch.IsOn = id.UseFixedAccessCode;
         FixedCodeBox.Password = id.FixedAccessCode;
-        bool locked = App.Engine.Coordinator.IsHostStreaming;
+        bool locked = App.Engine.Coordinator.IsHostSettingsLocked;
         FixedCodeBox.IsEnabled = !locked && id.UseFixedAccessCode;
         FixedCodeBox.AllowReveal = !locked;
 
@@ -477,10 +507,12 @@ public sealed partial class SettingsPage : Page
         HostAllowDriverMgmtSwitch.IsOn = s.HostAllowRemoteDriverMgmt;
         HostAllowVirtualKeyboardSwitch.IsOn = s.HostAllowVirtualKeyboard;
         HostAllowVirtualKeyboardSwitch.IsEnabled = !locked && s.HostAllowInputControl;
+        _hidMaestroInstalled = null;
+        RefreshHidMaestroSetting();
         HostRequireDriverConfirmSwitch.IsOn = s.HostRequireDriverConfirm;
         HostRequireDriverConfirmSwitch.IsEnabled = !locked && s.HostAllowRemoteDriverMgmt;
         HostAllowFileTransferSwitch.IsOn = s.HostAllowFileTransfer;
-        AllowStandaloneFileTransferSwitch.IsOn = s.StandaloneFileTransferEnabled;
+        AllowStandaloneFileTransferSwitch.IsOn = s.AllowStandaloneFiles;
         HostAllowQuickLaunchSwitch.IsOn = s.HostAllowQuickLaunch;
         HostAllowRemotePowerSwitch.IsOn = s.HostAllowRemotePower;
         HostNotifyOnConnectSwitch.IsOn = s.HostNotifyOnConnect;
@@ -504,7 +536,7 @@ public sealed partial class SettingsPage : Page
         EnableEncryptionSwitch.IsOn = s.EnableEncryption;
 
         PopulateResolutionCombo(s.TargetWidth, s.TargetHeight);
-        if (s.Fps is not (OsmiumSettings.FollowHostFps or OsmiumSettings.LocalDisplayFps))
+        if (s.Fps != OsmiumSettings.FollowHostFps)
             s.Fps = OsmiumSettings.ResolveStreamFps(s.Fps);
         PopulateFpsCombo(s.Fps);
 
@@ -589,6 +621,7 @@ public sealed partial class SettingsPage : Page
 
         RowLanguage.Title = LocalizationService.GetString("Set_Language");
         RowTheme.Title = LocalizationService.GetString("Set_Theme");
+        LocalizeBackgroundSettings();
         RowUiDisplayMode.Title = LocalizationService.GetString("Set_UiMode");
         RowKeepAwake.Title = LocalizationService.GetString("Set_KeepAwake");
         RowKeepAwake.Description = LocalizationService.GetString("Set_KeepAwakeDesc");
@@ -639,6 +672,7 @@ public sealed partial class SettingsPage : Page
             ("Set_UiWindowed", "0"), ("Set_UiMaximized", "1"), ("Set_UiFullscreen", "2"));
 
         SecHostVideoTitle.Text = LocalizationService.GetString("Host_SecVideo");
+        HostVideoNotice.Text = LocalizationService.GetString("Host_VideoNextConnection");
         SecHostSecurityTitle.Text = LocalizationService.GetString("Host_SecSecurity");
         SecHostPermissionsTitle.Text = LocalizationService.GetString("Host_SecPermissions");
 
@@ -649,10 +683,12 @@ public sealed partial class SettingsPage : Page
         HostDisplayBehaviorCombo.Items.Add(LocalizationService.GetString("Host_DisplayBehaviorExtend"));
         HostDisplayBehaviorCombo.Items.Add(LocalizationService.GetString("Host_DisplayBehaviorPrimary"));
         HostDisplayBehaviorCombo.Items.Add(LocalizationService.GetString("Host_DisplayBehaviorOnly"));
+        HostDisplayBehaviorCombo.Items.Add(LocalizationService.GetString("Host_DisplayBehaviorMirrored"));
         var displayBehavior = App.Engine.SettingsService.Settings.HostDisplayBehavior;
         HostDisplayBehaviorCombo.SelectedIndex = Enum.IsDefined(displayBehavior)
             ? (int)displayBehavior
             : (int)HostDisplayBehavior.Unchanged;
+        UpdateHostDisplayBehaviorDescription();
         RowHostMaxRes.Title = LocalizationService.GetString("Host_RowMaxRes");
         RowHostMaxRes.Description = LocalizationService.GetString("Host_RowMaxResDesc");
         RowHostLimitVideoRates.Title = LocalizationService.GetString("Host_LimitVideoRates");
@@ -697,11 +733,13 @@ public sealed partial class SettingsPage : Page
         RowHostAllowRemoteDriverMgmt.Description = LocalizationService.GetString("Host_RowAllowDriverMgmtDesc");
         RowHostAllowVirtualKeyboard.Title = LocalizationService.GetString("Host_RowAllowVirtualKeyboard");
         RowHostAllowVirtualKeyboard.Description = LocalizationService.GetString("Host_RowAllowVirtualKeyboardDesc");
+        RowHostHidMaestro.Title = LocalizationService.GetString("Host_HidMaestro");
+        RefreshHidMaestroSetting();
         RowHostRequireDriverConfirm.Title = LocalizationService.GetString("Host_RowRequireDriverConfirm");
         RowHostRequireDriverConfirm.Description = LocalizationService.GetString("Host_RowRequireDriverConfirmDesc");
         SecStandaloneFileTransferTitle.Text = LocalizationService.GetString("FileTransfer_Title");
         RowAllowStandaloneFileTransfer.Title = LocalizationService.GetString("Host_StandaloneFileTransfer");
-        RowAllowStandaloneFileTransfer.Description = LocalizationService.GetString("Host_StandaloneFileTransferDescription");
+        StandaloneFileTransferDescription.Text = LocalizationService.GetString("Host_StandaloneFileTransferDescription");
         RowHostAllowFileTransfer.Title = LocalizationService.GetString("Host_RowAllowFileTransfer");
         RowHostAllowFileTransfer.Description = LocalizationService.GetString("Host_RowAllowFileTransferDesc");
         RowHostAllowQuickLaunch.Title = LocalizationService.GetString("Host_RowAllowQuickLaunch");
@@ -880,47 +918,49 @@ public sealed partial class SettingsPage : Page
         _loading = prev;
     }
 
-    private void HostSettingChanged(object sender, SelectionChangedEventArgs e)
+    private void HostDisplayCombo_SelectionChanged(object sender, SelectionChangedEventArgs e)
     {
-        if (_loading || App.Engine.Coordinator.IsHostStreaming) return;
+        if (_loading || App.Engine.Coordinator.IsHostSettingsLocked ||
+            HostDisplayCombo.SelectedItem is not ComboBoxItem { Tag: int index }) return;
+        var display = App.Engine.Displays.FirstOrDefault(d => d.Index == index);
         var s = App.Engine.SettingsService.Settings;
-        var id = App.Engine.SettingsService.Identity;
+        s.HostDisplayIndex = display.IsPrimary != 0 ? -1 : index;
+        s.HostDisplayName = display.IsPrimary != 0 ? string.Empty : display.DeviceName;
+        App.Engine.SettingsService.SaveSettings();
+    }
 
-        if (HostDisplayCombo.SelectedItem is ComboBoxItem dispItem &&
-            int.TryParse(dispItem.Tag?.ToString(), out int dIdx))
-            s.HostDisplayIndex = dIdx;
+    private void CodePolicyCombo_SelectionChanged(object sender, SelectionChangedEventArgs e)
+    {
+        if (_loading || App.Engine.Coordinator.IsHostSettingsLocked ||
+            CodePolicyCombo.SelectedItem is not ComboBoxItem item || !int.TryParse(item.Tag?.ToString(), out int policy)) return;
+        App.Engine.SettingsService.Identity.RefreshPolicy = (AccessCodeRefreshPolicy)policy;
+        App.Engine.SettingsService.SaveIdentity();
+    }
 
-        if (HostMaxResCombo.SelectedItem is ComboBoxItem resItem && resItem.Tag?.ToString() is string resStr)
+    private void HostVideoSettingChanged(object sender, SelectionChangedEventArgs e)
+    {
+        if (_loading || !CanEditHostVideo || sender is not ComboBox { SelectedItem: ComboBoxItem item }) return;
+        var s = App.Engine.SettingsService.Settings;
+        string? tag = item.Tag?.ToString();
+        if (ReferenceEquals(sender, HostMaxResCombo))
         {
-            var parts = resStr.Split('x');
-            if (parts.Length == 2 && int.TryParse(parts[0], out int w) && int.TryParse(parts[1], out int h))
-            {
-                s.HostMaxWidth = w;
-                s.HostMaxHeight = h;
-            }
+            if (tag?.Split('x') is not [var width, var height] ||
+                !int.TryParse(width, out int w) || !int.TryParse(height, out int h)) return;
+            s.HostMaxWidth = w;
+            s.HostMaxHeight = h;
         }
-
-        if (HostMaxFpsCombo.SelectedItem is ComboBoxItem fpsItem && int.TryParse(fpsItem.Tag?.ToString(), out int fps))
-            s.HostMaxFps = fps;
-
-        if (HostCodecCombo.SelectedItem is ComboBoxItem codecItem &&
-            int.TryParse(codecItem.Tag?.ToString(), out int codec))
-            s.HostCodec = (VideoCodecPreference)codec;
-
-        if (HostEncoderModeCombo.SelectedItem is ComboBoxItem encItem &&
-            int.TryParse(encItem.Tag?.ToString(), out int enc))
-            s.HostEncoderMode = (HardwarePreference)enc;
-
-        if (CodePolicyCombo.SelectedItem is ComboBoxItem polItem && int.TryParse(polItem.Tag?.ToString(), out int pol))
-            id.RefreshPolicy = (AccessCodeRefreshPolicy)pol;
+        else if (!int.TryParse(tag, out int value)) return;
+        else if (ReferenceEquals(sender, HostMaxFpsCombo)) s.HostMaxFps = value;
+        else if (ReferenceEquals(sender, HostCodecCombo)) s.HostCodec = (VideoCodecPreference)value;
+        else if (ReferenceEquals(sender, HostEncoderModeCombo)) s.HostEncoderMode = (HardwarePreference)value;
+        else return;
 
         App.Engine.SettingsService.SaveSettings();
-        App.Engine.SettingsService.SaveIdentity();
     }
 
     private void HostLimitVideoRatesSwitch_Toggled(object sender, RoutedEventArgs e)
     {
-        if (_loading || App.Engine.Coordinator.IsHostStreaming) return;
+        if (_loading || !CanEditHostVideo) return;
         var settings = App.Engine.SettingsService;
         bool enabled = HostLimitVideoRatesSwitch.IsOn;
         settings.Settings.HostLimitVideoRates = enabled;
@@ -928,12 +968,17 @@ public sealed partial class SettingsPage : Page
         settings.SaveSettings();
     }
 
+    private void UpdateHostDisplayBehaviorDescription() =>
+        RowHostDisplayBehavior.Description = HostDisplayBehaviorCombo.SelectedIndex == (int)HostDisplayBehavior.Mirrored
+            ? LocalizationService.GetString("Host_DisplayBehaviorMirroredDesc") : string.Empty;
+
     private void HostDisplayBehaviorCombo_SelectionChanged(object sender, SelectionChangedEventArgs e)
     {
-        if (_loading || App.Engine.Coordinator.IsHostStreaming || HostDisplayBehaviorCombo.SelectedIndex < 0)
+        if (_loading || App.Engine.Coordinator.IsHostSettingsLocked || HostDisplayBehaviorCombo.SelectedIndex < 0)
             return;
         var settings = App.Engine.SettingsService;
         settings.Settings.HostDisplayBehavior = (HostDisplayBehavior)HostDisplayBehaviorCombo.SelectedIndex;
+        UpdateHostDisplayBehaviorDescription();
         settings.SaveSettings();
     }
 
@@ -941,14 +986,14 @@ public sealed partial class SettingsPage : Page
     {
         if (HostBitrateLabel == null) return;
         HostBitrateLabel.Text = LocalizationService.Format("Settings_HostBitrateFmt", e.NewValue / 1000.0);
-        if (_loading || App.Engine.Coordinator.IsHostStreaming) return;
+        if (_loading || !CanEditHostVideo) return;
         App.Engine.SettingsService.Settings.HostMaxBitrateKbps = (int)e.NewValue;
         App.Engine.SettingsService.SaveSettings();
     }
 
     private void HostFixedFrameRateSwitch_Toggled(object sender, RoutedEventArgs e)
     {
-        if (_loading || App.Engine.Coordinator.IsHostStreaming) return;
+        if (_loading || !CanEditHostVideo) return;
         var settings = App.Engine.SettingsService;
         settings.Settings.HostFixedFrameRate = HostFixedFrameRateSwitch.IsOn;
         settings.SaveSettings();
@@ -956,7 +1001,7 @@ public sealed partial class SettingsPage : Page
 
     private async void DeviceAliasBox_LostFocus(object sender, RoutedEventArgs e)
     {
-        if (_loading || App.Engine.Coordinator.IsHostStreaming) return;
+        if (_loading || App.Engine.Coordinator.IsHostSettingsLocked) return;
         string name = DeviceAliasBox.Text.Trim();
         if (!string.IsNullOrEmpty(name))
         {
@@ -969,7 +1014,7 @@ public sealed partial class SettingsPage : Page
 
     private void FixedCodeSetting_Toggled(object sender, RoutedEventArgs e)
     {
-        if (_loading || App.Engine.Coordinator.IsHostStreaming) return;
+        if (_loading || App.Engine.Coordinator.IsHostSettingsLocked) return;
         FixedCodeBox.IsEnabled = UseFixedCodeSwitch.IsOn;
         App.Engine.SettingsService.Identity.UseFixedAccessCode = UseFixedCodeSwitch.IsOn;
         App.Engine.SettingsService.SaveIdentity();
@@ -977,7 +1022,7 @@ public sealed partial class SettingsPage : Page
 
     private void FixedCodeBox_LostFocus(object sender, RoutedEventArgs e)
     {
-        if (_loading || App.Engine.Coordinator.IsHostStreaming) return;
+        if (_loading || App.Engine.Coordinator.IsHostSettingsLocked) return;
         App.Engine.SettingsService.Identity.FixedAccessCode = FixedCodeBox.Password.Trim();
         App.Engine.SettingsService.SaveIdentity();
     }
@@ -985,17 +1030,23 @@ public sealed partial class SettingsPage : Page
     private async void StandaloneFileTransfer_Toggled(object sender, RoutedEventArgs e)
     {
         if (_loading) return;
-        App.Engine.SettingsService.Settings.StandaloneFileTransferEnabled = AllowStandaloneFileTransferSwitch.IsOn;
+        var settings = App.Engine.SettingsService.Settings;
+        bool enabled = AllowStandaloneFileTransferSwitch.IsOn;
+        if (settings.AllowStandaloneFiles == enabled) return;
+        settings.StandaloneFileTransferEnabled = enabled;
+        settings.StandaloneFileTransferExplicitlyEnabled = enabled;
         App.Engine.SettingsService.SaveSettings();
         await App.Engine.SyncSignalingStatusAsync();
     }
 
     private void HostPermissionSwitch_Toggled(object sender, RoutedEventArgs e)
     {
-        if (_loading || App.Engine.Coordinator.IsHostStreaming) return;
+        if (_loading || App.Engine.Coordinator.IsHostSettingsLocked) return;
         var s = App.Engine.SettingsService.Settings;
         s.HostCaptureAudio = HostCaptureAudioSwitch.IsOn;
+        bool inputChanged = s.HostAllowInputControl != HostAllowInputSwitch.IsOn;
         s.HostAllowInputControl = HostAllowInputSwitch.IsOn;
+        if (inputChanged) App.Engine.Coordinator.EnforceHostPermissions();
         s.HostCaptureCursor = HostCaptureCursorSwitch.IsOn;
         s.HostWakeDisplayOnConnect = HostWakeDisplayOnConnectSwitch.IsOn;
         s.HostDisableEnergySaverDuringSession = HostDisableEnergySaverSwitch.IsOn;
@@ -1004,8 +1055,10 @@ public sealed partial class SettingsPage : Page
         s.HostAllowRemoteDriverMgmt = HostAllowDriverMgmtSwitch.IsOn;
         s.HostAllowVirtualKeyboard = HostAllowVirtualKeyboardSwitch.IsOn;
         HostAllowVirtualKeyboardSwitch.IsEnabled = s.HostAllowInputControl;
+        RefreshHidMaestroSetting();
         s.HostRequireDriverConfirm = HostRequireDriverConfirmSwitch.IsOn;
         s.HostAllowFileTransfer = HostAllowFileTransferSwitch.IsOn;
+        AllowStandaloneFileTransferSwitch.IsOn = s.AllowStandaloneFiles;
         bool quickLaunchChanged = s.HostAllowQuickLaunch != HostAllowQuickLaunchSwitch.IsOn;
         s.HostAllowQuickLaunch = HostAllowQuickLaunchSwitch.IsOn;
         s.HostNotifyOnConnect = HostNotifyOnConnectSwitch.IsOn;
@@ -1014,7 +1067,7 @@ public sealed partial class SettingsPage : Page
         s.HostLockScreenAfterSession = HostLockScreenAfterSessionSwitch.IsOn;
         HostRequireDriverConfirmSwitch.IsEnabled = s.HostAllowRemoteDriverMgmt;
         App.Engine.SettingsService.SaveSettings();
-        if (quickLaunchChanged)
+        if (inputChanged || quickLaunchChanged)
         {
             _ = App.Engine.SyncSignalingStatusAsync();
         }
@@ -1022,7 +1075,7 @@ public sealed partial class SettingsPage : Page
 
     private void HostPopupWindowSwitch_Toggled(object sender, RoutedEventArgs e)
     {
-        if (_loading || App.Engine.Coordinator.IsHostStreaming) return;
+        if (_loading || App.Engine.Coordinator.IsHostSettingsLocked) return;
         var s = App.Engine.SettingsService.Settings;
 
         if (ReferenceEquals(sender, HostPopupWindowOnlyNonSameAccountSwitch))
@@ -1086,9 +1139,7 @@ public sealed partial class SettingsPage : Page
         {
             var e = entries[i];
             ClientResCombo.Items.Add(new ComboBoxItem { Content = e.label, Tag = $"{e.w}x{e.h}" });
-            if ((currentW <= 0 || currentH <= 0) && e.w == 0 && e.h == 0)
-                matchedIdx = i;
-            else if (e.w == currentW && e.h == currentH)
+            if (e.w == currentW && e.h == currentH)
                 matchedIdx = i;
         }
 
@@ -1112,11 +1163,6 @@ public sealed partial class SettingsPage : Page
         {
             Content = LocalizationService.GetString("Set_FpsFollowHost"),
             Tag = OsmiumSettings.FollowHostFps.ToString()
-        });
-        ClientFpsCombo.Items.Add(new ComboBoxItem
-        {
-            Content = LocalizationService.GetString("Set_FpsLocalDisplay"),
-            Tag = OsmiumSettings.LocalDisplayFps.ToString()
         });
         var rates = new SortedSet<int>(OsmiumSettings.StreamFpsPresets);
         if (currentFps >= OsmiumSettings.MinStreamFps && currentFps <= OsmiumSettings.MaxStreamFps)
@@ -1247,8 +1293,7 @@ public sealed partial class SettingsPage : Page
 
     private static int GetRecommendedClientBitrate(OsmiumSettings settings)
     {
-        int primaryHz = App.Engine.Displays.FirstOrDefault(display => display.IsPrimary != 0).RefreshRate;
-        int fps = OsmiumSettings.ResolveStreamFps(settings.Fps, primaryHz);
+        int fps = OsmiumSettings.ResolveStreamFps(settings.Fps);
         return OsmiumSettings.GetDefaultBitrateKbps(settings.TargetWidth, settings.TargetHeight, fps, settings.EnableYuv444);
     }
 

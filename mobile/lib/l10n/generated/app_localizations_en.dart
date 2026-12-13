@@ -254,6 +254,45 @@ class AppLocalizationsEn extends AppLocalizations {
   String get touchComboHint => 'Select keys in press order';
 
   @override
+  String get touchKeysAll => 'All keys';
+
+  @override
+  String get touchKeysMain => 'Main keys';
+
+  @override
+  String get touchKeysModifiers => 'Modifiers';
+
+  @override
+  String get touchKeysSymbols => 'Symbols';
+
+  @override
+  String get touchKeysNavigation => 'Navigation';
+
+  @override
+  String get touchKeysFunction => 'F1-F24';
+
+  @override
+  String get touchKeysNumpad => 'Numpad';
+
+  @override
+  String get touchKeysMedia => 'Media';
+
+  @override
+  String get touchKeysBrowser => 'Browser';
+
+  @override
+  String get touchKeysInputMethod => 'IME';
+
+  @override
+  String get touchKeysExtra => 'Special keys';
+
+  @override
+  String get mouseX1 => 'Side button X1';
+
+  @override
+  String get mouseX2 => 'Side button X2';
+
+  @override
   String get mouse => 'Mouse';
 
   @override
@@ -333,6 +372,13 @@ class AppLocalizationsEn extends AppLocalizations {
 
   @override
   String get viewOnly => 'View only';
+
+  @override
+  String get startViewing => 'Start viewing';
+
+  @override
+  String get hostInputNotAllowed =>
+      'The target device hasn’t allowed keyboard and mouse control.';
 
   @override
   String get deleteRecord => 'Delete record';
@@ -787,7 +833,43 @@ class AppLocalizationsEn extends AppLocalizations {
   String get microphone => 'Microphone';
 
   @override
+  String get micPlaybackHint => 'Your voice may play on the remote device.';
+
+  @override
   String get virtualAudioDevice => 'Virtual audio device';
+
+  @override
+  String get inputBackend => 'Input mode';
+
+  @override
+  String get inputSystem => 'User mode';
+
+  @override
+  String get inputDriver => 'USBIP-WIN2';
+
+  @override
+  String get inputHidMaestro => 'HIDMaestro';
+
+  @override
+  String get inputHidMaestroDisabled => 'Enable HIDMaestro on the Windows host as administrator, then reconnect.';
+
+  @override
+  String get inputHidMaestroFallback => 'HIDMaestro is unavailable. Using USBIP-WIN2.';
+
+  @override
+  String get inputDriverNotAllowed => 'Allow the virtual keyboard and mouse driver on the host, then reconnect.';
+
+  @override
+  String get inputDriverRestricted => 'Driver input is unavailable on this desktop. Using user mode.';
+
+  @override
+  String get inputDriverMissing => 'USBIP-WIN2 is not installed on the host.';
+
+  @override
+  String get inputDriverPreparing => 'Connecting the virtual keyboard and mouse…';
+
+  @override
+  String get inputDriverUnavailable => 'Driver connection failed. Using user mode. Select a driver to retry.';
 
   @override
   String get sendClipboard => 'Send clipboard';
@@ -806,6 +888,39 @@ class AppLocalizationsEn extends AppLocalizations {
 
   @override
   String get lock => 'Lock';
+
+  @override
+  String get lockPin => 'Automatic PIN unlock';
+
+  @override
+  String get lockPinHint => 'Store this PC’s numeric Windows Hello PIN encrypted on this device only. On future connections, fill it once if the PC is locked and PIN sign-in is selected.';
+
+  @override
+  String get lockPinEnabled => 'Enabled. The PIN is encrypted on this device only. Enter a new PIN to replace it or delete it to turn off automatic unlock.';
+
+  @override
+  String get lockPinPaused => 'The last unlock was not confirmed. Autofill is paused. Check and save the PIN again, or delete it from this device.';
+
+  @override
+  String get lockPinDigits => 'Enter a 4–127 digit PIN';
+
+  @override
+  String get lockPinSave => 'Save and enable';
+
+  @override
+  String get lockPinManual => 'Automatic unlock was not confirmed. Sign in manually and check your PIN settings.';
+
+  @override
+  String get lockPinNotReady => 'No PIN field detected. Check that the PC’s system input service is running and PIN sign-in is selected.';
+
+  @override
+  String get lockPinStorageError => 'Could not access secure storage on this device. Check your PIN settings.';
+
+  @override
+  String get lockPinSaved => 'PIN saved securely on this device for future connections.';
+
+  @override
+  String get lockPinRemoved => 'PIN removed from this device.';
 
   @override
   String get restartHost => 'Restart host';
@@ -3020,13 +3135,16 @@ class AppLocalizationsEn extends AppLocalizations {
   String get themeColorReset => 'Reset';
 
   @override
-  String get themeColorHexHint => 'Hex color (e.g. #3FDEB8)';
+  String get themeColorHexHint => 'Hex color (e.g. #64748B)';
 
   @override
-  String get themeColorInvalidHex => 'Enter a 6-digit hex color such as #3FDEB8.';
+  String get themeColorInvalidHex => 'Enter a 6-digit hex color such as #64748B.';
 
   @override
   String get themeColorPreview => 'Preview';
+
+  @override
+  String get themeColorTiffanyCream => 'Tiffany Blue and Cream';
 
   @override
   String get themeColorMint => 'Mint';
@@ -3122,4 +3240,38 @@ class AppLocalizationsEn extends AppLocalizations {
 
   @override
   String get messageCenterMarkAllRead => 'Mark all as read';
+
+  @override
+  String get appBackground => 'Background image';
+
+  @override
+  String get appBackgroundHint => 'Osmium saves a local copy. Removing it keeps the original.';
+
+  @override
+  String get appBackgroundFile => 'Choose a local image';
+
+  @override
+  String get appBackgroundUrl => 'Use an image URL';
+
+  @override
+  String get appBackgroundUrlHint => 'Enter a direct image URL. HTTPS is recommended.';
+
+  @override
+  String get appBackgroundImportError => 'Could not load the background. Check the file or link and use an image up to 64 MB.';
+
+  @override
+  String get appBackgroundRemoveError => 'Could not delete the background copy. Please try again.';
+
+  @override
+  String get appBackgroundAccent => 'Match the background color';
+
+  @override
+  String get appBackgroundAccentHint => 'Update the accent color when the background changes.';
+
+  @override
+  String get appBackgroundNeutral => 'No distinct color found. Your previous accent is still in use.';
+
+  @override
+  String get vpnConnectionWarning =>
+      'A VPN is active and may affect the speed and stability of P2P and relay connections. Consider turning it off temporarily during remote sessions.';
 }

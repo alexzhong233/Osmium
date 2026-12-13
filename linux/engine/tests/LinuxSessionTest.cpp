@@ -198,7 +198,8 @@ bool KeyIsDown(Display* display) {
     return (keys[code / 8] & (1 << (code % 8))) != 0;
 }
 
-bool RunSession(Display* display, bool viewOnly, bool validCode, int codec) {
+bool RunSession(Display* display, bool viewOnly, bool validCode, int codec,
+                int displayIndex = 0, const char* monitor = nullptr) {
     const auto server = OpenTransport(true);
     const auto client = OpenTransport(false);
     if (!Check(server && client, "relay transports")) return false;
@@ -210,12 +211,12 @@ bool RunSession(Display* display, bool viewOnly, bool validCode, int codec) {
         }
     };
     std::jthread bridge(forwardPackets);
-    const int32_t limits[8] = {};
+    const int32_t limits[8] = {displayIndex};
     void* hostPtr = nullptr;
     int32_t started = 0;
     std::thread accept([&] {
         started = OsmiumLinux_StartHostConfigured(server.get(), tag.data(),
-            4 | (viewOnly ? 1 : 0), 10000, &hostPtr, limits, nullptr);
+            4 | (viewOnly ? 1 : 0), 10000, &hostPtr, limits, monitor);
     });
     OsmiumMobileClientConfig config{};
     config.desiredWidth = 640;
@@ -295,6 +296,8 @@ int main() {
     XClearWindow(connection, root);
     XSync(connection, False);
     return RunSession(connection, false, false, 1) &&
+           RunSession(connection, true, true, 1, 999) &&
+           RunSession(connection, true, true, 1, -1, "missing-monitor") &&
            RunSession(connection, false, true, 1) &&
            RunSession(connection, true, true, 2) ? 0 : 1;
 }

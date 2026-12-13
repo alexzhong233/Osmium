@@ -5,9 +5,11 @@ import android.content.ClipData
 import android.content.Context
 import android.content.Intent
 import android.content.pm.ActivityInfo
+import android.content.res.Configuration
 import android.graphics.Bitmap
 import android.graphics.BitmapFactory
 import android.graphics.Matrix
+import android.hardware.input.InputManager
 import android.media.ExifInterface
 import android.net.Uri
 import android.net.wifi.WifiManager
@@ -18,8 +20,6 @@ import android.util.Base64
 import android.util.DisplayMetrics
 import android.view.KeyEvent
 import android.view.MotionEvent
-import android.view.Surface
-import android.view.SurfaceView
 import android.view.View
 import android.view.ViewGroup
 import android.view.WindowManager
@@ -52,8 +52,8 @@ class MainActivity : FlutterActivity() {
         messageNotifications.onPermissionResult(requestCode)
     }
     private var surfaceBridge: VideoSurfaceBridge? = null
-    private val sessionRefreshRate by lazy { SessionRefreshRate(window) }
     private val inputBridge = InputCaptureBridge()
+    private val sessionRefreshRate by lazy { SessionRefreshRate(window, inputBridge::emitDisplayRate) }
     private var keyboardCaptureResumed = false
     private val avatarExecutor = Executors.newSingleThreadExecutor()
     private var pointerCaptureActive = false
@@ -61,27 +61,18 @@ class MainActivity : FlutterActivity() {
     private var captureTargetView: View? = null
     private var initialDeepLink: String? = null
     private var deepLinkSink: EventChannel.EventSink? = null
+    private var vpnStatus: VpnStatusStream? = null
     private var lowLatencyWifiLock: WifiManager.WifiLock? = null
-    private var sessionFps = 0
-    private val votedSurfaces = ArrayList<java.lang.ref.WeakReference<Surface>>()
-    private val voteHandler = android.os.Handler(android.os.Looper.getMainLooper())
-    private val voteRunnable = object : Runnable {
-        override fun run() {
-            if (sessionFps <= 0) return
-            voteSurfaces(sessionFps)
-            voteHandler.postDelayed(this, 1000L)
-        }
-    }
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
+        getSystemService(InputManager::class.java)?.registerInputDeviceListener(inputBridge, null)
         extractDeepLink(intent)?.let { initialDeepLink = it }
         WindowCompat.setDecorFitsSystemWindows(window, false)
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) {
             window.attributes.layoutInDisplayCutoutMode =
                 WindowManager.LayoutParams.LAYOUT_IN_DISPLAY_CUTOUT_MODE_SHORT_EDGES
         }
-        // 刷新率由串流会话页通过 setSessionFrameRate 驱动，首页与普通前台恢复都不投票。
     }
 
     override fun onResume() {
@@ -89,10 +80,11 @@ class MainActivity : FlutterActivity() {
         keyboardCaptureResumed = true
         inputBridge.setPhysicalKeyboardFocused(hasWindowFocus())
         sessionClipboard.clearWhenForeground()
-        if (sessionFps > 0) applySessionFrameRate(sessionFps)
+        sessionRefreshRate.setForeground(true)
     }
 
     override fun onPause() {
+        sessionRefreshRate.setForeground(false)
         keyboardCaptureResumed = false
         inputBridge.setPhysicalKeyboardFocused(false)
         super.onPause()
@@ -100,67 +92,9 @@ class MainActivity : FlutterActivity() {
 
     fun canAccessSessionClipboard(): Boolean = keyboardCaptureResumed && hasWindowFocus()
 
-    /** 进入串流会话时调用：按设置的目标帧率投票；页面上没有 Surface 时会每秒重试。 */
-    private fun applySessionFrameRate(fps: Int) {
-        val rate = fps.coerceIn(1, 360)
-        sessionFps = rate
-        try {
-            window.attributes = window.attributes.apply { preferredRefreshRate = rate.toFloat() }
-        } catch (_: Exception) {
-        }
-        voteHandler.removeCallbacks(voteRunnable)
-        window.decorView.post { voteRunnable.run() }
-    }
-
-    private fun voteSurfaces(fps: Int) {
-        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.R) return
-        if (sessionFps <= 0) return
-        val root = window.decorView as? ViewGroup ?: return
-        var hits = 0
-        fun walk(view: View) {
-            if (view is SurfaceView) {
-                val surface = view.holder?.surface
-                if (surface != null && surface.isValid) {
-                    try {
-                        surface.setFrameRate(
-                            fps.toFloat(),
-                            Surface.FRAME_RATE_COMPATIBILITY_FIXED_SOURCE
-                        )
-                        hits++
-                        votedSurfaces.removeAll { ref -> ref.get() == null || ref.get() === surface }
-                        votedSurfaces.add(java.lang.ref.WeakReference(surface))
-                    } catch (_: Exception) {
-                    }
-                }
-            }
-            if (view is ViewGroup) {
-                for (i in 0 until view.childCount) walk(view.getChildAt(i))
-            }
-        }
-        walk(root)
-        if (hits == 0) {
-            // Surface 还没建出来（会话页刚打开/连接中），下一轮再试。
-        }
-    }
-
-    /** 退出串流会话时调用：撤掉窗口与 Surface 的帧率投票，恢复系统默认。 */
-    private fun clearSessionFrameRate() {
-        sessionFps = 0
-        voteHandler.removeCallbacks(voteRunnable)
-        try {
-            window.attributes = window.attributes.apply { preferredRefreshRate = 0f }
-        } catch (_: Exception) {
-        }
-        votedSurfaces.forEach { ref ->
-            val surface = ref.get()
-            if (surface != null && surface.isValid) {
-                try {
-                    surface.setFrameRate(0f, Surface.FRAME_RATE_COMPATIBILITY_DEFAULT)
-                } catch (_: Exception) {
-                }
-            }
-        }
-        votedSurfaces.clear()
+    override fun onConfigurationChanged(newConfig: Configuration) {
+        super.onConfigurationChanged(newConfig)
+        sessionRefreshRate.refresh()
     }
 
     override fun onNewIntent(intent: Intent) {
@@ -289,6 +223,7 @@ class MainActivity : FlutterActivity() {
     override fun configureFlutterEngine(flutterEngine: FlutterEngine) {
         super.configureFlutterEngine(flutterEngine)
 
+        vpnStatus = VpnStatusStream(applicationContext, flutterEngine.dartExecutor.binaryMessenger)
         surfaceBridge = VideoSurfaceBridge(
             flutterEngine.renderer,
             onFrameRateChanged = sessionRefreshRate::setFrameRate
@@ -437,15 +372,6 @@ class MainActivity : FlutterActivity() {
                     surfaceBridge?.destroySurface(textureId)
                     result.success(true)
                 }
-                "setSessionFrameRate" -> {
-                    val fps = call.argument<Int>("fps") ?: 0
-                    if (fps > 0) applySessionFrameRate(fps) else clearSessionFrameRate()
-                    result.success(true)
-                }
-                "clearSessionFrameRate" -> {
-                    clearSessionFrameRate()
-                    result.success(true)
-                }
                 "setPointerCapture" -> {
                     val enabled = call.argument<Boolean>("enabled") ?: false
                     setPointerCaptureEnabled(enabled)
@@ -533,7 +459,7 @@ class MainActivity : FlutterActivity() {
 
     override fun onFlutterSurfaceViewCreated(flutterSurfaceView: FlutterSurfaceView) {
         super.onFlutterSurfaceViewCreated(flutterSurfaceView)
-        sessionRefreshRate.attachSurface(flutterSurfaceView.holder)
+        sessionRefreshRate.attachSurface(flutterSurfaceView)
     }
 
     private fun findPointerCaptureTarget(): View {
@@ -562,11 +488,11 @@ class MainActivity : FlutterActivity() {
         target.isFocusable = true
         target.isFocusableInTouchMode = true
         target.setOnCapturedPointerListener { _, event ->
-            inputBridge.handleCapturedPointerEvent(event)
+            pointerCaptureActive && inputBridge.handleCapturedPointerEvent(event)
         }
         target.requestFocus()
         target.post {
-            if (pointerCaptureDesired && hasWindowFocus()) {
+            if (pointerCaptureDesired && captureTargetView === target && hasWindowFocus()) {
                 if (!target.hasFocus()) target.requestFocus()
                 target.requestPointerCapture()
             }
@@ -581,36 +507,45 @@ class MainActivity : FlutterActivity() {
         }
         if (enabled) {
             applyPointerCaptureOnTarget()
-            pointerCaptureActive = true
         } else {
             val target = captureTargetView ?: window.decorView
             target.releasePointerCapture()
             target.setOnCapturedPointerListener(null)
             captureTargetView = null
-            inputBridge.releaseCapturedMouseButtons()
-            pointerCaptureActive = false
+            updatePointerCapture(false)
         }
+    }
+
+    private fun updatePointerCapture(active: Boolean) {
+        if (pointerCaptureActive == active) return
+        pointerCaptureActive = active
+        inputBridge.emitPointerCapture(active)
     }
 
     override fun onWindowFocusChanged(hasFocus: Boolean) {
         super.onWindowFocusChanged(hasFocus)
+        if (hasFocus) sessionRefreshRate.refresh()
         if (hasFocus) messageNotifications.requestWhenVisible()
         inputBridge.setPhysicalKeyboardFocused(hasFocus && keyboardCaptureResumed)
         if (hasFocus) sessionClipboard.clearWhenForeground()
-        if (!hasFocus) inputBridge.setGamepadRumble(0, 0)
+        if (!hasFocus) inputBridge.neutralizeGamepad()
         if (hasFocus && pointerCaptureDesired) {
             applyPointerCaptureOnTarget()
-        } else if (!hasFocus && pointerCaptureActive) {
-            inputBridge.releaseCapturedMouseButtons()
+        } else if (!hasFocus) {
+            updatePointerCapture(false)
         }
     }
 
     override fun onPointerCaptureChanged(hasCapture: Boolean) {
         super.onPointerCaptureChanged(hasCapture)
-        pointerCaptureActive = hasCapture
-        if (!hasCapture) {
-            inputBridge.releaseCapturedMouseButtons()
+        if (hasCapture && (!pointerCaptureDesired || !hasWindowFocus())) {
+            window.decorView.releasePointerCapture()
+            return
         }
+        if (!hasCapture && pointerCaptureActive && hasWindowFocus()) {
+            pointerCaptureDesired = false
+        }
+        updatePointerCapture(hasCapture)
     }
 
     private fun setImmersiveSystemBars(enabled: Boolean) {
@@ -777,7 +712,14 @@ class MainActivity : FlutterActivity() {
         super.onStop()
     }
 
+    override fun cleanUpFlutterEngine(flutterEngine: FlutterEngine) {
+        vpnStatus?.close()
+        vpnStatus = null
+        super.cleanUpFlutterEngine(flutterEngine)
+    }
+
     override fun onDestroy() {
+        getSystemService(InputManager::class.java)?.unregisterInputDeviceListener(inputBridge)
         inputBridge.setPhysicalKeyboardFocused(false)
         ConnectionService.update(this, false, false)
         setLowLatencyWifiLock(false)

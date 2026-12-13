@@ -137,19 +137,18 @@ public sealed class EngineService : IDisposable
         Signaling = new SignalingClient(Logging);
         AccountService = new AccountService(SettingsService, Logging);
         Coordinator = new P2PCoordinator(SettingsService, Signaling, AccountService, Logging);
+        Signaling.CanHostStandaloneFiles = Coordinator.CanHostStandaloneFiles;
         LanRemote = new LanRemoteService(SettingsService, Coordinator, Logging);
         DeviceWallpapers = new DeviceWallpaperStore(SettingsService.DataDirectory, Logging);
         RemotePower = new RemotePowerService(SettingsService, AccountService, Coordinator, Logging);
         QuickLaunch = new QuickLaunchHostService(SettingsService, AccountService, Signaling, Coordinator, Logging);
 
         AccountService.DeviceRemoved += deviceId => DeviceWallpapers.RemoveWallpaper(deviceId);
-        AccountService.LoginSessionApplied += () => Signaling.ClearRejectedAuthDeviceId();
+        AccountService.LoginSessionApplied += Signaling.ResetAccountAuth;
 
-        Signaling.AccountDevicesSyncReceived += devices =>
-            AccountService.UpdateSameAccountDevicesFromPush(devices);
-
-        Signaling.AccountRevokedReceived += _ =>
-            AccountService.HandleRemoteRevoked();
+        Signaling.GetLoginGeneration = AccountService.GetLoginGeneration;
+        Signaling.AccountDevicesSyncReceived += AccountService.UpdateSameAccountDevices;
+        Signaling.AccountRevokedReceived += AccountService.HandleRemoteRevoked;
 
         Signaling.DeviceIdReassigned += (newDeviceId, newDeviceSecret) =>
             SettingsService.AdoptAssignedDeviceId(newDeviceId, newDeviceSecret);
@@ -367,6 +366,7 @@ public sealed class EngineService : IDisposable
 
     public Task SyncSignalingStatusAsync()
     {
+        if (!Coordinator.CanHostStandaloneFiles()) Coordinator.StopStandaloneFileHosts();
         var powerProfile = GetLocalPowerProfile();
         return Signaling.UpdateStatusAsync(
             Coordinator.EffectiveAllowRemoteControl,

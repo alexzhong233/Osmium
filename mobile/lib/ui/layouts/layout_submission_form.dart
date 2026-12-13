@@ -13,9 +13,11 @@ import 'package:osmium_mobile/core/models/account_models.dart';
 import 'package:osmium_mobile/core/models/layout_exchange.dart';
 import 'package:osmium_mobile/core/models/touch_key_layout.dart';
 import 'package:osmium_mobile/core/theme/osmium_theme.dart';
+import 'package:osmium_mobile/ui/shared/app_background.dart';
 import 'package:osmium_mobile/services/account/account_service.dart';
 import 'package:osmium_mobile/ui/layouts/touch_layout_workspace_page.dart';
 import 'package:osmium_mobile/ui/shared/home_widgets.dart';
+import 'package:osmium_mobile/ui/shared/osmium_text_field.dart';
 import 'package:osmium_mobile/ui/shared/osmium_ui_kit.dart';
 
 class LayoutSubmissionForm extends StatefulWidget {
@@ -262,25 +264,21 @@ class _LayoutSubmissionFormState extends State<LayoutSubmissionForm> {
                 .copyWith(fontWeight: FontWeight.w600),
           ),
         if (widget.market)
-          MiuixTextField(
+          OsmiumTextField(
             controller: _game,
             enabled: !_busy,
-            singleLine: true,
-            label: l10n.layoutExchangeGame,
-            useLabelAsPlaceholder: true,
+            hintText: l10n.layoutExchangeGame,
           ),
-        MiuixTextField(
+        OsmiumTextField(
           controller: _text,
           enabled: !_busy,
           keyboardType: widget.market
               ? TextInputType.multiline
               : TextInputType.emailAddress,
-          singleLine: !widget.market,
           maxLines: widget.market ? 3 : 1,
-          label: widget.market
+          hintText: widget.market
               ? l10n.layoutExchangeDescription
               : l10n.layoutExchangeRecipient,
-          useLabelAsPlaceholder: true,
         ),
         if (widget.market)
           Wrap(
@@ -351,7 +349,7 @@ class _LayoutSubmissionFormState extends State<LayoutSubmissionForm> {
     );
     return PopScope(
       canPop: !_busy,
-      child: Scaffold(
+      child: AppBackgroundScaffold(
         backgroundColor: OsmiumColors.pageBg(isDark),
         body: Column(
           children: [

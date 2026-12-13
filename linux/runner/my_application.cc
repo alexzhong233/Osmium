@@ -7,13 +7,23 @@
 #endif
 #ifdef GDK_WINDOWING_X11
 #include <gdk/gdkx.h>
+#include <gtk/gtkx.h>
 #endif
 
 #include "flutter/generated_plugin_registrant.h"
 
+#ifdef HAVE_APPINDICATOR
+#include <libayatana-appindicator/app-indicator.h>
+#endif
+
 struct _MyApplication {
   GtkApplication parent_instance;
   char** dart_entrypoint_arguments;
+  GtkWindow* window;
+  gboolean quitting;
+#ifdef HAVE_APPINDICATOR
+  AppIndicator* indicator;
+#endif
 };
 
 G_DEFINE_TYPE(MyApplication, my_application, GTK_TYPE_APPLICATION)
@@ -23,9 +33,99 @@ static void first_frame_cb(MyApplication* self, FlView* view) {
   gtk_widget_show(gtk_widget_get_toplevel(GTK_WIDGET(view)));
 }
 
+#ifdef HAVE_APPINDICATOR
+// Brings the main window back from the tray.
+static void tray_show_window(GtkMenuItem* item, MyApplication* self) {
+  (void)item;
+  g_application_activate(G_APPLICATION(self));
+}
+
+// Explicit quit always exits, even with other windows open.
+static void tray_quit(GtkMenuItem* item, MyApplication* self) {
+  (void)item;
+  self->quitting = TRUE;
+  g_application_quit(G_APPLICATION(self));
+}
+
+static void my_application_setup_tray(MyApplication* self) {
+  GtkWidget* menu = gtk_menu_new();
+  GtkWidget* show_item = gtk_menu_item_new_with_label("显示主窗口");
+  g_signal_connect(show_item, "activate", G_CALLBACK(tray_show_window), self);
+  gtk_menu_shell_append(GTK_MENU_SHELL(menu), show_item);
+  gtk_widget_show(show_item);
+
+  GtkWidget* separator = gtk_separator_menu_item_new();
+  gtk_menu_shell_append(GTK_MENU_SHELL(menu), separator);
+  gtk_widget_show(separator);
+
+  GtkWidget* quit_item = gtk_menu_item_new_with_label("退出 Osmium");
+  g_signal_connect(quit_item, "activate", G_CALLBACK(tray_quit), self);
+  gtk_menu_shell_append(GTK_MENU_SHELL(menu), quit_item);
+  gtk_widget_show(quit_item);
+
+  // app_indicator_new is marked deprecated in libayatana-appindicator but is
+  // still the portable entry point; newer headers only add *_with_path.
+#pragma GCC diagnostic push
+#pragma GCC diagnostic ignored "-Wdeprecated-declarations"
+  AppIndicator* indicator = app_indicator_new(APPLICATION_ID,
+                                              "com.osmium.desktop",
+                                              APP_INDICATOR_CATEGORY_APPLICATION_STATUS);
+#pragma GCC diagnostic pop
+  if (!indicator) return;
+  app_indicator_set_status(indicator, APP_INDICATOR_STATUS_ACTIVE);
+  app_indicator_set_title(indicator, "Osmium");
+  app_indicator_set_menu(indicator, GTK_MENU(menu));
+  self->indicator = indicator;
+}
+
+static gboolean tray_available(MyApplication* self) {
+  if (!self->indicator) return FALSE;
+  gboolean connected = FALSE;
+  g_object_get(self->indicator, "connected", &connected, nullptr);
+  if (connected) return TRUE;
+#ifdef GDK_WINDOWING_X11
+  // AppIndicator's XEmbed fallback has no StatusNotifier watcher.
+  g_autoptr(GList) windows = gtk_window_list_toplevels();
+  for (GList* it = windows; it; it = it->next) {
+    if (GTK_IS_PLUG(it->data) && gtk_plug_get_embedded(GTK_PLUG(it->data)))
+      return TRUE;
+  }
+#endif
+  return FALSE;
+}
+#endif
+
+static gboolean my_application_close_request(GtkWidget* widget,
+                                             GdkEvent* event,
+                                             MyApplication* self) {
+  (void)event;
+  if (self->quitting) return FALSE;
+#ifdef HAVE_APPINDICATOR
+  if (tray_available(self)) {
+    gtk_widget_hide(widget);
+    return TRUE;
+  }
+#endif
+  // File windows still depend on the main isolate for signaling.
+  if (g_list_length(gtk_application_get_windows(GTK_APPLICATION(self))) > 1) {
+    gtk_window_iconify(self->window);
+    return TRUE;
+  }
+  return FALSE;
+}
+
 // Implements GApplication::activate.
 static void my_application_activate(GApplication* application) {
   MyApplication* self = MY_APPLICATION(application);
+  // Activating an app that already has a window (e.g. clicking the dock icon
+  // while it sits in the tray) must bring that window back, not open a second
+  // one.
+  if (self->window) {
+    gtk_widget_show(GTK_WIDGET(self->window));
+    gtk_window_deiconify(self->window);
+    gtk_window_present(self->window);
+    return;
+  }
   GtkWindow* window =
       GTK_WINDOW(gtk_application_window_new(GTK_APPLICATION(application)));
   gboolean wayland = FALSE;
@@ -93,6 +193,14 @@ static void my_application_activate(GApplication* application) {
 
   if (wayland) gtk_widget_show(GTK_WIDGET(window));
   gtk_widget_grab_focus(GTK_WIDGET(view));
+
+  self->window = window;
+  self->quitting = FALSE;
+  g_signal_connect(window, "delete-event",
+                   G_CALLBACK(my_application_close_request), self);
+#ifdef HAVE_APPINDICATOR
+  my_application_setup_tray(self);
+#endif
 }
 
 // Implements GApplication::local_command_line.
@@ -102,6 +210,10 @@ static gboolean my_application_local_command_line(GApplication* application,
   MyApplication* self = MY_APPLICATION(application);
   // Strip out the first argument as it is the binary name.
   self->dart_entrypoint_arguments = g_strdupv(*arguments + 1);
+  // Only the file window entrypoint starts a separate Flutter engine.
+  if (g_strv_length(self->dart_entrypoint_arguments) == 2 &&
+      g_str_equal(self->dart_entrypoint_arguments[0], "--osmium-file-window"))
+    g_application_set_flags(application, G_APPLICATION_NON_UNIQUE);
 
   g_autoptr(GError) error = nullptr;
   if (!g_application_register(application, nullptr, &error)) {
@@ -160,6 +272,5 @@ MyApplication* my_application_new() {
   g_set_prgname(APPLICATION_ID);
 
   return MY_APPLICATION(g_object_new(my_application_get_type(),
-                                     "application-id", APPLICATION_ID, "flags",
-                                     G_APPLICATION_NON_UNIQUE, nullptr));
+                                     "application-id", APPLICATION_ID, nullptr));
 }

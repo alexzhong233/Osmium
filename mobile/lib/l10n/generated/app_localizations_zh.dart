@@ -247,6 +247,45 @@ class AppLocalizationsZh extends AppLocalizations {
   String get touchComboHint => '按发送顺序选择按键';
 
   @override
+  String get touchKeysAll => '全部按键';
+
+  @override
+  String get touchKeysMain => '主键盘';
+
+  @override
+  String get touchKeysModifiers => '修饰键';
+
+  @override
+  String get touchKeysSymbols => '符号键';
+
+  @override
+  String get touchKeysNavigation => '导航与编辑';
+
+  @override
+  String get touchKeysFunction => '功能键F1-F24';
+
+  @override
+  String get touchKeysNumpad => '数字小键盘';
+
+  @override
+  String get touchKeysMedia => '多媒体';
+
+  @override
+  String get touchKeysBrowser => '浏览器';
+
+  @override
+  String get touchKeysInputMethod => '输入法';
+
+  @override
+  String get touchKeysExtra => '特殊键';
+
+  @override
+  String get mouseX1 => '鼠标侧键X1';
+
+  @override
+  String get mouseX2 => '鼠标侧键X2';
+
+  @override
   String get mouse => '鼠标';
 
   @override
@@ -326,6 +365,12 @@ class AppLocalizationsZh extends AppLocalizations {
 
   @override
   String get viewOnly => '仅观看';
+
+  @override
+  String get startViewing => '开始观看';
+
+  @override
+  String get hostInputNotAllowed => '目标设备尚未授权键鼠控制。';
 
   @override
   String get deleteRecord => '删除记录';
@@ -769,7 +814,43 @@ class AppLocalizationsZh extends AppLocalizations {
   String get microphone => '麦克风';
 
   @override
+  String get micPlaybackHint => '开启后，你的声音可能在被控端播放。';
+
+  @override
   String get virtualAudioDevice => '虚拟声卡';
+
+  @override
+  String get inputBackend => '键鼠输入';
+
+  @override
+  String get inputSystem => '用户态';
+
+  @override
+  String get inputDriver => 'USBIP-WIN2';
+
+  @override
+  String get inputHidMaestro => 'HIDMaestro';
+
+  @override
+  String get inputHidMaestroDisabled => '请在Windows被控端以管理员身份启用HIDMaestro后重新连接。';
+
+  @override
+  String get inputHidMaestroFallback => 'HIDMaestro不可用，已改用USBIP-WIN2。';
+
+  @override
+  String get inputDriverNotAllowed => '请在被控端设置中开启“允许使用虚拟键鼠驱动”，然后重新连接。';
+
+  @override
+  String get inputDriverRestricted => '当前桌面无法使用驱动，正在使用用户态输入。';
+
+  @override
+  String get inputDriverMissing => '被控端未安装USBIP-WIN2。';
+
+  @override
+  String get inputDriverPreparing => '正在连接虚拟键盘和鼠标…';
+
+  @override
+  String get inputDriverUnavailable => '驱动连接失败，已切回用户态。可重新选择驱动重试。';
 
   @override
   String get sendClipboard => '发送剪贴板';
@@ -788,6 +869,39 @@ class AppLocalizationsZh extends AppLocalizations {
 
   @override
   String get lock => '锁屏';
+
+  @override
+  String get lockPin => '锁屏PIN自动解锁';
+
+  @override
+  String get lockPinHint => '仅在本机加密保存这台电脑的Windows Hello数字PIN。下次连接时，若电脑已锁屏且选中PIN登录，将自动填写一次。';
+
+  @override
+  String get lockPinEnabled => '已启用，PIN仅加密保存在本机。输入新PIN可替换，删除后停止自动解锁。';
+
+  @override
+  String get lockPinPaused => '上次未确认解锁成功，自动填写已暂停。请核对并重新保存PIN，或删除本机记录。';
+
+  @override
+  String get lockPinDigits => '请输入4至127位数字PIN';
+
+  @override
+  String get lockPinSave => '保存并启用';
+
+  @override
+  String get lockPinManual => '未能确认自动解锁，请手动登录并检查PIN设置。';
+
+  @override
+  String get lockPinNotReady => '未检测到PIN登录框。请确认被控端已启用系统输入服务并选择PIN登录。';
+
+  @override
+  String get lockPinStorageError => '无法访问本机加密存储，请检查PIN设置。';
+
+  @override
+  String get lockPinSaved => 'PIN已加密保存在本机，下次连接时生效。';
+
+  @override
+  String get lockPinRemoved => '已删除本机保存的PIN。';
 
   @override
   String get restartHost => '重启主机';
@@ -2884,13 +2998,16 @@ class AppLocalizationsZh extends AppLocalizations {
   String get themeColorReset => '恢复默认';
 
   @override
-  String get themeColorHexHint => '十六进制颜色（如 #3FDEB8）';
+  String get themeColorHexHint => '十六进制颜色（如#64748B）';
 
   @override
-  String get themeColorInvalidHex => '请输入 6 位十六进制颜色，例如 #3FDEB8。';
+  String get themeColorInvalidHex => '请输入6位十六进制颜色，例如#64748B。';
 
   @override
   String get themeColorPreview => '效果预览';
+
+  @override
+  String get themeColorTiffanyCream => '蒂芙尼蓝与奶酪色';
 
   @override
   String get themeColorMint => '薄荷青';
@@ -2986,4 +3103,38 @@ class AppLocalizationsZh extends AppLocalizations {
 
   @override
   String get messageCenterMarkAllRead => '一键已读';
+
+  @override
+  String get appBackground => '背景图';
+
+  @override
+  String get appBackgroundHint => '自动保存本地副本，移除时保留原图。';
+
+  @override
+  String get appBackgroundFile => '选择本地图片';
+
+  @override
+  String get appBackgroundUrl => '使用图片链接';
+
+  @override
+  String get appBackgroundUrlHint => '请输入有效的图片直链，建议使用HTTPS。';
+
+  @override
+  String get appBackgroundImportError => '无法载入背景图，请检查图片或链接。文件不能超过64MB。';
+
+  @override
+  String get appBackgroundRemoveError => '无法删除背景图副本，请稍后重试。';
+
+  @override
+  String get appBackgroundAccent => '从背景图自动取色';
+
+  @override
+  String get appBackgroundAccentHint => '更换背景图时自动调整主题色。';
+
+  @override
+  String get appBackgroundNeutral => '未提取到明显的颜色，继续使用原主题色。';
+
+  @override
+  String get vpnConnectionWarning =>
+      'VPN已开启，可能影响P2P直连和中转的速度与稳定性。建议在远控期间临时关闭VPN。';
 }

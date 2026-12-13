@@ -4,6 +4,7 @@ import 'dart:io';
 import 'dart:math';
 
 import 'package:flutter/foundation.dart' show listEquals;
+import 'package:osmium_network/route_ipv4.dart';
 
 import '../../core/constants/osmium_constants.dart';
 import '../../core/models/account_models.dart';
@@ -23,6 +24,8 @@ void reportRelayWait(RelayWaitSink? progress, RelayWaitPhase phase, {
   RelayQueueStatus? queue,
 }) => progress?.call((phase: phase, deadlineMs: deadlineMs, queue: queue));
 
+enum PeerSessionResult { applied, changed, failed, unconfirmed }
+
 enum SignalingConnectionState { disconnected, connecting, connected }
 
 class ConnectChallengeEvent {
@@ -34,6 +37,7 @@ class ConnectChallengeEvent {
     required this.hostChallengeNonceBase64,
     required this.enableEncryption,
     this.relayOnly = false,
+    this.viewOnly = false,
     this.boundAuth = false,
     this.sameAccountAuthSecret,
     required this.stunHost,
@@ -47,6 +51,7 @@ class ConnectChallengeEvent {
   final String hostChallengeNonceBase64;
   final bool enableEncryption;
   final bool relayOnly;
+  final bool viewOnly;
   final bool boundAuth;
   final String? sameAccountAuthSecret;
   final String stunHost;
@@ -327,6 +332,8 @@ class IncomingConnectEvent {
   final int stunPort;
 }
 
+typedef DeviceListOwner = ({String userId, int generation});
+
 class SignalingClient {
   SignalingClient() : _windowSend = null, _windowEnsure = null;
 
@@ -391,6 +398,7 @@ class SignalingClient {
   Future<WebSocket> connectSocket(Uri uri, {Map<String, dynamic>? headers}) =>
       WebSocket.connect(uri.toString(), headers: headers, customClient: _webSocketClient);
 
+  final _routeIpv4 = RouteIpv4Resolver(OsmiumConstants.protocolVersion);
   WebSocket? _ws;
   Timer? _heartbeatTimer;
   Timer? _reconnectTimer;
@@ -400,6 +408,7 @@ class SignalingClient {
   bool _connecting = false;
   bool _registered = false;
   bool _accountAuthenticated = false;
+  String? _authenticatedUserId;
   bool _awaitingPong = false;
   int _socketEpoch = 0;
   int _reconnectAttempt = 0;
@@ -411,6 +420,8 @@ class SignalingClient {
   String _serverUrl = OsmiumConstants.defaultSignalingUrl;
   String _deviceId = '';
   bool _supportsSessionEndAck = false;
+  bool _peerSessionActions = false;
+  bool get supportsPeerSessionActions => _registered && _peerSessionActions;
   final _liveSessions = <String, (String, String)>{};
   final _pendingSessionEnds = <String, ({
     Map<String, dynamic> payload,
@@ -425,7 +436,9 @@ class SignalingClient {
     24,
   );
   String _deviceName = 'Mac';
+  bool hostInputAllowed = false;
   bool _allowRemote = false;
+  bool _allowStandaloneFiles = false;
   String _ltoken = '';
   String _registeredLtoken = '';
 
@@ -450,7 +463,9 @@ class SignalingClient {
   }
 
   final _stateCtrl = StreamController<SignalingConnectionState>.broadcast();
-  final _devicesCtrl = StreamController<List<AccountDeviceDto>>.broadcast();
+  DeviceListOwner? Function()? deviceListOwner;
+  final _devicesCtrl =
+      StreamController<(DeviceListOwner, List<AccountDeviceDto>)>.broadcast();
   final _incomingCtrl = StreamController<IncomingConnectEvent>.broadcast();
   final _hostAuthCtrl = StreamController<(String, String, String, bool)>.broadcast();
   Stream<IncomingConnectEvent> get incomingConnectStream =>
@@ -488,6 +503,7 @@ class SignalingClient {
   final _deviceIdReassignedCtrl =
       StreamController<(String, String?)>.broadcast();
   final _accountAuthCtrl = StreamController<bool>.broadcast();
+  final _accountRevokedCtrl = StreamController<String>.broadcast();
   final _activityCtrl = StreamController<DateTime>.broadcast();
   final _hostCommandCtrl = StreamController<Map<String, dynamic>>.broadcast();
   Stream<Map<String, dynamic>> get hostCommandStream => _hostCommandCtrl.stream;
@@ -504,9 +520,11 @@ class SignalingClient {
   };
 
   Stream<SignalingConnectionState> get stateStream => _stateCtrl.stream;
-  Stream<List<AccountDeviceDto>> get accountDevicesStream =>
-      _devicesCtrl.stream;
+  Stream<List<AccountDeviceDto>> get accountDevicesStream => _devicesCtrl.stream
+      .where((event) => event.$1 == deviceListOwner?.call())
+      .map((event) => event.$2);
   Stream<bool> get accountAuthStatusStream => _accountAuthCtrl.stream;
+  Stream<String> get accountRevokedStream => _accountRevokedCtrl.stream;
   bool get isAccountAuthenticated => _registered && _accountAuthenticated;
   Stream<ConnectChallengeEvent> get challengeStream => _challengeCtrl.stream;
   Stream<String> get authVerifiedStream => _authVerifiedCtrl.stream;
@@ -678,7 +696,9 @@ class SignalingClient {
         'instanceId': _instanceId,
         'supportsDeviceIdReassign': true,
         'deviceName': _deviceName,
+        'allowInput': _allowRemote && hostInputAllowed,
         'allowRemote': _allowRemote,
+        'allowStandaloneFiles': _allowStandaloneFiles,
         'allowQuickLaunch': _allowQuickLaunch,
         'powerProfile': _powerProfile,
         'clientVersion': OsmiumConstants.protocolVersion,
@@ -784,13 +804,13 @@ class SignalingClient {
     return _state == SignalingConnectionState.connected && _registered;
   }
 
-  void _detachAndCloseSocket(WebSocket? ws) {
+  void _detachAndCloseSocket(WebSocket? ws, {int? code}) {
     if (ws == null) return;
     if (identical(_ws, ws)) {
       _ws = null;
     }
     try {
-      ws.close();
+      ws.close(code);
     } catch (_) {}
   }
 
@@ -804,7 +824,8 @@ class SignalingClient {
     if (!identical(_ws, ws)) return;
     _socketEpoch += 1;
     _connecting = false;
-    _detachAndCloseSocket(ws);
+    // Reconnect signaling without ending an established direct session.
+    _detachAndCloseSocket(ws, code: 4100);
     _scheduleReconnect(immediate: true);
   }
 
@@ -847,8 +868,9 @@ class SignalingClient {
     _publishHostStatus();
   }
 
-  void setAllowRemote(bool enabled) {
-    _allowRemote = enabled;
+  void setHostAccess({required bool remote, required bool standaloneFiles}) {
+    _allowRemote = remote;
+    _allowStandaloneFiles = standaloneFiles;
     _publishHostStatus();
   }
 
@@ -876,7 +898,9 @@ class SignalingClient {
     if (_registered) {
       sendJson({
         'type': 'update_status',
+        'allowInput': _allowRemote && hostInputAllowed,
         'allowRemote': _allowRemote,
+        'allowStandaloneFiles': _allowStandaloneFiles,
         'allowQuickLaunch': _allowQuickLaunch,
         'powerProfile': _powerProfile,
         'deviceName': _deviceName,
@@ -893,6 +917,7 @@ class SignalingClient {
 
   Future<void> _connect() async {
     if (!_running || _connecting) return;
+    unawaited(_routeIpv4.refresh(reconnect: true));
     _connecting = true;
     final epoch = ++_socketEpoch;
     _heartbeatTimer?.cancel();
@@ -930,7 +955,9 @@ class SignalingClient {
         'instanceId': _instanceId,
         'supportsDeviceIdReassign': true,
         'deviceName': _deviceName,
+        'allowInput': _allowRemote && hostInputAllowed,
         'allowRemote': _allowRemote,
+        'allowStandaloneFiles': _allowStandaloneFiles,
         'allowQuickLaunch': _allowQuickLaunch,
         'powerProfile': _powerProfile,
         'clientVersion': OsmiumConstants.protocolVersion,
@@ -1033,7 +1060,12 @@ class SignalingClient {
     final now = _relayClock.elapsedMilliseconds;
     if (!immediate && now < _nextRelayPathProbeAt) return;
     _nextRelayPathProbeAt = now + 35000 + Random().nextInt(10001);
-    sendJson({'type': 'relay_path_request'});
+    final ws = _ws;
+    unawaited(_routeIpv4.refresh().then((_) {
+      if (ws != null && identical(_ws, ws) && _registered) {
+        sendJson({'type': 'relay_path_request'});
+      }
+    }));
   }
 
 
@@ -1131,7 +1163,7 @@ class SignalingClient {
     final ws = _ws;
     if (ws == null || ws.readyState != WebSocket.open) return false;
     try {
-      ws.add(jsonEncode(payload));
+      ws.add(jsonEncode(_routeIpv4.attach(payload)));
       return true;
     } catch (_) {
       return false;
@@ -1165,6 +1197,14 @@ class SignalingClient {
       return;
     }
     switch (type) {
+      case 'peer_session_result':
+        _peerActions.remove(root['requestId'])?.complete(switch (root['status']) {
+          'ok' => PeerSessionResult.applied,
+          'changed' => PeerSessionResult.changed,
+          _ => PeerSessionResult.failed,
+        });
+        break;
+
       case 'pong':
         if (state == SignalingConnectionState.connected) _requestRelayPathProbe();
         final clientTs = (root['clientTs'] as num?)?.toInt();
@@ -1205,12 +1245,14 @@ class SignalingClient {
         }
         _registered = true;
         _supportsSessionEndAck = root['sessionEndAck'] == true;
+        _peerSessionActions = root['peerSessionActions'] == true;
         _flushSessionEnds();
         final sessionIds = _liveSessionIds();
         if (sessionIds.isNotEmpty) {
           sendJson({'type': 'ping', 'sessionIds': sessionIds});
         }
         _accountAuthenticated = root['accountAuthenticated'] == true;
+        _authenticatedUserId = root['userId']?.toString();
         _failures = 0;
         _registerTimer?.cancel();
         if (root['stunHost'] is String &&
@@ -1235,12 +1277,22 @@ class SignalingClient {
 
       case 'auth_updated':
         _accountAuthenticated = root['accountAuthenticated'] == true;
+        _authenticatedUserId = root['userId']?.toString();
         _accountAuthCtrl.add(_accountAuthenticated);
         break;
 
+      case 'account_revoked':
+        final userId = root['userId']?.toString() ?? _authenticatedUserId;
+        if (userId == null || userId.isEmpty || userId != _authenticatedUserId) break;
+        _accountAuthenticated = false;
+        _authenticatedUserId = null;
+        _accountRevokedCtrl.add(userId);
+        break;
+
       case 'account_devices_sync':
-        if (_ltoken.isNotEmpty && !_accountAuthenticated) {
-          _accountAuthenticated = true;
+        final owner = deviceListOwner?.call();
+        if (_ltoken.isEmpty || owner == null || root['userId'] != owner.userId) {
+          break;
         }
         final rawDevices = root['devices'];
         if (rawDevices is List) {
@@ -1248,7 +1300,8 @@ class SignalingClient {
               .whereType<Map<String, dynamic>>()
               .map(AccountDeviceDto.fromJson)
               .toList();
-          _devicesCtrl.add(list);
+          _accountAuthenticated = true;
+          _devicesCtrl.add((owner, list));
         }
         break;
 
@@ -1284,6 +1337,7 @@ class SignalingClient {
                 .toString(),
             enableEncryption: root['enableEncryption'] != false,
             relayOnly: root['relayOnly'] == true,
+            viewOnly: root['viewOnly'] == true,
             boundAuth: root['boundAuth'] == true,
             sameAccountAuthSecret: root['sameAccountAuthSecret'] as String?,
             stunHost: (root['stunHost'] as String?)?.isNotEmpty == true
@@ -2027,13 +2081,39 @@ class SignalingClient {
     }
   }
 
-  void sendForceDisconnect(String targetHostDeviceId) {
-    sendJson({
-      'type': 'account_force_disconnect',
-      'targetHostDeviceId': DeviceIdentity.normalizeDeviceId(
-        targetHostDeviceId,
-      ),
-    });
+  int _peerActionId = 0;
+  final _peerActions = <String, Completer<PeerSessionResult>>{};
+
+  Future<PeerSessionResult> sendPeerSessionAction(
+    AccountDeviceDto device, {
+    required bool blacklist,
+  }) async {
+    // Older servers ignore the expected session.
+    if (!supportsPeerSessionActions ||
+        device.activeSessionId?.isNotEmpty != true ||
+        device.controllerDeviceId?.isNotEmpty != true) {
+      return PeerSessionResult.failed;
+    }
+    final id = (++_peerActionId).toString();
+    final reply = _peerActions[id] = Completer<PeerSessionResult>();
+    try {
+      if (!sendJson({
+        'type': blacklist ? 'account_blacklist_user' : 'account_force_disconnect',
+        'requestId': id,
+        'targetHostDeviceId': device.deviceId,
+        'expectedSessionId': device.activeSessionId,
+        'expectedControllerDeviceId': device.controllerDeviceId,
+        'expectedControllerUserId': device.controllerUserId ?? '',
+      })) {
+        return PeerSessionResult.failed;
+      }
+      return await reply.future.timeout(
+        const Duration(seconds: 8),
+        onTimeout: () => PeerSessionResult.unconfirmed,
+      );
+    } finally {
+      _peerActions.remove(id);
+    }
   }
 
   void sendBlacklistUser(String targetHostDeviceId) {
@@ -2141,6 +2221,7 @@ class SignalingClient {
     _extendedDisplayInviteReplyCtrl.close();
     _deviceIdReassignedCtrl.close();
     _accountAuthCtrl.close();
+    _accountRevokedCtrl.close();
     _activityCtrl.close();
     _hostCommandCtrl.close();
   }

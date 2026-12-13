@@ -77,6 +77,16 @@ public sealed partial class SignalingClient : IDisposable
         };
     }
 
+    private long? CurrentLoginGeneration(JsonElement root)
+        => root.TryGetProperty("userId", out var id) && id.ValueKind == JsonValueKind.String
+            ? GetLoginGeneration?.Invoke(id.GetString()!) : null;
+
+    // Pushes carry a user ID but cannot authenticate a new login of the same user.
+    private long? AccountPushGeneration(ClientWebSocket socket, JsonElement root)
+        => _isTransportRegistered && socket == _ws && _authenticatedLogin is { } login &&
+           login.Socket == socket && login.Generation == CurrentLoginGeneration(root)
+            ? login.Generation : null;
+
     private void ProcessMessage(ClientWebSocket socket, string json)
     {
         try
@@ -113,6 +123,7 @@ public sealed partial class SignalingClient : IDisposable
                     break;
                 case "registered":
                 {
+                    if (socket != _ws) break;
                     RequestRelayPathProbe(true);
                     EncryptionRequired = root.TryGetProperty("encryptionRequired", out var encryptionPolicy) &&
                                          encryptionPolicy.ValueKind == JsonValueKind.True;
@@ -176,7 +187,7 @@ public sealed partial class SignalingClient : IDisposable
                         _isTransportRegistered = true;
                         SetGuestControllerPolicy(root.TryGetProperty("guestControllerEnabled", out var guestSetting) &&
                                                  guestSetting.ValueKind == JsonValueKind.True);
-                        _accountAuthenticated = false;
+                        _authenticatedLogin = null;
                         _registerInFlight = false;
                         _log.Info(
                             $"Re-registering signaling socket with updated device ID {_deviceId} (previous ack was for {assignedId})");
@@ -195,11 +206,15 @@ public sealed partial class SignalingClient : IDisposable
                         ? Math.Max(0, cd.GetInt32())
                         : 0;
                     _registerInFlight = false;
+                    _peerSessionSocket = root.TryGetProperty("peerSessionActions", out var peerActions) &&
+                                         peerActions.ValueKind == JsonValueKind.True ? socket : null;
                     _isTransportRegistered = true;
                     _supportsSessionEndAck = root.TryGetProperty("sessionEndAck", out var endAck) &&
                                              endAck.ValueKind == JsonValueKind.True;
-                    _accountAuthenticated = accountAuthed;
-                    if (accountAuthed)
+                    _authenticatedLogin = accountAuthed && sentRegisterLtoken.Length > 0 &&
+                                          sentRegisterLtoken == _ltoken && CurrentLoginGeneration(root) is long generation
+                        ? new AuthenticatedLogin(socket, generation) : null;
+                    if (_authenticatedLogin != null)
                     {
                         _rejectedAuthDeviceId = string.Empty;
                     }
@@ -210,14 +225,13 @@ public sealed partial class SignalingClient : IDisposable
                     CompletePendingPong(true);
                     SetState(SignalingConnectionState.Connected, $"Connected ({ObservedPublicIp})");
 
+                    // Replay changes made while this socket was registering.
+                    if (_statusPending) _ = UpdateStatusAsync(_allowRemote, _deviceName);
+
                     bool tokenChangedInFlight = !string.Equals(_ltoken, _registeredLtoken, StringComparison.Ordinal);
                     if (tokenChangedInFlight)
                     {
-                        if (string.IsNullOrEmpty(_ltoken))
-                        {
-                            _accountAuthenticated = false;
-                        }
-
+                        _authenticatedLogin = null;
                         _registeredLtoken = _ltoken;
                         _ = SendJsonAsync(new
                         {
@@ -226,30 +240,40 @@ public sealed partial class SignalingClient : IDisposable
                         });
                     }
 
+                    // The host may have changed its grant while registration was in flight.
+                    if (_registeredStandaloneFiles != CanHostStandaloneFiles())
+                        _ = UpdateStatusAsync(_allowRemote, _deviceName);
+
                     _ = RestoreSessionStateAsync(_ws);
                     Registered?.Invoke();
                     if (!tokenChangedInFlight)
                     {
-                        AccountAuthStatusChanged?.Invoke(_accountAuthenticated);
+                        AccountAuthStatusChanged?.Invoke(IsAccountAuthenticated);
                     }
 
                     ConnectCooldownUpdated?.Invoke(registeredCooldownMs, "REGISTERED");
                     _log.Info(
-                        $"Registered on signaling server as {_deviceId} (accountAuthenticated={_accountAuthenticated}, STUN {AdvertisedStunHost}:{AdvertisedStunPort})");
+                        $"Registered on signaling server as {_deviceId} (accountAuthenticated={IsAccountAuthenticated}, STUN {AdvertisedStunHost}:{AdvertisedStunPort})");
                     break;
                 }
                 case "auth_updated":
                 {
                     bool accountAuthed = root.TryGetProperty("accountAuthenticated", out var aa) &&
                                          aa.ValueKind == JsonValueKind.True;
-                    _accountAuthenticated = accountAuthed;
+                    if (socket != _ws || !_isTransportRegistered || _registerInFlight) break;
                     if (accountAuthed)
                     {
+                        if (_ltoken.Length == 0 || CurrentLoginGeneration(root) is not long generation) break;
+                        _authenticatedLogin = new AuthenticatedLogin(socket, generation);
                         _rejectedAuthDeviceId = string.Empty;
                     }
+                    else
+                    {
+                        _authenticatedLogin = null;
+                    }
 
-                    _log.Info($"Signaling auth updated (accountAuthenticated={_accountAuthenticated})");
-                    AccountAuthStatusChanged?.Invoke(_accountAuthenticated);
+                    _log.Info($"Signaling auth updated (accountAuthenticated={IsAccountAuthenticated})");
+                    AccountAuthStatusChanged?.Invoke(IsAccountAuthenticated);
                     break;
                 }
                 case "connect_cooldown":
@@ -266,29 +290,34 @@ public sealed partial class SignalingClient : IDisposable
                     ConnectCooldownUpdated?.Invoke(remainingMs, reason);
                     break;
                 }
+                case "peer_session_result":
+                {
+                    if (root.TryGetProperty("requestId", out var id) && id.ValueKind == JsonValueKind.String &&
+                        _peerActions.TryGetValue(id.GetString()!, out var reply) &&
+                        root.TryGetProperty("status", out var status) && status.ValueKind == JsonValueKind.String)
+                        reply.TrySetResult(status.GetString() switch
+                        {
+                            "ok" => PeerSessionResult.Applied,
+                            "changed" => PeerSessionResult.Changed,
+                            _ => PeerSessionResult.Failed
+                        });
+                    break;
+                }
                 case "account_devices_sync":
                 {
-                    if (!string.IsNullOrEmpty(_ltoken) && !_accountAuthenticated)
-                    {
-                        _accountAuthenticated = true;
-                        _rejectedAuthDeviceId = string.Empty;
-                        AccountAuthStatusChanged?.Invoke(true);
-                    }
+                    if (AccountPushGeneration(socket, root) is not long generation ||
+                        !root.TryGetProperty("devices", out var devices) || devices.ValueKind != JsonValueKind.Array)
+                        break;
 
-                    if (root.TryGetProperty("devices", out var devsEl) && devsEl.ValueKind == JsonValueKind.Array)
-                    {
-                        var list = devsEl.Deserialize<List<AccountDeviceDto>>(JsonOpts) ?? [];
-                        AccountDevicesSyncReceived?.Invoke(list);
-                    }
-
+                    var list = devices.Deserialize<List<AccountDeviceDto>>(JsonOpts) ?? [];
+                    if (generation == AccountPushGeneration(socket, root))
+                        AccountDevicesSyncReceived?.Invoke(generation, list);
                     break;
                 }
                 case "account_revoked":
                 {
-                    string reason = root.TryGetProperty("reason", out var r) && r.ValueKind == JsonValueKind.String
-                        ? r.GetString() ?? "Revoked"
-                        : "Revoked";
-                    AccountRevokedReceived?.Invoke(reason);
+                    if (AccountPushGeneration(socket, root) is long generation)
+                        AccountRevokedReceived?.Invoke(generation);
                     break;
                 }
                 case "power_command":
@@ -603,6 +632,7 @@ public sealed partial class SignalingClient : IDisposable
                 {
                     var args = new ConnectChallengeEventArgs
                     {
+                        ViewOnly = root.TryGetProperty("viewOnly", out var viewOnly) && viewOnly.ValueKind == JsonValueKind.True,
                         SessionId = root.GetProperty("sessionId").GetString() ?? string.Empty,
                         HostDeviceId = root.GetProperty("hostDeviceId").GetString() ?? string.Empty,
                         HostName = root.TryGetProperty("hostName", out var hn)
@@ -954,7 +984,7 @@ public sealed partial class SignalingClient : IDisposable
                             : string.Empty
                     };
                     if (_pendingSessionEnds.ContainsKey(args.SessionId)) break;
-                    _liveSessions[args.SessionId] = (_serverUrl, _deviceId);
+                    _liveSessions[args.SessionId] = ((_serverUrl, _deviceId), true);
                     SessionEstablishedReceived?.Invoke(args);
                     break;
                 }
@@ -1002,10 +1032,9 @@ public sealed partial class SignalingClient : IDisposable
                     string reason = root.TryGetProperty("reason", out var r) && r.ValueKind == JsonValueKind.String
                         ? r.GetString() ?? "Peer ended session"
                         : "Peer ended session";
-                    if (root.TryGetProperty("peerOffline", out var po) && po.ValueKind == JsonValueKind.True)
-                    {
-                        reason = PeerOfflineReason;
-                    }
+                    bool peerOffline = root.TryGetProperty("peerOffline", out var po) && po.ValueKind == JsonValueKind.True;
+                    if (peerOffline) reason = PeerOfflineReason;
+                    else if (reason == PeerOfflineReason) reason = "Peer ended session";
 
                     int cooldownMs = root.TryGetProperty("remainingMs", out var rm) &&
                                      rm.ValueKind == JsonValueKind.Number
@@ -1018,8 +1047,13 @@ public sealed partial class SignalingClient : IDisposable
                         ConnectCooldownUpdated?.Invoke(cooldownMs, "SESSION_ENDED");
                     }
 
-                    _liveSessions.TryRemove(sid, out _);
-                    _pendingSessionEnds.TryRemove(sid, out _);
+                    // A signaling drop can leave direct media running. Its owner retires the
+                    // heartbeat entry when the transport actually ends.
+                    if (!peerOffline)
+                    {
+                        ForgetLiveSession(sid);
+                        _pendingSessionEnds.TryRemove(sid, out _);
+                    }
                     _relayQueues.TryRemove((sid.ToUpperInvariant(), "video"), out _);
                     _relayQueues.TryRemove((sid.ToUpperInvariant(), "audio"), out _);
                     ReleaseRelayChannel(sid);
@@ -1178,6 +1212,7 @@ public sealed partial class SignalingClient : IDisposable
         NotifyNetworkRecovered();
         if (_isTransportRegistered && Volatile.Read(ref _disposed) == 0)
         {
+            _ = _routeIpv4.RefreshAsync(reconnect: true);
             NetworkAddressUpdated?.Invoke();
         }
     }
@@ -1406,6 +1441,7 @@ public sealed partial class SignalingClient : IDisposable
                 }
 
                 using var ws = new ClientWebSocket();
+                _ = _routeIpv4.RefreshAsync(reconnect: true);
                 activeWs = ws;
                 ws.Options.KeepAliveInterval = TimeSpan.FromSeconds(15);
                 ws.Options.HttpVersion = HttpVersion.Version11;
@@ -1480,7 +1516,7 @@ public sealed partial class SignalingClient : IDisposable
 
                 _ws = ws;
                 _isTransportRegistered = false;
-                _accountAuthenticated = false;
+                _authenticatedLogin = null;
                 _registerInFlight = true;
                 var registerTcs = BeginPendingRegister();
                 var profile = _powerProfile;
@@ -1491,16 +1527,20 @@ public sealed partial class SignalingClient : IDisposable
                 _lastRegisterLtoken = reqLtoken;
                 _registeredLtoken = reqLtoken;
                 _pendingFallbackDeviceSecret = DeviceIdentity.GenerateDeviceSecret();
+                _registeredStandaloneFiles = CanHostStandaloneFiles();
                 bool registerSent = await SendJsonAsync(ws, new
                 {
                     type = "register",
+                    routeIpv4 = _routeIpv4.Address,
                     deviceId = reqDeviceId,
                     deviceSecret = _deviceSecret,
                     fallbackDeviceSecret = _pendingFallbackDeviceSecret,
                     instanceId = _instanceId,
                     supportsDeviceIdReassign = true,
                     deviceName = _deviceName,
+                    allowInput = _allowRemote && CanHostInput(),
                     allowRemote = _allowRemote,
+                    allowStandaloneFiles = _registeredStandaloneFiles,
                     allowQuickLaunch = _allowQuickLaunch,
                     capabilities = new { remoteUpdate = CanReceiveRemoteUpdate },
                     clientVersion = AppVersionInfo.Current,
@@ -1572,7 +1612,7 @@ public sealed partial class SignalingClient : IDisposable
                 if (activeWs != null && ReferenceEquals(_ws, activeWs))
                 {
                     _isTransportRegistered = false;
-                    _accountAuthenticated = false;
+                    _authenticatedLogin = null;
                     _registerInFlight = false;
                     Interlocked.CompareExchange(ref _ws, null, activeWs);
                 }

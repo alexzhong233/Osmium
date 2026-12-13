@@ -303,6 +303,7 @@ OSMIUM_API int32_t Osmium_RestoreVirtualDisplayPlacement(uint32_t slotId, const 
 OSMIUM_API int32_t Osmium_BeginHostDisplayBehavior(
     int32_t behavior, int32_t width, int32_t height, int32_t refreshHz, OsmiumVirtualDisplayInfo* outInfo);
 OSMIUM_API int32_t Osmium_EndHostDisplayBehavior(uint32_t slotId);
+OSMIUM_API int32_t Osmium_RunDisplayRecovery(uintptr_t pipe, uintptr_t ready, uintptr_t owner);
 OSMIUM_API int32_t Osmium_RunSystemService(void);
 OSMIUM_API int32_t Osmium_RunOneShotSasService(void);
 OSMIUM_API int32_t Osmium_RunInputAgent(void);
@@ -421,12 +422,17 @@ OSMIUM_API int32_t Osmium_StartHostSession(
     const OsmiumClientConfig* negotiatedClientProfile,
     const OsmiumHostCallbacks* callbacks,
     void** outHostHandle);
+OSMIUM_API int32_t Osmium_StartMirroredHostSession(
+    void* transport, const OsmiumHostConfig* config, const OsmiumClientConfig* profile,
+    const OsmiumHostCallbacks* callbacks, void** outHostHandle);
 
 OSMIUM_API void Osmium_StopHostSession(void* hostHandle);
 OSMIUM_API int32_t Osmium_AttachHostAudioTransport(void* hostHandle, void* audioTransport);
 OSMIUM_API void Osmium_HostSetFixedFrameRate(void* hostHandle, int32_t enabled);
 OSMIUM_API void Osmium_HostAllowPrivacyScreen(void* hostHandle, const wchar_t* wallpaperPath);
 OSMIUM_API void Osmium_HostSetVirtualKeyboardPermission(void* hostHandle, int32_t allowed);
+typedef int32_t (*OsmiumHidMaestroCallback)(void* session, int32_t operation, int32_t first, int32_t second);
+OSMIUM_API void Osmium_HostConfigureInputDrivers(void* hostHandle, OsmiumHidMaestroCallback callback);
 OSMIUM_API int32_t Osmium_HostSendAuxData(void* hostHandle, const uint8_t* data, int32_t length);
 
 OSMIUM_API int32_t Osmium_StartClientEmbedded(
@@ -438,6 +444,11 @@ OSMIUM_API int32_t Osmium_StartClientEmbedded(
     const OsmiumClientConfig* config,
     const OsmiumClientCallbacks* callbacks,
     void** outClientHandle);
+
+// View-only is fixed before the first control packet or input worker can start.
+OSMIUM_API int32_t Osmium_StartViewerEmbedded(
+    void* transport, void* swapChainPanelIUnknown, int32_t initialWidth, int32_t initialHeight, float dpiScale,
+    const OsmiumClientConfig* config, const OsmiumClientCallbacks* callbacks, void** outClientHandle);
 
 OSMIUM_API void Osmium_StopClientEmbedded(void* clientHandle);
 OSMIUM_API int32_t Osmium_AttachClientAudioTransport(void* clientHandle, void* audioTransport);
@@ -451,6 +462,7 @@ OSMIUM_API void Osmium_ClientSetDisplayMode(void* clientHandle, int32_t mode);
 /// describe how far the hidden overflow is scrolled (0 = centred).
 OSMIUM_API void Osmium_ClientSetViewPan(void* clientHandle, float panX, float panY);
 OSMIUM_API void Osmium_ClientSetViewRotation(void* clientHandle, int32_t quarterTurns);
+OSMIUM_API uint32_t Osmium_ClientPresentedFrameId(void* clientHandle);
 OSMIUM_API void Osmium_ClientSwitchDisplay(void* clientHandle, int32_t displayIndex);
 OSMIUM_API void Osmium_ClientRequestDesktopPair(void* clientHandle, uint32_t requestId, int32_t enabled);
 OSMIUM_API void Osmium_ClientSetDesktopPairViews(void* clientHandle, int32_t enabled,
@@ -477,12 +489,17 @@ OSMIUM_API void Osmium_ClientSetVirtualAudio(
     int32_t virtualSpeaker,
     int32_t virtualMic,
     const char* localMicDeviceId);
+// 0 = off, 1 = waiting for host or capture, 2 = capturing.
+OSMIUM_API int32_t Osmium_ClientGetMicState(void* clientHandle);
 OSMIUM_API void Osmium_ClientSendSystemAction(void* clientHandle, int32_t action);
+OSMIUM_API int32_t Osmium_ClientSendLockPin(void* clientHandle, uint64_t readyAtMs, const uint8_t* digits, int32_t length);
 OSMIUM_API void Osmium_ClientSendKey(void* clientHandle, uint16_t vkCode, uint16_t scanCode, int32_t isDown,
                                      int32_t isExtended);
 OSMIUM_API void Osmium_ClientSendKeyboardKey(void* clientHandle, uint16_t scanCode, uint16_t vkCode, int32_t edge, int32_t mapping);
 OSMIUM_API void Osmium_ClientResetKeyboard(void* clientHandle);
 OSMIUM_API void Osmium_ClientPreferVirtualKeyboard(void* clientHandle, int32_t preferred);
+OSMIUM_API void Osmium_ClientSetInputBackend(void* clientHandle, int32_t useDriver);
+OSMIUM_API void Osmium_ClientSelectInputBackend(void* clientHandle, int32_t backend);
 OSMIUM_API void Osmium_ClientSendUnicodeText(void* clientHandle, const uint8_t* text, int32_t length);
 OSMIUM_API void Osmium_ClientSendMouseMove(void* clientHandle, int32_t isAbsolute, float xOrDeltaX, float yOrDeltaY);
 OSMIUM_API void Osmium_ClientSetMouseMotionMode(void* clientHandle, int32_t isAbsolute);
@@ -490,6 +507,7 @@ OSMIUM_API void Osmium_ClientSendMouseButton(void* clientHandle, uint8_t button,
 
 OSMIUM_API void Osmium_ClientReleaseHeldInput(void* clientHandle, int32_t includeKeys);
 OSMIUM_API void Osmium_ClientSendMouseWheel(void* clientHandle, int16_t deltaX, int16_t deltaY);
+// windowFocused: 1 foreground, 0 background, -1 modal (keep connected with neutral input).
 OSMIUM_API void Osmium_ClientPollInput(void* clientHandle, int32_t windowFocused);
 OSMIUM_API void Osmium_ClientSetOverlayVisible(void* clientHandle, int32_t visible);
 OSMIUM_API void Osmium_ClientSetVsync(void* clientHandle, int32_t enableVsync);

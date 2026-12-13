@@ -491,8 +491,8 @@ class NativeBindings {
 
     setMicCaptureEnabled = _lib
         .lookupFunction<
-          Void Function(Pointer<Void>, Int32),
-          void Function(Pointer<Void>, int)
+          Int32 Function(Pointer<Void>, Int32),
+          int Function(Pointer<Void>, int)
         >('OsmiumMobile_SetMicCaptureEnabled');
 
     setTextFocusTracking = _lib
@@ -506,6 +506,13 @@ class NativeBindings {
           Void Function(Pointer<Void>, Int32),
           void Function(Pointer<Void>, int)
         >('OsmiumMobile_SendSystemAction');
+
+    if (_lib.providesSymbol('OsmiumMobile_SendLockPin')) {
+      sendLockPin = _lib.lookupFunction<
+        Int32 Function(Pointer<Void>, Uint64, Pointer<Uint8>, Int32),
+        int Function(Pointer<Void>, int, Pointer<Uint8>, int)
+      >('OsmiumMobile_SendLockPin');
+    }
 
     requestIdr = _lib
         .lookupFunction<
@@ -669,6 +676,13 @@ class NativeBindings {
 
   late final void Function(Pointer<Void>, int, double, double) sendMouseMove;
   late final void Function(Pointer<Void>, int, int) sendMouseButton;
+  late final void Function(Pointer<Void>, int)? releaseHeldInput =
+      _lib.providesSymbol('OsmiumMobile_ReleaseHeldInput')
+      ? _lib.lookupFunction<
+          Void Function(Pointer<Void>, Int32),
+          void Function(Pointer<Void>, int)
+        >('OsmiumMobile_ReleaseHeldInput')
+      : null;
   late final void Function(Pointer<Void>, int, int, double, double)?
       sendMouseClick = _lookupSendMouseClick();
   late final void Function(Pointer<Void>, int, int) sendMouseWheel;
@@ -686,6 +700,20 @@ class NativeBindings {
   late final void Function(Pointer<Void>, int, int, int, int, int, int)
   updateVideoParams;
   late final void Function(Pointer<Void>, int, int) setMouseMode;
+  late final void Function(Pointer<Void>, int)? setInputBackend =
+      _lib.providesSymbol('OsmiumMobile_SetInputBackend')
+      ? _lib.lookupFunction<
+          Void Function(Pointer<Void>, Int32),
+          void Function(Pointer<Void>, int)
+        >('OsmiumMobile_SetInputBackend')
+      : null;
+  late final void Function(Pointer<Void>, int)? selectInputBackend =
+      _lib.providesSymbol('OsmiumMobile_SelectInputBackend')
+      ? _lib.lookupFunction<
+          Void Function(Pointer<Void>, Int32),
+          void Function(Pointer<Void>, int)
+        >('OsmiumMobile_SelectInputBackend')
+      : null;
   late final void Function(Pointer<Void>, int) setAudioMute;
 
   /// Local playback gain. Optional: engine builds that do not export it (the
@@ -815,9 +843,10 @@ class NativeBindings {
   }
 
   late final void Function(Pointer<Void>, int, int) setVirtualAudio;
-  late final void Function(Pointer<Void>, int) setMicCaptureEnabled;
+  late final int Function(Pointer<Void>, int) setMicCaptureEnabled;
   late final void Function(Pointer<Void>, int) setTextFocusTracking;
   late final void Function(Pointer<Void>, int) sendSystemAction;
+  int Function(Pointer<Void>, int, Pointer<Uint8>, int)? sendLockPin;
   late final void Function(Pointer<Void>) requestIdr;
   late final int Function(Pointer<Void>, Pointer<Uint8>, int) sendAuxData;
 }

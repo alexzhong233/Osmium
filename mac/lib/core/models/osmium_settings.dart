@@ -85,11 +85,13 @@ class OsmiumSettings {
     this.requireApprovalDialog = false,
     this.useFixedAccessCode = false,
     this.allowRemoteControl = true,
+    this.hostViewOnlyApproved = false,
     this.hostCaptureAudio = true,
     this.hostCaptureCursor = true,
     this.hostAllowInputControl = true,
     this.hostAllowFileTransfer = true,
     this.standaloneFileTransferEnabled = true,
+    this.standaloneFileTransferExplicit = false,
     this.standaloneFileTransferRoot = '',
     this.standaloneFileTransferExtraRoots = const [],
     this.hostAllowClipboard = false,
@@ -121,6 +123,8 @@ class OsmiumSettings {
     this.hiddenSidebarDeviceIds = const [],
     this.unlockBitrate = false,
     this.hostDisplayIndex = 0,
+    this.hostX11Monitor = '',
+    this.hostMacDisplayUuid = '',
     this.hostMaxWidth = 0,
     this.hostMaxHeight = 0,
     this.hostLimitVideoRates = false,
@@ -134,6 +138,7 @@ class OsmiumSettings {
     this.hostUsePrivacyWallpaper = false,
     this.hostNotifyOnConnect = true,
     this.hostFlashDockOnConnect = true,
+    this.allowCaptureSettingsWhileControlled = false,
     this.hostLockWindowDuringRemote = false,
     this.hostLockScreenAfterSession = false,
   });
@@ -144,6 +149,12 @@ class OsmiumSettings {
   final int desiredBitrateKbps;
   final bool autoBitrate;
   final VideoCodecPref codecPref;
+
+  OsmiumSettings get forDecoder {
+    final size = OsmiumConstants.fitDecoderResolution(desiredWidth, desiredHeight);
+    if (size == (desiredWidth, desiredHeight)) return this;
+    return copyWith(desiredWidth: size.$1, desiredHeight: size.$2);
+  }
 
   /// Bitrate ceiling sent to the host. In auto mode it follows resolution and
   /// frame rate (same table as the desktop client); the host's congestion
@@ -165,8 +176,13 @@ class OsmiumSettings {
   }) {
     final effW = width > 0 ? width : 1920;
     final effH = height > 0 ? height : 1080;
-    final fpsFactor = (fps <= 60 ? fps : math.sqrt(fps / 60.0) * 60.0) / 30.0;
     final pixels = effW * effH;
+    final highResWeight = ((pixels - 1920 * 1080) / (2560 * 1440 - 1920 * 1080))
+        .clamp(0.0, 1.0);
+    final linearFpsLimit = 60.0 + 120.0 * highResWeight;
+    final fpsFactor = fps <= linearFpsLimit
+        ? fps / 30.0
+        : linearFpsLimit / 30.0 * math.pow(fps / linearFpsLimit, 0.75);
     const table = <(int, double)>[
       (640 * 360, 1.0),
       (854 * 480, 2.0),
@@ -217,11 +233,15 @@ class OsmiumSettings {
   /// Also accept the Keychain-stored fixed code (Windows UseFixedAccessCode).
   final bool useFixedAccessCode;
   final bool allowRemoteControl;
+  // The old default for allowRemoteControl was true even on Macs without input access.
+  final bool hostViewOnlyApproved;
   final bool hostCaptureAudio;
   final bool hostCaptureCursor;
   final bool hostAllowInputControl;
   final bool hostAllowFileTransfer;
   final bool standaloneFileTransferEnabled;
+  // Older versions saved the enabled default even without a user choice.
+  final bool standaloneFileTransferExplicit;
   final String standaloneFileTransferRoot;
   final List<String> standaloneFileTransferExtraRoots;
   List<String> get standaloneFileTransferRoots => [
@@ -270,8 +290,12 @@ class OsmiumSettings {
   /// Raises the manual bitrate slider ceiling from 150 to 500 Mbps.
   final bool unlockBitrate;
 
-  /// Shared display, in the host's order (primary first, then left to right).
+  /// Preferred starting display. A temporary fallback never changes this index.
   final int hostDisplayIndex;
+
+  /// XRandR monitor name for an explicit selection, independent of layout and mode.
+  final String hostX11Monitor;
+  final String hostMacDisplayUuid;
 
   /// 0×0 keeps the display's native resolution.
   final int hostMaxWidth;
@@ -297,6 +321,7 @@ class OsmiumSettings {
 
   /// Windows HostFlashTaskbarOnConnect: badge and bounce the Dock icon.
   final bool hostFlashDockOnConnect;
+  final bool allowCaptureSettingsWhileControlled;
   final bool hostLockWindowDuringRemote;
   final bool hostLockScreenAfterSession;
 
@@ -322,11 +347,13 @@ class OsmiumSettings {
     bool? requireApprovalDialog,
     bool? useFixedAccessCode,
     bool? allowRemoteControl,
+    bool? hostViewOnlyApproved,
     bool? hostCaptureAudio,
     bool? hostCaptureCursor,
     bool? hostAllowInputControl,
     bool? hostAllowFileTransfer,
     bool? standaloneFileTransferEnabled,
+    bool? standaloneFileTransferExplicit,
     String? standaloneFileTransferRoot,
     List<String>? standaloneFileTransferExtraRoots,
     bool? hostAllowClipboard,
@@ -358,6 +385,8 @@ class OsmiumSettings {
     List<String>? hiddenSidebarDeviceIds,
     bool? unlockBitrate,
     int? hostDisplayIndex,
+    String? hostX11Monitor,
+    String? hostMacDisplayUuid,
     int? hostMaxWidth,
     int? hostMaxHeight,
     bool? hostLimitVideoRates,
@@ -371,6 +400,7 @@ class OsmiumSettings {
     bool? hostUsePrivacyWallpaper,
     bool? hostNotifyOnConnect,
     bool? hostFlashDockOnConnect,
+    bool? allowCaptureSettingsWhileControlled,
     bool? hostLockWindowDuringRemote,
     bool? hostLockScreenAfterSession,
   }) {
@@ -398,6 +428,9 @@ class OsmiumSettings {
           requireApprovalDialog ?? this.requireApprovalDialog,
       useFixedAccessCode: useFixedAccessCode ?? this.useFixedAccessCode,
       allowRemoteControl: allowRemoteControl ?? this.allowRemoteControl,
+      hostViewOnlyApproved: allowRemoteControl == false
+          ? false
+          : hostViewOnlyApproved ?? this.hostViewOnlyApproved,
       hostCaptureAudio: hostCaptureAudio ?? this.hostCaptureAudio,
       hostCaptureCursor: hostCaptureCursor ?? this.hostCaptureCursor,
       hostAllowInputControl:
@@ -405,6 +438,9 @@ class OsmiumSettings {
       hostAllowFileTransfer: hostAllowFileTransfer ?? this.hostAllowFileTransfer,
       standaloneFileTransferEnabled:
           standaloneFileTransferEnabled ?? this.standaloneFileTransferEnabled,
+      standaloneFileTransferExplicit: standaloneFileTransferEnabled == false
+          ? false
+          : standaloneFileTransferExplicit ?? this.standaloneFileTransferExplicit,
       standaloneFileTransferRoot:
           standaloneFileTransferRoot ?? this.standaloneFileTransferRoot,
       standaloneFileTransferExtraRoots:
@@ -443,6 +479,8 @@ class OsmiumSettings {
           hiddenSidebarDeviceIds ?? this.hiddenSidebarDeviceIds,
       unlockBitrate: unlockBitrate ?? this.unlockBitrate,
       hostDisplayIndex: hostDisplayIndex ?? this.hostDisplayIndex,
+      hostX11Monitor: hostX11Monitor ?? this.hostX11Monitor,
+      hostMacDisplayUuid: hostMacDisplayUuid ?? this.hostMacDisplayUuid,
       hostMaxWidth: hostMaxWidth ?? this.hostMaxWidth,
       hostMaxHeight: hostMaxHeight ?? this.hostMaxHeight,
       hostLimitVideoRates: hostLimitVideoRates ?? this.hostLimitVideoRates,
@@ -460,6 +498,8 @@ class OsmiumSettings {
       hostNotifyOnConnect: hostNotifyOnConnect ?? this.hostNotifyOnConnect,
       hostFlashDockOnConnect:
           hostFlashDockOnConnect ?? this.hostFlashDockOnConnect,
+      allowCaptureSettingsWhileControlled:
+          allowCaptureSettingsWhileControlled ?? this.allowCaptureSettingsWhileControlled,
       hostLockWindowDuringRemote:
           hostLockWindowDuringRemote ?? this.hostLockWindowDuringRemote,
       hostLockScreenAfterSession:
@@ -489,11 +529,13 @@ class OsmiumSettings {
     'requireApprovalDialog': requireApprovalDialog,
     'useFixedAccessCode': useFixedAccessCode,
     'allowRemoteControl': allowRemoteControl,
+    'hostViewOnlyApproved': hostViewOnlyApproved,
     'hostCaptureAudio': hostCaptureAudio,
     'hostCaptureCursor': hostCaptureCursor,
     'hostAllowInputControl': hostAllowInputControl,
     'hostAllowFileTransfer': hostAllowFileTransfer,
     'standaloneFileTransferEnabled': standaloneFileTransferEnabled,
+    'standaloneFileTransferExplicit': standaloneFileTransferExplicit,
     'standaloneFileTransferRoot': standaloneFileTransferRoot,
     'standaloneFileTransferExtraRoots': standaloneFileTransferExtraRoots,
     'hostAllowClipboard': hostAllowClipboard,
@@ -525,6 +567,8 @@ class OsmiumSettings {
     'hiddenSidebarDeviceIds': hiddenSidebarDeviceIds,
     'unlockBitrate': unlockBitrate,
     'hostDisplayIndex': hostDisplayIndex,
+    if (hostX11Monitor.isNotEmpty) 'hostX11Monitor': hostX11Monitor,
+    if (hostMacDisplayUuid.isNotEmpty) 'hostMacDisplayUuid': hostMacDisplayUuid,
     'hostMaxWidth': hostMaxWidth,
     'hostMaxHeight': hostMaxHeight,
     'hostLimitVideoRates': hostLimitVideoRates,
@@ -538,6 +582,7 @@ class OsmiumSettings {
     'hostUsePrivacyWallpaper': hostUsePrivacyWallpaper,
     'hostNotifyOnConnect': hostNotifyOnConnect,
     'hostFlashDockOnConnect': hostFlashDockOnConnect,
+    'allowCaptureSettingsWhileControlled': allowCaptureSettingsWhileControlled,
     'hostLockWindowDuringRemote': hostLockWindowDuringRemote,
     'hostLockScreenAfterSession': hostLockScreenAfterSession,
   };
@@ -581,11 +626,16 @@ class OsmiumSettings {
       requireApprovalDialog: json['requireApprovalDialog'] == true,
       useFixedAccessCode: json['useFixedAccessCode'] == true,
       allowRemoteControl: json['allowRemoteControl'] != false,
+      hostViewOnlyApproved: json['allowRemoteControl'] == true &&
+          json['hostViewOnlyApproved'] == true,
       hostCaptureAudio: json['hostCaptureAudio'] != false,
       hostCaptureCursor: json['hostCaptureCursor'] != false,
       hostAllowInputControl: json['hostAllowInputControl'] != false,
       hostAllowFileTransfer: json['hostAllowFileTransfer'] != false,
       standaloneFileTransferEnabled: json['standaloneFileTransferEnabled'] != false,
+      standaloneFileTransferExplicit:
+          json['standaloneFileTransferEnabled'] == true &&
+          json['standaloneFileTransferExplicit'] == true,
       standaloneFileTransferRoot: json['standaloneFileTransferRoot'] is String
           ? json['standaloneFileTransferRoot'] as String : '',
       standaloneFileTransferExtraRoots: (json['standaloneFileTransferExtraRoots'] is List
@@ -657,6 +707,8 @@ class OsmiumSettings {
         0,
         (json['hostDisplayIndex'] as num?)?.toInt() ?? 0,
       ),
+      hostX11Monitor: json['hostX11Monitor'] as String? ?? '',
+      hostMacDisplayUuid: json['hostMacDisplayUuid'] as String? ?? '',
       hostMaxWidth: math.max(0, (json['hostMaxWidth'] as num?)?.toInt() ?? 0),
       hostMaxHeight: math.max(0, (json['hostMaxHeight'] as num?)?.toInt() ?? 0),
       hostLimitVideoRates: json['hostLimitVideoRates'] == true,
@@ -689,6 +741,8 @@ class OsmiumSettings {
       hostUsePrivacyWallpaper: json['hostUsePrivacyWallpaper'] == true,
       hostNotifyOnConnect: json['hostNotifyOnConnect'] != false,
       hostFlashDockOnConnect: json['hostFlashDockOnConnect'] != false,
+      allowCaptureSettingsWhileControlled:
+          json['allowCaptureSettingsWhileControlled'] == true,
       hostLockWindowDuringRemote: json['hostLockWindowDuringRemote'] == true,
       hostLockScreenAfterSession: json['hostLockScreenAfterSession'] == true,
     );

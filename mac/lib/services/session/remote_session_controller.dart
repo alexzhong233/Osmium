@@ -151,7 +151,14 @@ const String _accountRequiredText = '仅已登录且状态正常的账户可发�
 const String _captchaRequiredText = '当日远控次数已达安全验证阈值，请先完成人机验证';
 
 /// Mirrors Windows `P2PCoordinator.FormatReject` (zh-CN strings).
-String formatConnectReject(ConnectRejectEvent rej, {String targetOsVersion = ''}) {
+String formatConnectReject(
+  ConnectRejectEvent rej, {
+  String targetOsVersion = '',
+  bool fileTransferOnly = false,
+}) {
+  final remoteDisabled = fileTransferOnly
+      ? '请在目标设备上开启独立文件传输。若已开启，请确认目标设备和服务器支持在关闭远程控制时传输文件。'
+      : '目标设备已关闭允许远程控制';
   final code = rej.code.trim().toUpperCase();
   if (int.tryParse(code) == OsmiumErrorCode.versionUnsupported ||
       code == 'VERSION_INCOMPATIBLE' ||
@@ -174,7 +181,7 @@ String formatConnectReject(ConnectRejectEvent rej, {String targetOsVersion = ''}
     case OsmiumErrorCode.deviceOffline:
       return '目标设备当前不在线';
     case OsmiumErrorCode.remoteDisabled:
-      return '目标设备已关闭允许远程控制';
+      return remoteDisabled;
     case OsmiumErrorCode.selfConnect:
       return '不能连接本机自身';
     case OsmiumErrorCode.reverseSession:
@@ -186,7 +193,7 @@ String formatConnectReject(ConnectRejectEvent rej, {String targetOsVersion = ''}
   // Host-originated string codes; the host sends English reasons.
   switch (code) {
     case 'REMOTE_DISABLED':
-      return '目标设备已关闭允许远程控制';
+      return remoteDisabled;
     case 'FILE_TRANSFER_DISABLED':
     case 'FILE_TRANSFER_NOT_ALLOWED':
       final platform = targetOsVersion.trim().toLowerCase();
@@ -243,7 +250,7 @@ class RemoteSessionController extends ChangeNotifier {
     OsmiumEngine Function()? isolateEngineFactory,
     TransportOpRunner? transportOpRunner,
     EngineOpRunner? engineOpRunner,
-  }) : _settings = initialSettings,
+  }) : _settings = initialSettings.forDecoder,
        _host = host,
        profile = profile ?? RemoteSessionProfile(),
        _isolateEngineFactory = isolateEngineFactory ?? OsmiumEngine.new,
@@ -315,7 +322,8 @@ class RemoteSessionController extends ChangeNotifier {
           final hz = display.refreshRate > 0
               ? display.refreshRate.round().clamp(30, OsmiumConstants.maxStreamFps)
               : 60;
-          return (width: w, height: h, refreshRate: hz);
+          final size = OsmiumConstants.fitDecoderResolution(w, h);
+          return (width: size.$1, height: size.$2, refreshRate: hz);
         }
       }
     } catch (_) {}
@@ -376,11 +384,11 @@ class RemoteSessionController extends ChangeNotifier {
       !isExtendedDisplay &&
       !viewOnly &&
       hostStatus.inputAllowed &&
-      (hostStatus.platform != 'macos' ||
-          hostStatus.speakerMuteSupported ||
-          virtualSpeaker);
+      hostStatus.supportsSpeakerToggle;
 
   bool _micEnabled = false;
+  int _micGeneration = 0;
+  int _micGenerationAtConnect = 0;
   bool get micEnabled => _micEnabled;
   bool get canUseMic =>
       !isExtendedDisplay &&
@@ -388,7 +396,7 @@ class RemoteSessionController extends ChangeNotifier {
       !viewOnlyLocked &&
       !_cancelling &&
       _sessionHandle != null &&
-      (_hostStatus.platform != 'macos' || _hostStatus.micPlayback);
+      _hostStatus.supportsMic;
   bool get canSendFiles => !_viewOnly && _auxChannel?.canSendFile == true;
 
   bool _pointerCaptureActive = false;
@@ -397,9 +405,9 @@ class RemoteSessionController extends ChangeNotifier {
   bool _viewOnly = false;
   bool get viewOnly => _viewOnly;
 
-  /// The host granted this session view-only, so input can't be turned back on.
-  bool get viewOnlyLocked =>
-      _request?.viewOnly == true || !_hostStatus.inputAllowed;
+  // Only a new handshake can restore a denied input grant.
+  bool _viewOnlyLocked = false;
+  bool get viewOnlyLocked => _viewOnlyLocked || !_hostStatus.inputAllowed;
 
   AuxTransferProgressEvent? _lastTransferProgress;
   AuxTransferProgressEvent? get lastTransferProgress => _lastTransferProgress;
@@ -432,11 +440,8 @@ class RemoteSessionController extends ChangeNotifier {
   late final _gamepadMouse = GamepadMouse(
     onActivate: (index) => _sendGamepad(index, _gamepads[index], neutral: true),
     move: sendRelativeMouse,
-    button: (button, down) => engine.sendMouseButton(
-      _sessionHandle,
-      button: _settings.swapMouseButtons ? 4 - button : button,
-      isDown: down,
-    ),
+    button: (button, down) =>
+        sendMouseButton(_settings.swapMouseButtons ? 4 - button : button, down),
     scroll: (dx, dy) {
       final sign = _settings.reverseScroll ? -1 : 1;
       sendMouseWheel(dx: dx * sign, dy: dy * sign);
@@ -585,6 +590,7 @@ class RemoteSessionController extends ChangeNotifier {
     _request = req;
     _hostName = req.targetDeviceName;
     _viewOnly = req.viewOnly;
+    _viewOnlyLocked = req.viewOnly;
     _hostStatus = const HostSessionStatusDto();
     _shownWindowsFpsLimit = null;
     _virtualSpeaker = false;
@@ -593,6 +599,7 @@ class RemoteSessionController extends ChangeNotifier {
     _pendingCaptcha = null;
     _hasReceivedFirstFrame = false;
     _profileRestored = false;
+    _micGenerationAtConnect = _micGeneration;
     _requestSubmitted = false;
     _signalingEndSent = false;
     _sessionConfirmed = false;
@@ -739,7 +746,11 @@ class RemoteSessionController extends ChangeNotifier {
           return null;
         }
         _pendingCaptcha = challenge;
-        _fail(formatConnectReject(result, targetOsVersion: req.targetOsVersion));
+        _fail(formatConnectReject(
+          result,
+          targetOsVersion: req.targetOsVersion,
+          fileTransferOnly: req.fileTransferOnly,
+        ));
         return null;
       }
       if (result is _TimeoutSentinel) {
@@ -765,20 +776,23 @@ class RemoteSessionController extends ChangeNotifier {
       final nativeExtSpec = req.extendedDisplay
           ? resolveNativeExtendedDisplaySpec()
           : null;
-      final extWidth = req.extendedDisplay
+      final requestedWidth = req.extendedDisplay
           ? ((req.extendedDisplayWidth > 0
                     ? req.extendedDisplayWidth
                     : nativeExtSpec!.width)
                 .clamp(320, OsmiumConstants.maxStreamWidth) &
               ~1)
           : 0;
-      final extHeight = req.extendedDisplay
+      final requestedHeight = req.extendedDisplay
           ? ((req.extendedDisplayHeight > 0
                     ? req.extendedDisplayHeight
                     : nativeExtSpec!.height)
                 .clamp(320, OsmiumConstants.maxStreamHeight) &
               ~1)
           : 0;
+      final (extWidth, extHeight) = req.extendedDisplay
+          ? OsmiumConstants.fitDecoderResolution(requestedWidth, requestedHeight)
+          : (0, 0);
       final extRefreshHz = req.extendedDisplay
           ? (req.extendedDisplayRefreshRate > 0
                   ? req.extendedDisplayRefreshRate
@@ -843,6 +857,10 @@ class RemoteSessionController extends ChangeNotifier {
         return;
       }
       if (challenge == null) return;
+      if (!req.fileTransferOnly && !req.extendedDisplay) {
+        _viewOnlyLocked = req.viewOnly || challenge.viewOnly;
+        _viewOnly = _viewOnlyLocked;
+      }
       final encodedNonce = challenge.hostChallengeNonceBase64;
       final fileChallenge = encodedNonce.startsWith(fileWorkspaceChallengePrefix);
       if (req.fileTransferOnly && challenge.relayOnly) {
@@ -1707,7 +1725,6 @@ class RemoteSessionController extends ChangeNotifier {
               FileTransferDirection.controllerToHost) {
         return;
       }
-      unawaited(platformBridge.writeSessionClipboard(paths));
       lastReceivedFile = paths.firstOrNull;
       _emitToast('已接收${paths.length}个文件');
     });
@@ -1776,7 +1793,17 @@ class RemoteSessionController extends ChangeNotifier {
               final sizeChanged =
                   next.streamWidth != prev.streamWidth ||
                   next.streamHeight != prev.streamHeight;
+              // An explicit start before the first status already allows playback.
+              if (next.extendedDisplay != prev.extendedDisplay ||
+                  (next.micMode != prev.micMode &&
+                      (prev.micMode != HostMicMode.unknown ||
+                          next.micMode == HostMicMode.unavailable))) {
+                _stopMic();
+              }
               _hostStatus = next;
+              if (!next.inputAllowed && _request?.extendedDisplay == false) {
+                _viewOnlyLocked = true;
+              }
               if (actionChanged) {
                 if (next.lastAction == 'VIRTUAL_SPEAKER_ROUTE_FAILED') {
                   _emitToast('被控端静音切换失败，请重试');
@@ -1786,7 +1813,6 @@ class RemoteSessionController extends ChangeNotifier {
                   _emitToast('被控端虚拟音频驱动未就绪，无法启用');
                 }
               }
-              if (!canUseMic && _micEnabled) _setMic(false);
               if (next.requiresSecureDesktopInput && _pointerCaptureActive) {
                 releaseHeldInput();
                 unawaited(togglePointerCapture());
@@ -1808,6 +1834,9 @@ class RemoteSessionController extends ChangeNotifier {
                 }
               }
               _virtualSpeaker = next.virtualSpeakerActive;
+              if (_micEnabled && prev.micMode == HostMicMode.unknown && next.supportsVirtualMic) {
+                _setVirtualSpeaker(_virtualSpeaker);
+              }
               final wantSpeaker =
                   profile.virtualSpeaker ??
                   (_settings.enableAudio && _settings.muteHostSpeakers
@@ -2067,7 +2096,9 @@ class RemoteSessionController extends ChangeNotifier {
     bool suppressStart = false,
     bool neutral = false,
   }) {
-    if (state != null && index != 0 && !_settings.multiController) return;
+    if (state != null && (_viewOnly || (index != 0 && !_settings.multiController))) {
+      return;
+    }
     var buttons = state?.buttonsMask ?? 0;
     if (suppressStart) buttons &= ~GamepadMouse.start;
     if (_startTaps.containsKey(index)) buttons |= GamepadMouse.start;
@@ -2110,10 +2141,11 @@ class RemoteSessionController extends ChangeNotifier {
   /// request can be lost, and hosts that predate it never answer at all.
   void _requestTextFocus() {
     _textFocusTimer?.cancel();
+    if (_viewOnlyLocked) return;
     var tries = 1;
     engine.setTextFocusTracking(_sessionHandle, true);
     _textFocusTimer = Timer.periodic(const Duration(seconds: 2), (timer) {
-      if (_disposed || _textFocusAnswered || tries >= 5) {
+      if (_disposed || _viewOnlyLocked || _textFocusAnswered || tries >= 5) {
         timer.cancel();
         return;
       }
@@ -2257,9 +2289,9 @@ class RemoteSessionController extends ChangeNotifier {
 
   void sendMouseClick(int button) {
     if (_viewOnly || _sessionHandle == null) return;
-    engine.sendMouseButton(_sessionHandle, button: button, isDown: true);
+    sendMouseButton(button, true);
     Future.delayed(const Duration(milliseconds: 24), () {
-      engine.sendMouseButton(_sessionHandle, button: button, isDown: false);
+      sendMouseButton(button, false);
     });
   }
 
@@ -2298,6 +2330,7 @@ class RemoteSessionController extends ChangeNotifier {
   /// Releases everything the host may still think is held, e.g. after the
   /// window loses focus mid-chord.
   void releaseHeldInput() {
+    if (_viewOnly && _viewOnlyLocked) return;
     _resetGamepadMouse();
     if (_sessionHandle == null) return;
     engine.releaseHeldInput(_sessionHandle, includeKeys: true);
@@ -2349,7 +2382,7 @@ class RemoteSessionController extends ChangeNotifier {
         _settings.swapMouseButtons != next.swapMouseButtons) {
       _resetGamepadMouse();
     }
-    _settings = next;
+    _settings = next.forDecoder;
     if (focusMuteChanged) _updateAudioMute();
     if (absoluteMouseChanged) _syncMouseMode();
     if (auxChanged) _publishAuxSettings();
@@ -2382,10 +2415,18 @@ class RemoteSessionController extends ChangeNotifier {
     );
   }
 
-  void switchDisplay(int displayIndex) {
+  void switchDisplay(int displayIndex) =>
+      _switchDisplay(displayIndex, remember: true);
+
+  void _switchDisplay(int displayIndex, {required bool remember}) {
     if (_sessionHandle == null || isExtendedDisplay) return;
     engine.switchDisplay(_sessionHandle, displayIndex);
+    if (!remember) return;
     profile.displayIndex = displayIndex;
+    profile.displayKey = _hostStatus.displays
+        .where((d) => d.index == displayIndex)
+        .firstOrNull
+        ?.displayKey;
     _saveProfile();
     _emitToast('正在切换显示器${displayIndex + 1}');
   }
@@ -2422,29 +2463,46 @@ class RemoteSessionController extends ChangeNotifier {
     final enabled = !_micEnabled;
     if (enabled) {
       final session = _sessionHandle;
+      final generation = ++_micGeneration;
       final granted = await platformBridge.requestMicrophonePermission();
-      if (!canUseMic || _sessionHandle != session || _disposed) return;
+      if (!canUseMic || _sessionHandle != session || _disposed ||
+          generation != _micGeneration) {
+        return;
+      }
       if (!granted) {
         _emitToast('请授予麦克风权限');
         return;
       }
     }
-    _setMic(enabled);
-    profile.micEnabled = enabled;
-    _saveProfile();
+    if (!_setMic(enabled)) {
+      _emitToast('无法启动麦克风');
+      return;
+    }
+    if (_hostStatus.supportsVirtualMic ||
+        (!enabled && profile.micEnabled == true)) {
+      profile.micEnabled = enabled;
+      _saveProfile();
+    }
     notifyListeners();
   }
 
-  void _setMic(bool enabled) {
+  void _stopMic() {
+    _micGeneration++;
+    if (_micEnabled) _setMic(false);
+  }
+
+  bool _setMic(bool enabled) {
+    if (!engine.setMicCaptureEnabled(_sessionHandle, enabled)) return false;
     _micEnabled = enabled;
-    if (_hostStatus.platform != 'macos') {
+    if (_hostStatus.supportsVirtualMic ||
+        (_hostStatus.micMode == HostMicMode.unknown && _hostStatus.platform == 'windows')) {
       engine.setVirtualAudio(
         _sessionHandle,
         virtualSpeaker: _virtualSpeaker,
         virtualMic: enabled,
       );
     }
-    engine.setMicCaptureEnabled(_sessionHandle, enabled);
+    return true;
   }
 
   bool get _shouldHideHostCursor =>
@@ -2455,7 +2513,7 @@ class RemoteSessionController extends ChangeNotifier {
 
   void _syncMouseMode() {
     final sess = _sessionHandle;
-    if (sess == null) return;
+    if (sess == null || _viewOnlyLocked) return;
     engine.setMouseMode(
       sess,
       mouseMode: _pointerCaptureActive ? 1 : 0,
@@ -2465,8 +2523,12 @@ class RemoteSessionController extends ChangeNotifier {
 
   Future<void> togglePointerCapture() async {
     final next = !_pointerCaptureActive;
-    if (next && _hostStatus.requiresSecureDesktopInput) return;
+    if (next && (_viewOnly || _hostStatus.requiresSecureDesktopInput)) return;
     final ok = await platformBridge.setPointerCapture(next);
+    if (ok && next && (_viewOnly || _cancelling || _disposed)) {
+      await platformBridge.setPointerCapture(false);
+      return;
+    }
     _pointerCaptureActive = ok;
     _syncMouseMode();
     notifyListeners();
@@ -2478,8 +2540,8 @@ class RemoteSessionController extends ChangeNotifier {
     _viewOnly = !_viewOnly;
     _publishAuxSettings();
     if (_viewOnly) {
+      _stopMic();
       releaseHeldInput();
-      if (_micEnabled) _setMic(false);
     }
     _syncMouseMode();
     if (_settings.captureSystemKeys) {
@@ -2517,11 +2579,19 @@ class RemoteSessionController extends ChangeNotifier {
     }
     _profileRestored = true;
     if (isExtendedDisplay) return;
-    final display = profile.displayIndex;
-    if (display != null &&
-        display != _hostStatus.activeDisplayIndex &&
-        _hostStatus.displays.any((d) => d.index == display)) {
-      switchDisplay(display);
+    final preferred = profile.displayIndex;
+    final displays = _hostStatus.displays;
+    if (preferred != null && preferred >= 0 && displays.isNotEmpty) {
+      final key = profile.displayKey;
+      final match = key == null
+          ? displays.where((d) => d.index == preferred).firstOrNull
+          : displays.where((d) => d.displayKey == key).singleOrNull;
+      final target = match ??
+          displays.where((d) => d.isPrimary).firstOrNull ??
+          displays.first;
+      if (target.index != _hostStatus.activeDisplayIndex) {
+        _switchDisplay(target.index, remember: false);
+      }
     }
     if (profile.privacyScreen == true &&
         canTogglePrivacyScreen &&
@@ -2529,13 +2599,17 @@ class RemoteSessionController extends ChangeNotifier {
       sendSystemAction(6);
     }
     if (profile.audioMuted == true && !_audioMuted) toggleMute();
-    if (profile.micEnabled == true && !_micEnabled) {
+    // Only a known virtual input can be restored without a deliberate start.
+    if (_micGeneration == _micGenerationAtConnect &&
+        profile.micEnabled == true &&
+        !_micEnabled &&
+        _hostStatus.supportsVirtualMic) {
       unawaited(toggleMicPassthrough());
     }
   }
 
   void sendSystemAction(int action) {
-    if (isExtendedDisplay) return;
+    if (_viewOnly || isExtendedDisplay) return;
     engine.sendSystemAction(_sessionHandle, action);
   }
 
@@ -2560,7 +2634,7 @@ class RemoteSessionController extends ChangeNotifier {
     final clipboard = _clipboard;
     final sent = await clipboard?.push();
     if (identical(_clipboard, clipboard) && !_viewOnly) {
-      _emitToast(sent == true ? '已发送到远端剪贴板' : '无可发送的剪贴板内容');
+      _emitToast(sent == true ? '已发送到远端剪贴板' : '未发送到远端剪贴板');
     }
   }
 
@@ -2605,7 +2679,7 @@ class RemoteSessionController extends ChangeNotifier {
     _resetGamepadMouse();
     _clipboard?.dispose();
     _clipboard = null;
-    if (_micEnabled) _setMic(false);
+    _stopMic();
     _eventPollTimer?.cancel();
     _eventPollTimer = null;
     _textFocusTimer?.cancel();

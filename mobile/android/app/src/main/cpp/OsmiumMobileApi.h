@@ -348,6 +348,9 @@ OSMIUM_MOBILE_API void OsmiumMobile_UpdateVideoParams(
     int32_t hdr,
     int32_t yuv444);
 
+OSMIUM_MOBILE_API void OsmiumMobile_SetInputBackend(void* session, int32_t useDriver);
+OSMIUM_MOBILE_API void OsmiumMobile_SelectInputBackend(void* session, int32_t backend);
+
 OSMIUM_MOBILE_API void OsmiumMobile_SetMouseMode(
     void* session,
     int32_t mouseMode,
@@ -368,7 +371,7 @@ OSMIUM_MOBILE_API void OsmiumMobile_SetVirtualAudio(
     int32_t virtualSpeaker,
     int32_t virtualMic);
 
-OSMIUM_MOBILE_API void OsmiumMobile_SetMicCaptureEnabled(
+OSMIUM_MOBILE_API int32_t OsmiumMobile_SetMicCaptureEnabled(
     void* session,
     int32_t enabled);
 
@@ -382,6 +385,7 @@ OSMIUM_MOBILE_API void OsmiumMobile_SendSystemAction(
     int32_t action);
 
 OSMIUM_MOBILE_API void OsmiumMobile_RequestIdr(void* session);
+OSMIUM_MOBILE_API int32_t OsmiumMobile_SendLockPin(void* session, uint64_t readyAtMs, const uint8_t* digits, int32_t length);
 
 OSMIUM_MOBILE_API int32_t OsmiumMobile_SendAuxData(
     void* session,

@@ -11,6 +11,7 @@ import 'package:osmium_mobile/services/session/remote_session_controller.dart';
 import 'package:osmium_mobile/services/signaling/signaling_client.dart';
 import 'package:osmium_mobile/state/app_controller.dart';
 import 'package:osmium_mobile/ui/shared/miuix_dialogs.dart';
+import 'package:osmium_mobile/ui/shared/osmium_text_field.dart';
 
 const List<int> _extDisplayFpsOptions = [0, 60, 90, 120];
 
@@ -328,20 +329,18 @@ class _ExtendedDisplayResolutionFormState
           Row(
             children: [
               Expanded(
-                child: MiuixTextField(
+                child: OsmiumTextField(
                   controller: _width,
                   label: l10n.extendedDisplayWidth,
-                  singleLine: true,
                   keyboardType: TextInputType.number,
                   textInputAction: TextInputAction.next,
                 ),
               ),
               const SizedBox(width: 8),
               Expanded(
-                child: MiuixTextField(
+                child: OsmiumTextField(
                   controller: _height,
                   label: l10n.extendedDisplayHeight,
-                  singleLine: true,
                   keyboardType: TextInputType.number,
                   textInputAction: TextInputAction.done,
                 ),

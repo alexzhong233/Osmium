@@ -34,6 +34,14 @@ export class Store {
     AppStorage.setOrCreate('autoKeyboard', Store.getBool('autoKeyboard', true));
     AppStorage.setOrCreate('pinchZoom', Store.getBool('pinchZoom', true));
     AppStorage.setOrCreate('magnifier', Store.getBool('magnifier', true));
+    AppStorage.setOrCreate('mouseBar', Store.getBool('mouseBar', true));
+    AppStorage.setOrCreate('remember_access', Store.getBool('remember_access', true));
+    AppStorage.setOrCreate('host_allowed', Store.getBool('host_allowed', false));
+    AppStorage.setOrCreate('hostState', 'off');
+    AppStorage.setOrCreate('hostDetail', '');
+    AppStorage.setOrCreate('hostDeviceCode', '');
+    AppStorage.setOrCreate('hostLastClient', '');
+    AppStorage.setOrCreate('a11yConnected', false);
     AppStorage.setOrCreate('serverUrl', Store.getString('serverUrl', 'wss://api.osmiumremote.org'));
     AppStorage.setOrCreate('topSafeArea', Store.getNumber('topSafeArea', 0));
     AppStorage.setOrCreate('bottomSafeArea', Store.getNumber('bottomSafeArea', 0));
@@ -175,28 +183,30 @@ export class Store {
     Store.setNumber('devices_synced_at', 0);
   }
 
+  private static historyKey(userId: string, isDemo: boolean): string {
+    return 'connection_history:' + (isDemo ? 'demo:' : 'user:') + userId;
+  }
+
   static loadHistory(): HistoryEntry[] {
-    const text = Store.getString('connection_history', '');
-    if (text.length === 0) {
-      return [];
-    }
-    const list: HistoryEntry[] = [];
+    // The old, unscoped list could contain access codes.
+    if (Store.getString('connection_history', '')) Store.setString('connection_history', '');
+    const account = Store.loadSession();
+    if (!account || !account.userId) return [];
+    const text = Store.getString(Store.historyKey(account.userId, account.isDemo), '');
+    if (!text) return [];
     try {
-      const raw = JSON.parse(text) as Object[];
-      for (let i = 0; i < raw.length; i++) {
-        const entry = HistoryEntry.fromJson(JSON.stringify(raw[i]));
-        if (entry !== null) {
-          list.push(entry);
-        }
-      }
+      const entries = JSON.parse(text) as HistoryEntry[];
+      return entries.map((entry: HistoryEntry) => HistoryEntry.copy(entry));
     } catch (e) {
       return [];
     }
-    return list;
   }
 
   static saveHistory(history: HistoryEntry[]): void {
-    Store.setString('connection_history', JSON.stringify(history));
+    const account = Store.loadSession();
+    if (!account || !account.userId) return;
+    const entries = history.map((entry: HistoryEntry) => HistoryEntry.copy(entry));
+    Store.setString(Store.historyKey(account.userId, account.isDemo), JSON.stringify(entries));
   }
 
   static addHistory(entry: HistoryEntry): void {

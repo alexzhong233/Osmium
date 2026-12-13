@@ -13,7 +13,7 @@ public sealed partial class RemoteSessionWindow
     private HostSystemDisplayDto? _systemDisplay;
 
     private bool CanChangeHostDisplay => _systemDisplay is { Token: not 0 } display &&
-        display.Index == _hostStatus.ActiveDisplayIndex && _pendingDisplaySwitchIndex < 0 &&
+        display.Index == _hostStatus.ActiveDisplayIndex && !WaitingForDisplaySwitch &&
         !IsViewingSessionVirtualDisplay && !_hostStatus.RequiresSecureDesktopInput && !_isClosed && !_remoteSessionEnded;
 
     private void ApplyHostDisplaySettingsLocalization()
@@ -28,6 +28,7 @@ public sealed partial class RemoteSessionWindow
 
     private void UpdateHostDisplaySettings(HostSystemDisplayDto display)
     {
+        if (IsViewOnly) return;
         if (_systemDisplay is { } previous && previous.Token == display.Token &&
             previous.Index == display.Index && previous.Scale == display.Scale &&
             previous.RefreshRate == display.RefreshRate && previous.HdrSupported == display.HdrSupported &&

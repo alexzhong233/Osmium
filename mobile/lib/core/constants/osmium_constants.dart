@@ -5,7 +5,7 @@ class OsmiumConstants {
 
   static const String defaultSignalingUrl = 'wss://api.osmiumremote.org';
   static const String defaultApiBaseUrl = 'https://api.osmiumremote.org';
-  static const String protocolVersion = '1.3.1.0';
+  static const String protocolVersion = '1.3.5.0';
   static const String minimumSupportedVersion = '1.3.0.0';
   static const String userAgent = 'Osmium-Mobile/$protocolVersion';
 
@@ -29,7 +29,7 @@ class OsmiumConstants {
   static const int maxStreamWidth = 8192;
   static const int maxStreamHeight = 4320;
   static const int maxStreamFps = 460;
-  static const List<int> fpsPresets = [30, 60, 90, 120, 144, 165, 240, 360, maxStreamFps];
+  static const List<int> fpsPresets = [30, 60, 90, 120, 144, 165, 180, 240, 360, maxStreamFps];
 }
 
 /// Mirrors Windows `Osmium.Core.Models.OsmiumErrorCode`.

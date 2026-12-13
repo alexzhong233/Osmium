@@ -10,7 +10,7 @@ public sealed partial class FileTransferPage
 {
     private void Parallelism_Changed(object sender, SelectionChangedEventArgs e)
     {
-        if (Parallelism.SelectedItem is not int value) return;
+        if (_pageLifetime == null || Parallelism.SelectedItem is not int value) return;
         _queue?.SetParallelism(value);
         var settings = App.Engine.SettingsService.Settings;
         if (settings.ParallelFileTransfers == value) return;
@@ -38,7 +38,14 @@ public sealed partial class FileTransferPage
         }
         foreach (var job in items)
         {
-            if (_jobRows.TryGetValue(job.Id, out var row))
+            _jobRows.TryGetValue(job.Id, out var row);
+            // Defer each pane independently, even if the user clears the finished jobs.
+            if (job.State == FileJobState.Completed && row?.Completed != true)
+            {
+                if (job.Upload) _refreshRemotePending = true;
+                else _refreshLocalPending = true;
+            }
+            if (row != null)
                 row.Update(job);
             else
             {
@@ -71,16 +78,11 @@ public sealed partial class FileTransferPage
         CancelAll.IsEnabled = active;
         ClearFinished.IsEnabled = !active && items.Any(job => !job.Active);
 
-        if (!active && !_loadingRemote && CanUseWorkspace && _pageLifetime != null)
-        {
-            var saved = items.Where(job => job.Id > _lastCompletedId && job.State == FileJobState.Completed).ToArray();
-            if (saved.Length == 0) return;
-            _lastCompletedId = saved.Max(job => job.Id);
-            if (saved.Any(job => !job.Upload) && !_readingLocal && LocalFiles.SelectedItems.Count == 0)
-                _ = ReadLocalAsync(_localPath);
-            if (saved.Any(job => job.Upload) && RemoteFiles.SelectedItems.Count == 0)
-                _ = ReadRemoteAsync(_remote?.Path ?? "", _offset);
-        }
+        if (active || !CanUseWorkspace || _pageLifetime == null) return;
+        if (_refreshLocalPending && LocalPathConfirmed && LocalFiles.SelectedItems.Count == 0)
+            _ = ReadLocalAsync(_localPath);
+        if (_refreshRemotePending && RemotePathConfirmed && RemoteFiles.SelectedItems.Count == 0)
+            _ = ReadRemoteAsync(_remote?.Path ?? "", 0);
     }
 
     internal static double Percentage(decimal bytes, decimal total, bool complete) =>
@@ -118,6 +120,12 @@ public sealed partial class FileTransferPage
         "unsupported" => LocalizationService.GetString("FileTransfer_UpdateRemote"),
         "denied" => LocalizationService.GetString("FileTransfer_TransferDenied"),
         "target" => LocalizationService.GetString("FileTransfer_DestinationUnavailable"),
+        "volume" => LocalizationService.GetString("FileTransfer_UnsupportedVolume"),
+        "directoryChanged" => LocalizationService.GetString("FileTransfer_DirectoryChanged"),
+        "limit" => LocalizationService.GetString("FileTransfer_DirectoryLimited"),
+        "invalidName" => LocalizationService.GetString("FileTransfer_InvalidName"),
+        "unsupportedItem" => LocalizationService.GetString("FileTransfer_UnsupportedItem"),
+        "emptyFolder" => LocalizationService.GetString("FileTransfer_EmptyFolderSkipped"),
         "source" or "changed" => LocalizationService.GetString("FileTransfer_SourceUnavailable"),
         "size" => LocalizationService.GetString("FileTransfer_SizeRejected"),
         "busy" => LocalizationService.GetString("FileTransfer_RemoteQueueFull"),
@@ -137,16 +145,18 @@ public sealed record FileTransferEntryRow(WorkspaceEntry Entry)
 public sealed class FileTransferJobRow : INotifyPropertyChanged
 {
     public long Id => Current.Id;
+    internal bool Completed => Current.State == FileJobState.Completed;
     private FileJobSnapshot Current { get; set; }
 
     internal FileTransferJobRow(FileJobSnapshot job) => Current = job;
     public string Title => (Current.Upload ? "↑ " : "↓ ") + Current.Name;
-    public string Paths => $"{Current.Source}  →  {Current.Destination}";
+    public string Paths => Current.Destination.Length == 0 ? Current.Source : $"{Current.Source}  →  {Current.Destination}";
     public double Percent => FileTransferPage.Percentage(Current.Bytes, Current.Size, Current.State == FileJobState.Completed);
     public string PercentText => $"{Percent:0.00}%";
     public string CancelLabel => LocalizationService.GetString("Dialog_Cancel");
     public Visibility CancelVisibility => Current.Active ? Visibility.Visible : Visibility.Collapsed;
-    public string Metrics => $"{FileTransferPage.Status(Current)}  ·  " +
+    public string Metrics => Current.Destination.Length == 0 ? FileTransferPage.Status(Current) :
+        $"{FileTransferPage.Status(Current)}  ·  " +
         $"{FileTransferPage.DisplaySize(Current.Bytes)} / {FileTransferPage.DisplaySize(Current.Size)}  ·  {FileTransferPage.SpeedAndTime(Current.Speed, Current.Size - Current.Bytes)}";
 
     public event PropertyChangedEventHandler? PropertyChanged;

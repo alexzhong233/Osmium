@@ -47,7 +47,8 @@ namespace osmium
         void Shutdown();
 
         void OnWindowResized(int width, int height, float dpiScale = 1.0f);
-        void RepaintIfResized();
+        // True only when a cached frame reaches the swap chain for the first time.
+        bool RepaintIfResized(int32_t& width, int32_t& height, uint32_t* frameId = nullptr);
         void SetVsync(bool enableVsync) { m_Vsync.store(enableVsync); }
 
         void SetHdrRequested(bool hdr)
@@ -87,6 +88,15 @@ namespace osmium
             m_NeedsRepaint.store(true, std::memory_order_relaxed);
         }
 
+        struct FrameOutput
+        {
+            uint32_t decoded = 0;
+            uint32_t presented = 0;
+            uint32_t frameId = 0;
+            uint32_t deferred = 0;
+            uint64_t presentUs = 0;
+        };
+
         bool DecodeAndRenderFrame(
             proto::VideoCodecId codecId,
             bool isKeyFrame,
@@ -98,8 +108,9 @@ namespace osmium
             const OsmiumClientStats& statsSnapshot,
             double& outDecodeMs,
             bool& outVideoFailure,
-            bool& outPresented,
-            bool forceImmediatePresent = false);
+            FrameOutput& output,
+            bool forceImmediatePresent = false,
+            uint32_t frameId = 0);
 
         void UpdateOverlayStats(const OsmiumClientStats& statsSnapshot);
 
@@ -152,19 +163,24 @@ namespace osmium
         bool EnsureVideoIntermediate(int w, int h, DXGI_FORMAT format);
         bool InitQuadRenderer();
         bool EnsureDecoder(proto::VideoCodecId codecId, int width, int height, uint8_t colorFlags, bool isKeyFrame);
-        bool PresentD3D11Frame(AVFrame* frame, bool srcHdr, const OsmiumClientStats& stats, bool forceImmediatePresent);
-        bool PresentSoftwareFrame(AVFrame* frame, bool srcHdr, const OsmiumClientStats& stats,
-                                  bool forceImmediatePresent);
+        bool PresentSwapChainLocked(UINT syncInterval, bool newerFrameReady = false);
+        uint32_t DecodedFrameId() const
+        {
+            // Use the decoder output even when rendering a cross-GPU staging copy without timestamps.
+            return m_Frame->pts == AV_NOPTS_VALUE ? 0 : static_cast<uint32_t>(m_Frame->pts);
+        }
+        bool DrawD3D11Frame(AVFrame* frame, bool srcHdr, const OsmiumClientStats& stats);
+        bool DrawSoftwareFrame(AVFrame* frame, bool srcHdr, const OsmiumClientStats& stats);
         bool RenderHwSurfaceLocked(ID3D11Texture2D* srcTex, UINT subresource, int frameW, int frameH, bool srcHdr,
-                                   bool fullRange, AVChromaLocation chromaLocation, UINT syncInterval,
+                                   bool fullRange, AVChromaLocation chromaLocation,
                                    const OsmiumClientStats* stats);
         bool RenderYuvShaderLocked(ID3D11Texture2D* srcTex, UINT subresource, const D3D11_TEXTURE2D_DESC& srcDesc,
                                    int frameW, int frameH, bool srcHdr, bool fullRange, AVChromaLocation chromaLocation,
-                                   UINT syncInterval, const OsmiumClientStats* stats);
+                                   const OsmiumClientStats* stats);
         void ClearHwViewCaches();
-        bool RenderQuadSrvLocked(ID3D11ShaderResourceView* srv, int fw, int fh, bool srcHdr, UINT syncInterval,
+        bool RenderQuadSrvLocked(ID3D11ShaderResourceView* srv, int fw, int fh, bool srcHdr,
                                  const OsmiumClientStats* stats);
-        bool RenderBgraQuadLocked(int fw, int fh, bool srcHdr, UINT syncInterval, const OsmiumClientStats* stats);
+        bool RenderBgraQuadLocked(int fw, int fh, bool srcHdr, const OsmiumClientStats* stats);
         D3D11_VIEWPORT ComputeVideoViewport(int frameW, int frameH, int quarterTurns) const;
         bool DrawVideoViewsLocked(const D3D11_VIEWPORT& viewport);
         void DrawOverlay(const OsmiumClientStats& stats);
@@ -198,6 +214,9 @@ namespace osmium
         Microsoft::WRL::ComPtr<ID3D11DeviceContext> m_HwDecodeContext;
         Microsoft::WRL::ComPtr<IDXGIFactory2> m_Factory;
         Microsoft::WRL::ComPtr<IDXGISwapChain1> m_SwapChain;
+        bool m_NonblockingPresent = true;
+        bool m_PresentDeferred = false;
+        bool m_HasPresented = false;
         Microsoft::WRL::ComPtr<ID3D11RenderTargetView> m_BackbufferRtv;
         std::string m_PreferredGpuId;
         LUID m_ActiveRenderGpuLuid{};
@@ -260,6 +279,8 @@ namespace osmium
         AVChromaLocation m_LastHwChromaLocation = AVCHROMA_LOC_UNSPECIFIED;
         uint64_t m_LastHwSnapshotMs = 0;
         bool m_HasLastFrame = false;
+        bool m_SnapshotPending = false;
+        uint32_t m_SnapshotFrameId = 0;
         bool m_LastWasHw = false;
         bool m_VpOutputHdr = false;
         bool m_VpUsesIntermediate = false;

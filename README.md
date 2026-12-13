@@ -10,7 +10,7 @@
 
 ![Platform](https://img.shields.io/badge/Platform-Windows%2011%20%7C%20macOS%20%7C%20Android%20%7C%20iOS%20(Unsigned)-brightgreen)
 ![Protocol](https://img.shields.io/badge/Unified%20Version-v1.3.1.0-blue)
-![License](https://img.shields.io/badge/License-MIT-orange)
+[![License](https://img.shields.io/badge/License-Apache_2.0-orange)](LICENSE)
 
 ### Personal fork of [OsmiumRemote/Osmium](https://github.com/OsmiumRemote/Osmium) with unified v1.3.1.0 multi-platform builds and Windows display wake-on-connect.
 

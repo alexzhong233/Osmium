@@ -1,6 +1,10 @@
 import 'dart:typed_data';
 import 'dart:ui' show Rect;
 
+import 'package:osmium_network/session_virtual_display.dart';
+
+export 'package:osmium_network/session_virtual_display.dart';
+
 class HostDisplayDto {
   const HostDisplayDto({
     required this.index,
@@ -36,7 +40,184 @@ class HostDisplayDto {
   }
 }
 
+enum HostDisplaySetting {
+  scale(1),
+  refreshRate(2),
+  hdr(3),
+  orientation(4);
+
+  const HostDisplaySetting(this.wireValue);
+  final int wireValue;
+}
+
+class HostSystemDisplayDto {
+  const HostSystemDisplayDto({
+    this.index = -1,
+    this.token = 0,
+    this.scale = 0,
+    this.refreshRate = 0,
+    this.orientation = -1,
+    this.hdrSupported = false,
+    this.hdrEnabled = false,
+    this.scales = const [],
+    this.refreshRates = const [],
+    this.orientations = const [],
+  });
+
+  final int index;
+  final int token;
+  final int scale;
+  final int refreshRate;
+  final int orientation;
+  final bool hdrSupported;
+  final bool hdrEnabled;
+  final List<int> scales;
+  final List<int> refreshRates;
+  final List<int> orientations;
+
+  bool get isValid => token != 0 && index >= 0;
+
+  bool get hasAnySetting =>
+      scales.isNotEmpty ||
+      refreshRates.isNotEmpty ||
+      orientations.length > 1 ||
+      hdrSupported;
+
+  /// Maps Windows DMDO_* orientation values (0..3) to clockwise quarter turns
+  /// (0 = default, 1 = 90° CW, 2 = 180°, 3 = 90° CCW), matching the Windows client.
+  static int clockwiseQuarterTurns(int dmdoOrientation) =>
+      (4 - (dmdoOrientation & 3)) & 3;
+
+  static HostSystemDisplayDto? fromEnvelopeJson(Map<String, dynamic> json) {
+    final inner = json['systemDisplay'];
+    if (inner is Map<String, dynamic>) {
+      return fromJson(inner);
+    }
+    return fromJson(json);
+  }
+
+  static HostSystemDisplayDto? fromJson(dynamic raw) {
+    if (raw is! Map<String, dynamic>) return null;
+    final token = (raw['token'] as num?)?.toInt() ?? 0;
+    final index = (raw['index'] as num?)?.toInt() ?? -1;
+    if (token == 0 || index < 0) return null;
+
+    List<int> parsePositiveList(dynamic value) {
+      if (value is! List) return const [];
+      final unique = <int>{};
+      for (final item in value) {
+        final n = (item as num?)?.toInt();
+        if (n != null && n > 0) unique.add(n);
+      }
+      return unique.toList(growable: false);
+    }
+
+    List<int> parseOrientations(dynamic value) {
+      if (value is! List) return const [];
+      final unique = <int>{};
+      for (final item in value) {
+        final n = (item as num?)?.toInt();
+        if (n != null && n >= 0 && n <= 3) unique.add(n);
+      }
+      return unique.toList(growable: false);
+    }
+
+    return HostSystemDisplayDto(
+      index: index,
+      token: token,
+      scale: (raw['scale'] as num?)?.toInt() ?? 0,
+      refreshRate: (raw['refreshRate'] as num?)?.toInt() ?? 0,
+      orientation: (raw['orientation'] as num?)?.toInt() ?? -1,
+      hdrSupported: raw['hdrSupported'] == true,
+      hdrEnabled: raw['hdrEnabled'] == true,
+      scales: parsePositiveList(raw['scales']),
+      refreshRates: parsePositiveList(raw['refreshRates']),
+      orientations: parseOrientations(raw['orientations']),
+    );
+  }
+
+  static bool _listEquals(List<int> a, List<int> b) {
+    if (a.length != b.length) return false;
+    for (var i = 0; i < a.length; i++) {
+      if (a[i] != b[i]) return false;
+    }
+    return true;
+  }
+
+  @override
+  bool operator ==(Object other) =>
+      other is HostSystemDisplayDto &&
+      other.index == index &&
+      other.token == token &&
+      other.scale == scale &&
+      other.refreshRate == refreshRate &&
+      other.orientation == orientation &&
+      other.hdrSupported == hdrSupported &&
+      other.hdrEnabled == hdrEnabled &&
+      _listEquals(other.scales, scales) &&
+      _listEquals(other.refreshRates, refreshRates) &&
+      _listEquals(other.orientations, orientations);
+
+  @override
+  int get hashCode => Object.hash(
+        index,
+        token,
+        scale,
+        refreshRate,
+        orientation,
+        hdrSupported,
+        hdrEnabled,
+        Object.hashAll(scales),
+        Object.hashAll(refreshRates),
+        Object.hashAll(orientations),
+      );
+}
+
 enum HostMicMode { unknown, unavailable, virtualInput, playback }
+
+enum SmartMouseMode { absolute, confined, relative }
+
+enum SmartMouseVisibility { unknown, visible, hidden }
+
+class HostSmartMouseStatusDto {
+  const HostSmartMouseStatusDto({
+    required this.sequence,
+    this.displayIndex = -1,
+    this.mode = SmartMouseMode.absolute,
+    this.visibility = SmartMouseVisibility.unknown,
+    this.x,
+    this.y,
+  });
+
+  final int sequence;
+  final int displayIndex;
+  final SmartMouseMode mode;
+  final SmartMouseVisibility visibility;
+  final double? x;
+  final double? y;
+
+  static HostSmartMouseStatusDto? fromJson(dynamic raw) {
+    if (raw is! Map<String, dynamic>) return null;
+    final modeIndex = (raw['mode'] as num?)?.toInt();
+    final visibilityIndex = (raw['visibility'] as num?)?.toInt();
+    if (modeIndex == null ||
+        modeIndex < 0 ||
+        modeIndex >= SmartMouseMode.values.length ||
+        visibilityIndex == null ||
+        visibilityIndex < 0 ||
+        visibilityIndex >= SmartMouseVisibility.values.length) {
+      return null;
+    }
+    return HostSmartMouseStatusDto(
+      sequence: (raw['sequence'] as num?)?.toInt() ?? 0,
+      displayIndex: (raw['displayIndex'] as num?)?.toInt() ?? -1,
+      mode: SmartMouseMode.values[modeIndex],
+      visibility: SmartMouseVisibility.values[visibilityIndex],
+      x: (raw['x'] as num?)?.toDouble(),
+      y: (raw['y'] as num?)?.toDouble(),
+    );
+  }
+}
 
 class HostSessionStatusDto {
   const HostSessionStatusDto({
@@ -54,12 +235,17 @@ class HostSessionStatusDto {
     this.hdr = false,
     this.yuv444 = false,
     this.mouseMode = 0,
+    this.smartMouse,
+    this.systemDisplay,
+    this.sessionVirtualDisplay,
     this.virtualSpeakerActive = false,
     this.speakerMuteSupported = false,
     this.virtualMicActive = false,
     this.micMode = HostMicMode.unknown,
     this.screenLocked = false,
     this.secureDesktopActive = false,
+    this.lockPinSupported = false,
+    this.lockPinReadyAt = 0,
     this.allowPrivacyScreen = false,
     this.privacyScreenActive = false,
     this.extendedDisplay = false,
@@ -83,6 +269,13 @@ class HostSessionStatusDto {
   final bool hdr;
   final bool yuv444;
   final int mouseMode;
+  final HostSmartMouseStatusDto? smartMouse;
+  final HostSystemDisplayDto? systemDisplay;
+  final HostSessionVirtualDisplayDto? sessionVirtualDisplay;
+  bool get isViewingSessionVirtualDisplay =>
+      sessionVirtualDisplay != null &&
+      sessionVirtualDisplay!.index >= 0 &&
+      sessionVirtualDisplay!.index == activeDisplayIndex;
   final bool virtualSpeakerActive;
   final bool speakerMuteSupported;
   final bool virtualMicActive;
@@ -93,6 +286,8 @@ class HostSessionStatusDto {
       platform == 'windows' || speakerMuteSupported || virtualSpeakerActive;
   final bool screenLocked;
   final bool secureDesktopActive;
+  final bool lockPinSupported;
+  final int lockPinReadyAt;
   bool get requiresSecureDesktopInput => screenLocked || secureDesktopActive;
   final bool allowPrivacyScreen;
   final bool privacyScreenActive;
@@ -115,10 +310,33 @@ class HostSessionStatusDto {
         }
       }
     }
+    final sessionVirtualDisplay = HostSessionVirtualDisplayDto.fromJson(
+      json['sessionVirtualDisplay'],
+    );
+    if (sessionVirtualDisplay != null &&
+        sessionVirtualDisplay.index >= 0 &&
+        sessionVirtualDisplay.exists &&
+        !displays.any((d) => d.index == sessionVirtualDisplay.index)) {
+      displays.add(
+        HostDisplayDto(
+          index: sessionVirtualDisplay.index,
+          width: sessionVirtualDisplay.width,
+          height: sessionVirtualDisplay.height,
+          refreshRate: sessionVirtualDisplay.refreshRate,
+          isPrimary: false,
+          name: '',
+          deviceName: '',
+        ),
+      );
+    }
     return HostSessionStatusDto(
       // Windows sends no platform field. An initial, unreported status stays unknown.
       platform: (json['platform'] ?? 'windows').toString(),
-      inputAllowed: json['inputAllowed'] != false,
+      inputAllowed: json['inputAllowed'] != false &&
+          switch (json['keyboard']) {
+            {'inputAllowed': false} => false,
+            _ => true,
+          },
       activeDisplayIndex: (json['activeDisplayIndex'] as num?)?.toInt() ?? 0,
       nativeWidth: (json['nativeWidth'] as num?)?.toInt() ?? 1920,
       nativeHeight: (json['nativeHeight'] as num?)?.toInt() ?? 1080,
@@ -135,6 +353,9 @@ class HostSessionStatusDto {
       hdr: json['hdr'] == true,
       yuv444: json['yuv444'] == true,
       mouseMode: (json['mouseMode'] as num?)?.toInt() ?? 0,
+      smartMouse: HostSmartMouseStatusDto.fromJson(json['smartMouse']),
+      systemDisplay: HostSystemDisplayDto.fromJson(json['systemDisplay']),
+      sessionVirtualDisplay: sessionVirtualDisplay,
       virtualSpeakerActive: json['virtualSpeakerActive'] == true,
       speakerMuteSupported: json['speakerMuteSupported'] == true,
       virtualMicActive: json['virtualMicActive'] == true,
@@ -150,6 +371,8 @@ class HostSessionStatusDto {
       },
       screenLocked: json['screenLocked'] == true,
       secureDesktopActive: json['secureDesktopActive'] == true,
+      lockPinSupported: json['lockPinSupported'] == true,
+      lockPinReadyAt: (json['lockPinReadyAt'] as num?)?.toInt() ?? 0,
       allowPrivacyScreen: json['allowPrivacyScreen'] == true,
       privacyScreenActive: json['privacyScreenActive'] == true,
       extendedDisplay: json['extendedDisplay'] == true,
@@ -290,6 +513,31 @@ class SessionStatsSnapshot {
     _ => '--',
   };
 
+  SessionStatsSnapshot withReadouts({
+    required int fps,
+    required int rttMs,
+    required int bitrateKbps,
+    required double packetLossPercent,
+    required double decodeTimeMs,
+  }) =>
+      SessionStatsSnapshot(
+        fps: fps,
+        rttMs: rttMs,
+        bitrateKbps: bitrateKbps,
+        packetLossPercent: packetLossPercent,
+        decodeTimeMs: decodeTimeMs,
+        videoWidth: videoWidth,
+        videoHeight: videoHeight,
+        codecId: codecId,
+        colorFlags: colorFlags,
+        transportRoute: transportRoute,
+        relayLocation: relayLocation,
+        receivedFrames: receivedFrames,
+        droppedFrames: droppedFrames,
+        firstFrameRendered: firstFrameRendered,
+        sessionActive: sessionActive,
+      );
+
   String get codecLabel => switch (codecId) {
     1 => 'H.264',
     2 => 'HEVC',
@@ -299,4 +547,67 @@ class SessionStatsSnapshot {
 
   bool get isHdr => (colorFlags & 0x01) != 0;
   bool get isYuv444 => (colorFlags & 0x02) != 0;
+  bool get yuv420FallbackActive => (colorFlags & 0x100) != 0;
+}
+
+/// Holds on-screen readouts for [windowMs] and then shows the mean of the
+/// samples taken in that window, so the numbers stay readable.
+class SessionStatsAverager {
+  SessionStatsAverager({this.windowMs = 2000});
+
+  final int windowMs;
+  final _clock = Stopwatch()..start();
+  SessionStatsSnapshot? _held;
+  int _windowStart = 0;
+  int _count = 0;
+  int _rttCount = 0;
+  double _fps = 0;
+  double _rtt = 0;
+  double _bitrate = 0;
+  double _loss = 0;
+  double _decode = 0;
+
+  void reset() {
+    _held = null;
+    _count = _rttCount = 0;
+    _fps = _rtt = _bitrate = _loss = _decode = 0;
+  }
+
+  SessionStatsSnapshot add(SessionStatsSnapshot sample) {
+    if (!sample.sessionActive) {
+      reset();
+      return sample;
+    }
+    ++_count;
+    _fps += sample.fps;
+    _bitrate += sample.bitrateKbps;
+    _loss += sample.packetLossPercent;
+    _decode += sample.decodeTimeMs;
+    if (sample.rttMs > 0) {
+      ++_rttCount;
+      _rtt += sample.rttMs;
+    }
+    final now = _clock.elapsedMilliseconds;
+    var held = _held;
+    if (held == null || now - _windowStart >= windowMs) {
+      held = sample.withReadouts(
+        fps: (_fps / _count).round(),
+        rttMs: _rttCount == 0 ? 0 : (_rtt / _rttCount).round(),
+        bitrateKbps: (_bitrate / _count).round(),
+        packetLossPercent: _loss / _count,
+        decodeTimeMs: _decode / _count,
+      );
+      _held = held;
+      _windowStart = now;
+      _count = _rttCount = 0;
+      _fps = _rtt = _bitrate = _loss = _decode = 0;
+    }
+    return sample.withReadouts(
+      fps: held.fps,
+      rttMs: held.rttMs,
+      bitrateKbps: held.bitrateKbps,
+      packetLossPercent: held.packetLossPercent,
+      decodeTimeMs: held.decodeTimeMs,
+    );
+  }
 }

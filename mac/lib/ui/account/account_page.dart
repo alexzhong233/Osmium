@@ -3,12 +3,13 @@ import 'dart:io';
 
 import 'package:file_picker/file_picker.dart';
 import 'package:flutter/cupertino.dart';
+import 'package:osmium_message_center/osmium_message_center.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
-import 'package:macos_glass/macos_glass.dart';
 import 'package:macos_ui/macos_ui.dart';
 import 'package:qr_flutter/qr_flutter.dart';
 
+import '../../core/strings.dart';
 import '../theme/osmium_typography.dart';
 import '../../core/models/account_models.dart';
 import '../../core/models/device_identity.dart';
@@ -22,8 +23,9 @@ import '../widgets/osmium_page.dart';
 import 'account_widgets.dart';
 import 'auth/account_auth_view.dart';
 import 'avatar_crop_sheet.dart';
+import 'touch_layout_manager_sheet.dart';
 
-const _pageTitle = '账户与安全';
+String get _pageTitle => appStrings.accountSecurity;
 
 /// Mirrors the Windows AccountPage: top tabs, then profile / bindings /
 /// security cards, the device list, and the two 30-day history lists.
@@ -35,12 +37,20 @@ class AccountPage extends ConsumerStatefulWidget {
 }
 
 class _AccountPageState extends ConsumerState<AccountPage> {
-  static const _tabs = ['个人资料与安全', '已登录设备', '近1年登录记录', '近1年远控记录'];
+  static List<String> get _tabs => [
+    appStrings.profileSecurity,
+    appStrings.loggedInDevices,
+    appStrings.loginHistoryPastYear,
+    appStrings.remoteHistoryPastYear,
+  ];
 
   int _tab = 0;
   Future<AccountApiResult<Map<String, dynamic>>>? _loginHistory;
   Future<AccountApiResult<Map<String, dynamic>>>? _remoteHistory;
-  final _historyPages = <bool, List<String?>>{false: [null], true: [null]};
+  final _historyPages = <bool, List<String?>>{
+    false: [null],
+    true: [null],
+  };
   List<AccountDeviceDto>? _devicePage;
   int _deviceOffset = 0;
   int? _deviceNextOffset;
@@ -71,13 +81,22 @@ class _AccountPageState extends ConsumerState<AccountPage> {
 
   void _loadHistory({required bool remote, int direction = 0, String? next}) {
     final cursors = _historyPages[remote]!;
-    if ((direction < 0 && cursors.length < 2) || (direction > 0 && next == null)) return;
-    final cursor = direction > 0 ? next : direction < 0 ? cursors[cursors.length - 2] : null;
+    if ((direction < 0 && cursors.length < 2) ||
+        (direction > 0 && next == null)) {
+      return;
+    }
+    final cursor = direction > 0
+        ? next
+        : direction < 0
+        ? cursors[cursors.length - 2]
+        : null;
     late final Future<AccountApiResult<Map<String, dynamic>>> future;
     future = ref
         .read(accountServiceProvider)
-        .fetchAccountHistory(remote: remote, cursor: cursor).then((result) {
-          if (result.ok && identical(remote ? _remoteHistory : _loginHistory, future)) {
+        .fetchAccountHistory(remote: remote, cursor: cursor)
+        .then((result) {
+          if (result.ok &&
+              identical(remote ? _remoteHistory : _loginHistory, future)) {
             if (direction > 0) {
               cursors.add(cursor);
             } else if (direction < 0) {
@@ -111,8 +130,11 @@ class _AccountPageState extends ConsumerState<AccountPage> {
       final devices = data?['devices'];
       if (!result.ok || data == null || devices is! List) return;
       setState(() {
-        _devicePage = devices.whereType<Map<String, dynamic>>().take(100)
-            .map(AccountDeviceDto.fromJson).toList();
+        _devicePage = devices
+            .whereType<Map<String, dynamic>>()
+            .take(100)
+            .map(AccountDeviceDto.fromJson)
+            .toList();
         _deviceOffset = offset;
         _deviceNextOffset = data['next_offset'] as int?;
         _deviceTotal = data['total_devices'] as int?;
@@ -143,7 +165,7 @@ class _AccountPageState extends ConsumerState<AccountPage> {
     } on FormatException catch (e) {
       if (mounted) OsmiumToast.show(context, e.message);
     } catch (_) {
-      if (mounted) OsmiumToast.show(context, '操作失败，请重试');
+      if (mounted) OsmiumToast.show(context, appStrings.actionFailedTryAgain);
     } finally {
       if (mounted) setState(() => _busy = false);
     }
@@ -168,9 +190,9 @@ class _AccountPageState extends ConsumerState<AccountPage> {
     if (!result.ok) {
       throw FormatException(
         result.httpStatusCode == 0
-            ? '无法连接账户服务'
+            ? appStrings.accountServiceUnavailable
             : result.message.isEmpty
-            ? '操作失败'
+            ? appStrings.operationFailed
             : result.message,
       );
     }
@@ -184,7 +206,7 @@ class _AccountPageState extends ConsumerState<AccountPage> {
     if (path == null || !mounted) return;
     final file = File(path);
     if (await file.length() > 20 * 1024 * 1024) {
-      throw const FormatException('图片不得超过 20 MB');
+      throw FormatException(appStrings.imagesMustBe20MbOrSmaller);
     }
     final rawBytes = await file.readAsBytes();
     if (!mounted) return;
@@ -195,7 +217,7 @@ class _AccountPageState extends ConsumerState<AccountPage> {
     if (croppedBytes == null || !mounted) return;
     final avatar = await bridge.compressAvatar(croppedBytes);
     if (!mounted) return;
-    if (avatar == null) throw const FormatException('无法读取图片');
+    if (avatar == null) throw FormatException(appStrings.couldNotReadImage);
     await _verify(app, await app.updateAccountProfile(avatarData: avatar));
   });
 
@@ -203,7 +225,7 @@ class _AccountPageState extends ConsumerState<AccountPage> {
       _run(() async {
         final password = await showOsmiumTextInput(
           context,
-          title: '确认账户密码',
+          title: appStrings.confirmPasswordLabel,
           obscure: true,
           trim: false,
         );
@@ -212,7 +234,7 @@ class _AccountPageState extends ConsumerState<AccountPage> {
         if (account.twoFaEnabled) {
           if (!await showOsmiumConfirm(
                 context,
-                title: '关闭两步验证？',
+                title: appStrings.turnOffTwoStepVerification,
                 destructive: true,
               ) ||
               !mounted) {
@@ -230,18 +252,18 @@ class _AccountPageState extends ConsumerState<AccountPage> {
         final secret = data?['secret'];
         final uri = data?['otpauth_uri'];
         if (token is! String || secret is! String || uri is! String) {
-          throw const FormatException('无法获取两步验证密钥');
+          throw FormatException(appStrings.couldNotGetTheTwoStepVerificationKey);
         }
         await showMacosSheet<void>(
           context: context,
           builder: (ctx) => OsmiumSheet(
-            title: '设置两步验证',
+            title: appStrings.setUpTwoStepVerification,
             width: 400,
             actions: [
               OsmiumButton(
                 controlSize: ControlSize.large,
                 onPressed: () => Navigator.of(ctx).pop(),
-                child: const OsmiumText('继续'),
+                child: OsmiumText(appStrings.actionContinue),
               ),
             ],
             child: Column(
@@ -254,7 +276,7 @@ class _AccountPageState extends ConsumerState<AccountPage> {
                 OsmiumButton(
                   controlSize: ControlSize.regular,
                   secondary: true,
-                  child: const OsmiumText('复制设定密钥'),
+                  child: OsmiumText(appStrings.copySetupKey),
                   onPressed: () =>
                       Clipboard.setData(ClipboardData(text: secret)),
                 ),
@@ -265,7 +287,7 @@ class _AccountPageState extends ConsumerState<AccountPage> {
         if (!mounted) return;
         final code = await showOsmiumTextInput(
           context,
-          title: '输入验证器中显示的验证码',
+          title: appStrings.enterTheCodeFromYourAuthenticator,
           maxLength: 6,
         );
         if (code != null &&
@@ -283,16 +305,16 @@ class _AccountPageState extends ConsumerState<AccountPage> {
   }) => _run(() async {
     final address = await showOsmiumTextInput(
       context,
-      title: recovery ? '设置恢复邮箱' : '设置邮箱',
-      placeholder: '邮箱',
+      title: recovery ? appStrings.setRecoveryEmail : appStrings.setEmail,
+      placeholder: appStrings.email,
     );
     if (!mounted || address == null) return;
-    if (!address.contains('@')) throw const FormatException('请输入有效的邮箱');
+    if (!address.contains('@')) throw FormatException(appStrings.enterAValidEmailAddress);
     String? password;
     if (account.hasPassword) {
       password = await showOsmiumTextInput(
         context,
-        title: '确认账户密码',
+        title: appStrings.confirmPasswordLabel,
         obscure: true,
         trim: false,
       );
@@ -312,7 +334,7 @@ class _AccountPageState extends ConsumerState<AccountPage> {
     if (!await _verify(app, sent) || !mounted) return;
     final code = await showOsmiumTextInput(
       context,
-      title: '邮箱验证码',
+      title: appStrings.emailVerificationCode,
       placeholder: address,
     );
     if (!mounted || code == null || code.isEmpty) return;
@@ -334,7 +356,7 @@ class _AccountPageState extends ConsumerState<AccountPage> {
       _run(() async {
         if (!await showOsmiumConfirm(
               context,
-              title: '移除恢复邮箱？',
+              title: appStrings.removeRecoveryEmail,
               destructive: true,
             ) ||
             !mounted) {
@@ -342,7 +364,7 @@ class _AccountPageState extends ConsumerState<AccountPage> {
         }
         final password = await showOsmiumTextInput(
           context,
-          title: '确认账户密码',
+          title: appStrings.confirmPasswordLabel,
           obscure: true,
           trim: false,
         );
@@ -352,7 +374,7 @@ class _AccountPageState extends ConsumerState<AccountPage> {
           confirmEmail: account.recoveryEmail,
         );
         if (!await _verify(app, sent) || !mounted) return;
-        final code = await showOsmiumTextInput(context, title: '恢复邮箱验证码');
+        final code = await showOsmiumTextInput(context, title: appStrings.recoveryEmailCode);
         if (mounted && code != null && code.isNotEmpty) {
           await _verify(
             app,
@@ -367,10 +389,10 @@ class _AccountPageState extends ConsumerState<AccountPage> {
   Future<void> _lock(AppController app, AccountSessionData account) =>
       _run(() async {
         final unlock = account.locked;
-        final action = unlock ? '解锁' : '锁定';
+        final action = unlock ? appStrings.unlock : appStrings.lock;
         if (!await showOsmiumConfirm(
               context,
-              title: '$action账户？',
+              title: appStrings.accountActionPrompt(action),
               confirmLabel: action,
               destructive: !unlock,
             ) ||
@@ -387,7 +409,7 @@ class _AccountPageState extends ConsumerState<AccountPage> {
         }
         final code = await showOsmiumTextInput(
           context,
-          title: '邮箱验证码',
+          title: appStrings.emailVerificationCode,
           placeholder: account.email,
         );
         if (mounted &&
@@ -413,17 +435,17 @@ class _AccountPageState extends ConsumerState<AccountPage> {
       final id = await showMacosSheet<String>(
         context: context,
         builder: (ctx) => OsmiumSheet(
-          title: '黑名单',
+          title: appStrings.blocklist,
           actions: [
             OsmiumButton(
               controlSize: ControlSize.regular,
               onPressed: () => Navigator.of(ctx).pop(),
-              child: const OsmiumText('关闭'),
+              child: OsmiumText(appStrings.off),
             ),
           ],
           child: Column(
             children: [
-              if (items.isEmpty) const OsmiumText('黑名单为空'),
+              if (items.isEmpty) OsmiumText(appStrings.blocklistIsEmpty),
               for (final item in items)
                 SettingsRow(
                   title:
@@ -434,7 +456,7 @@ class _AccountPageState extends ConsumerState<AccountPage> {
                     onPressed: item['blocked_user_id'] is String
                         ? () => Navigator.of(ctx).pop(item['blocked_user_id'])
                         : null,
-                    child: const OsmiumText('移除'),
+                    child: OsmiumText(appStrings.actionRemove),
                   ),
                 ),
             ],
@@ -442,7 +464,7 @@ class _AccountPageState extends ConsumerState<AccountPage> {
         ),
       );
       if (id == null || id.isEmpty || !mounted) return;
-      if (await showOsmiumConfirm(context, title: '从黑名单中移除？') && mounted) {
+      if (await showOsmiumConfirm(context, title: appStrings.removeFromBlocklist) && mounted) {
         await _verify(app, await service.removeBlacklistUser(id));
       }
     }
@@ -455,7 +477,8 @@ class _AccountPageState extends ConsumerState<AccountPage> {
     bool bound,
   ) => _run(() async {
     if (bound) {
-      if (await showOsmiumConfirm(context, title: '解除 $label 绑定？') && mounted) {
+      if (await showOsmiumConfirm(context, title: appStrings.unlinkAccountPrompt(label)) &&
+          mounted) {
         await _verify(app, await app.unbindOAuthProvider(provider));
       }
       return;
@@ -464,12 +487,12 @@ class _AccountPageState extends ConsumerState<AccountPage> {
     final started = await app.startOAuthBind(provider);
     if (!await _verify(app, started) || !mounted) return;
     final data = started.data;
-    if (data == null) throw const FormatException('无法发起绑定');
+    if (data == null) throw FormatException(appStrings.couldNotStartLinking);
     final service = app.accountService;
     var completed = false;
     try {
       if (!await bridge.openExternalUrl(data.authorizeUrl)) {
-        throw const FormatException('无法打开浏览器');
+        throw FormatException(appStrings.couldNotOpenBrowser);
       }
       final deadline = DateTime.now().add(
         Duration(seconds: data.expiresIn.clamp(15, 600)),
@@ -495,10 +518,10 @@ class _AccountPageState extends ConsumerState<AccountPage> {
           continue;
         }
         throw FormatException(
-          result.message.isEmpty ? '绑定未完成' : result.message,
+          result.message.isEmpty ? appStrings.linkingIncomplete : result.message,
         );
       }
-      if (mounted) throw const FormatException('授权已过期');
+      if (mounted) throw FormatException(appStrings.authorizationExpired);
     } finally {
       if (!completed) {
         unawaited(
@@ -520,23 +543,23 @@ class _AccountPageState extends ConsumerState<AccountPage> {
             !mounted) {
           return;
         }
-        final code = await showOsmiumTextInput(context, title: '邮箱验证码');
+        final code = await showOsmiumTextInput(context, title: appStrings.emailVerificationCode);
         if (code == null || code.isEmpty || !mounted) return;
         final password = await showOsmiumTextInput(
           context,
-          title: '设置密码',
+          title: appStrings.setPassword,
           obscure: true,
           trim: false,
         );
         if (password == null || password.isEmpty || !mounted) return;
         final confirm = await showOsmiumTextInput(
           context,
-          title: '确认密码',
+          title: appStrings.confirmPassword,
           obscure: true,
           trim: false,
         );
         if (confirm == null || !mounted) return;
-        if (password != confirm) throw const FormatException('两次密码输入不一致');
+        if (password != confirm) throw FormatException(appStrings.passwordsDoNotMatch);
         if (await _verify(
           app,
           await app.confirmSetPassword(code: code, newPassword: password),
@@ -556,25 +579,25 @@ class _AccountPageState extends ConsumerState<AccountPage> {
       final action = await showMacosSheet<String>(
         context: context,
         builder: (ctx) => OsmiumSheet(
-          title: '登录密钥',
+          title: appStrings.loginKey,
           actions: [
             OsmiumButton(
               controlSize: ControlSize.regular,
               secondary: true,
               onPressed: () => Navigator.of(ctx).pop(),
-              child: const OsmiumText('关闭'),
+              child: OsmiumText(appStrings.off),
             ),
             OsmiumButton(
               controlSize: ControlSize.regular,
               onPressed: account.hasEmail
                   ? () => Navigator.of(ctx).pop('')
                   : null,
-              child: const OsmiumText('新建'),
+              child: OsmiumText(appStrings.create),
             ),
           ],
           child: Column(
             children: [
-              if (result.data?.keys.isEmpty != false) const OsmiumText('暂无登录密钥'),
+              if (result.data?.keys.isEmpty != false) OsmiumText(appStrings.noLoginKeys),
               for (final key in result.data?.keys ?? const <LoginKeyItemDto>[])
                 SettingsRow(
                   title: key.name,
@@ -583,7 +606,7 @@ class _AccountPageState extends ConsumerState<AccountPage> {
                     controlSize: ControlSize.regular,
                     secondary: true,
                     onPressed: () => Navigator.of(ctx).pop(key.id),
-                    child: const OsmiumText('撤销'),
+                    child: OsmiumText(appStrings.revoke),
                   ),
                 ),
             ],
@@ -594,7 +617,7 @@ class _AccountPageState extends ConsumerState<AccountPage> {
       if (action.isNotEmpty) {
         if (await showOsmiumConfirm(
           context,
-          title: '撤销登录密钥？',
+          title: appStrings.revokeLoginKey,
           destructive: true,
         )) {
           await _verify(app, await service.deleteLoginKey(action));
@@ -603,8 +626,8 @@ class _AccountPageState extends ConsumerState<AccountPage> {
       }
       final name = await showOsmiumTextInput(
         context,
-        title: '新建登录密钥',
-        placeholder: '名称',
+        title: appStrings.newLoginKey,
+        placeholder: appStrings.name,
       );
       if (name == null || !mounted) continue;
       if (!await _verify(
@@ -616,14 +639,14 @@ class _AccountPageState extends ConsumerState<AccountPage> {
           !mounted) {
         continue;
       }
-      final code = await showOsmiumTextInput(context, title: '邮箱验证码');
+      final code = await showOsmiumTextInput(context, title: appStrings.emailVerificationCode);
       if (code == null || code.isEmpty || !mounted) continue;
       final key = await service.createLoginKey(code: code, name: name);
       if (!await _verify(app, key) || !mounted || key.data == null) continue;
       await showMacosSheet<void>(
         context: context,
         builder: (ctx) => OsmiumSheet(
-          title: '保存登录密钥',
+          title: appStrings.saveLoginKey,
           actions: [
             OsmiumButton(
               controlSize: ControlSize.regular,
@@ -633,7 +656,7 @@ class _AccountPageState extends ConsumerState<AccountPage> {
                 );
                 if (ctx.mounted) Navigator.of(ctx).pop();
               },
-              child: const OsmiumText('复制并关闭'),
+              child: OsmiumText(appStrings.copyClose),
             ),
           ],
           child: OsmiumText(key.data!.loginKey),
@@ -644,10 +667,10 @@ class _AccountPageState extends ConsumerState<AccountPage> {
 
   Future<void> _saveName(AppController app) => _run(() async {
     final name = _name.text.trim();
-    if (name.isEmpty) throw const FormatException('请输入有效的用户名称');
+    if (name.isEmpty) throw FormatException(appStrings.pleaseEnterAValidUsername);
     if (await _verify(app, await app.updateAccountProfile(username: name)) &&
         mounted) {
-      OsmiumToast.show(context, '个人资料已更新');
+      OsmiumToast.show(context, appStrings.profileUpdated);
     }
   });
 
@@ -660,7 +683,7 @@ class _AccountPageState extends ConsumerState<AccountPage> {
     if (action != 'wake' &&
         !await showOsmiumConfirm(
           context,
-          title: '$label「${device.displayName}」？',
+          title: context.l10n.confirmTargetAction(label, device.displayName),
           confirmLabel: label,
           destructive: true,
         )) {
@@ -668,7 +691,7 @@ class _AccountPageState extends ConsumerState<AccountPage> {
     }
     final res = await app.executeRemotePowerAction(device, action);
     if (mounted) {
-      OsmiumToast.show(context, res.ok ? '已发送$label指令' : res.message);
+      OsmiumToast.show(context, res.ok ? appStrings.remoteCommandSent(label) : res.message);
     }
   });
 
@@ -693,7 +716,7 @@ class _AccountPageState extends ConsumerState<AccountPage> {
       _deviceTotal = null;
     }
     if (!app.isLoggedIn || account == null) {
-      return const OsmiumPage(title: _pageTitle, children: [AccountAuthView()]);
+      return OsmiumPage(title: _pageTitle, children: [AccountAuthView()]);
     }
     ref.listen(
       appControllerProvider.select((a) => a.account?.username),
@@ -702,18 +725,8 @@ class _AccountPageState extends ConsumerState<AccountPage> {
     return OsmiumPage(
       title: _pageTitle,
       spacing: 14,
+      tabs: OsmiumTabs(labels: _tabs, selected: _tab, onChanged: _select),
       children: [
-        Align(
-          alignment: Alignment.centerLeft,
-          child: GlassSegmentedControl<int>(
-            value: _tab,
-            onChanged: _select,
-            segments: [
-              for (var i = 0; i < _tabs.length; i++)
-                GlassSegment(value: i, label: _tabs[i]),
-            ],
-          ),
-        ),
         switch (_tab) {
           0 => _profile(app, account),
           1 => _devices(app),
@@ -737,9 +750,13 @@ class _AccountPageState extends ConsumerState<AccountPage> {
       size: 18,
       color: OsmiumMacTheme.secondaryText(context),
     );
-    return Container(
-      width: kOsmiumControlHeight,
-      height: kOsmiumControlHeight,
+    final size = account.avatarReview.pending ? 54.0 : kOsmiumControlHeight;
+    return AvatarReviewOverlay(
+      review: account.avatarReview,
+      label: context.l10n.inReview,
+      child: Container(
+      width: size,
+      height: size,
       decoration: BoxDecoration(
         shape: BoxShape.circle,
         color: OsmiumMacTheme.divider(context),
@@ -751,11 +768,12 @@ class _AccountPageState extends ConsumerState<AccountPage> {
           ? fallback
           : Image.memory(
               bytes.contentAsBytes(),
-              width: kOsmiumControlHeight,
-              height: kOsmiumControlHeight,
+              width: size,
+              height: size,
               fit: BoxFit.cover,
               errorBuilder: (_, _, _) => fallback,
             ),
+      ),
     );
   }
 
@@ -781,7 +799,7 @@ class _AccountPageState extends ConsumerState<AccountPage> {
                 color: OsmiumMacTheme.warning,
               ),
               OsmiumText(
-                '请完善账号安全信息',
+                context.l10n.completeYourAccountSecuritySetup,
                 style: MacosTheme.of(context).typography.body
                     .copyWith(fontWeight: FontWeight.w600),
               ),
@@ -792,15 +810,15 @@ class _AccountPageState extends ConsumerState<AccountPage> {
         children: [
           AccountRow(
             icon: CupertinoIcons.person_crop_circle,
-            title: '用户头像',
+            title: context.l10n.avatar,
             trailing: AccountTrailing(spacing: 12, [
               _avatar(account),
-              _button('更换头像', when(canEdit, () => _changeAvatar(app))),
+              _button(context.l10n.changeAvatar, when(canEdit && !account.avatarReview.pending, () => _changeAvatar(app))),
             ]),
           ),
           AccountRow(
             indent: true,
-            title: '用户名称',
+            title: context.l10n.username,
             trailing: AccountTrailing([
               SizedBox(
                 width: 170,
@@ -812,19 +830,23 @@ class _AccountPageState extends ConsumerState<AccountPage> {
                 ),
               ),
               _button(
-                '随机生成',
+                context.l10n.generate,
                 when(canEdit, () => _name.text = randomAccountUsername()),
               ),
-              _button('保存', when(canEdit, () => _saveName(app)), primary: true),
+              _button(
+                context.l10n.actionSave,
+                when(canEdit, () => _saveName(app)),
+                primary: true,
+              ),
             ]),
           ),
           AccountRow(
             indent: true,
-            title: '电子邮箱',
+            title: context.l10n.emailAddress,
             trailing: AccountTrailing(spacing: 10, [
-              AccountStatus(account.hasEmail ? account.email : '未绑定邮箱'),
+              AccountStatus(account.hasEmail ? account.email : context.l10n.emailNotLinked),
               _button(
-                account.hasEmail ? '更换邮箱' : '绑定邮箱',
+                account.hasEmail ? context.l10n.changeEmail : context.l10n.linkEmail,
                 when(
                   !host && !locked && (!account.hasEmail || complete),
                   () => _email(app, account),
@@ -834,16 +856,16 @@ class _AccountPageState extends ConsumerState<AccountPage> {
           ),
           AccountRow(
             indent: true,
-            title: '保密邮箱',
+            title: context.l10n.recoveryEmail,
             trailing: AccountTrailing(spacing: 10, [
-              AccountStatus(hasRecovery ? account.recoveryEmail : '未设置'),
+              AccountStatus(hasRecovery ? account.recoveryEmail : context.l10n.notSet),
               _button(
-                hasRecovery ? '更改' : '添加',
+                hasRecovery ? context.l10n.extendedDisplayChange : context.l10n.add,
                 when(canEdit, () => _email(app, account, recovery: true)),
               ),
               if (hasRecovery)
                 _button(
-                  '移除',
+                  context.l10n.actionRemove,
                   when(canEdit, () => _removeRecovery(app, account)),
                   danger: true,
                 ),
@@ -852,9 +874,9 @@ class _AccountPageState extends ConsumerState<AccountPage> {
           if (!account.hasPassword)
             AccountRow(
               indent: true,
-              title: '登录密码',
+              title: context.l10n.loginPassword,
               trailing: _button(
-                '设置密码',
+                context.l10n.setPassword,
                 when(
                   !host && !locked && account.hasEmail,
                   () => _setPassword(app, account),
@@ -869,23 +891,26 @@ class _AccountPageState extends ConsumerState<AccountPage> {
         children: [
           AccountRow(
             icon: CupertinoIcons.lock_shield,
-            title: '账户安全锁',
+            title: context.l10n.accountSecurityLock,
             trailing: AccountTrailing(spacing: 10, [
-              AccountStatus(locked ? '已锁定' : '状态正常'),
-              _button('刷新', when(!host, () => _run(app.refreshAccountProfile))),
+              AccountStatus(locked ? context.l10n.locked : context.l10n.activeLabel),
               _button(
-                locked ? '解锁账户' : '锁定账户',
+                context.l10n.refresh,
+                when(!host, () => _run(app.refreshAccountProfile)),
+              ),
+              _button(
+                locked ? context.l10n.unlockAccount : context.l10n.lockAccount,
                 when(!host && account.hasEmail, () => _lock(app, account)),
               ),
             ]),
           ),
           AccountRow(
             indent: true,
-            title: '两步验证（2FA）',
+            title: context.l10n.twoFactorAuthentication2Fa,
             trailing: AccountTrailing(spacing: 10, [
-              AccountStatus(account.twoFaEnabled ? '已开启' : '未开启'),
+              AccountStatus(account.twoFaEnabled ? context.l10n.physicalKeyboardShortcutsEnabled : context.l10n.disabled),
               _button(
-                account.twoFaEnabled ? '移除2FA' : '开启2FA',
+                account.twoFaEnabled ? context.l10n.remove2Fa : context.l10n.enable2Fa,
                 when(
                   !host && !locked && account.hasPassword,
                   () => _twoFa(app, account),
@@ -895,34 +920,45 @@ class _AccountPageState extends ConsumerState<AccountPage> {
           ),
           AccountRow(
             indent: true,
-            title: '登录密钥',
+            title: context.l10n.loginKey,
             trailing: _button(
-              '管理密钥',
+              context.l10n.manageKeys,
               when(!host && !locked, () => _keys(app, account)),
             ),
           ),
           AccountRow(
             indent: true,
-            title: '远控黑名单',
-            trailing: _button('管理黑名单', when(!host, () => _blacklist(app))),
+            title: context.l10n.remoteControlBlacklist,
+            trailing: _button(context.l10n.manageBlacklist, when(!host, () => _blacklist(app))),
           ),
           AccountRow(
             indent: true,
-            title: '登录与账号',
+            title: context.l10n.layoutsTitle,
+            trailing: _button(
+              context.l10n.layoutsManage,
+              when(!host, () => _run(() => showTouchLayoutManagerSheet(context, app.accountService))),
+            ),
+          ),
+          AccountRow(
+            indent: true,
+            title: context.l10n.sessionAccount,
             trailing: AccountTrailing([
               _button(
-                '退出登录',
+                context.l10n.signOut,
                 when(
                   !host,
                   () => _run(() async {
-                    if (await showOsmiumConfirm(context, title: '退出当前账户？')) {
+                    if (await showOsmiumConfirm(
+                      context,
+                      title: appStrings.signOutOfThisAccount,
+                    )) {
                       await app.logout();
                     }
                   }),
                 ),
               ),
               _button(
-                '注销账户',
+                context.l10n.deleteAccount,
                 when(
                   !host && !locked && account.hasPassword,
                   () => _deleteAccount(app),
@@ -939,9 +975,9 @@ class _AccountPageState extends ConsumerState<AccountPage> {
   Future<void> _deleteAccount(AppController app) => _run(() async {
     if (!await showOsmiumConfirm(
           context,
-          title: '永久注销账户？',
-          message: '此操作无法撤销。',
-          confirmLabel: '注销账户',
+          title: appStrings.permanentlyDeleteAccount,
+          message: appStrings.thisActionCannotBeUndone,
+          confirmLabel: appStrings.deleteAccount,
           destructive: true,
         ) ||
         !mounted) {
@@ -949,7 +985,7 @@ class _AccountPageState extends ConsumerState<AccountPage> {
     }
     final password = await showOsmiumTextInput(
       context,
-      title: '确认账户密码',
+      title: appStrings.confirmPasswordLabel,
       obscure: true,
       trim: false,
     );
@@ -967,13 +1003,13 @@ class _AccountPageState extends ConsumerState<AccountPage> {
     if (bindings != null && !bindings.hasAnyVisible) return null;
     return SettingsGroup(
       children: [
-        const AccountCardHeader('第三方平台绑定'),
+        AccountCardHeader(context.l10n.thirdPartySignInAccounts),
         if (bindings == null)
           AccountRow(
-            title: failed ? '暂未能获取第三方平台绑定状态，请稍后重试' : '正在获取第三方平台绑定状态…',
+            title: failed ? context.l10n.linkedAccountsLoadFailed : context.l10n.loadingLinkedAccounts,
             trailing: failed
                 ? _button(
-                    '重试',
+                    context.l10n.actionRetry,
                     loading ? null : () => app.refreshOAuthBindings(),
                   )
                 : const ProgressCircle(radius: 8),
@@ -982,17 +1018,17 @@ class _AccountPageState extends ConsumerState<AccountPage> {
           for (final (id, label) in [
             ('google', 'Google'),
             ('qq', 'QQ'),
-            ('wechat', '微信'),
+            ('wechat', context.l10n.wechatLabel),
           ])
             if (bindings.isVisible(id))
               AccountRow(
                 leading: AccountGlyphIcon(AccountGlyph.provider(id)!),
                 title: label,
-                caption: bindings.isBound(id) ? '已绑定' : '未绑定',
+                caption: bindings.isBound(id) ? context.l10n.linked : context.l10n.notLinked,
                 trailing: ConstrainedBox(
                   constraints: const BoxConstraints(minWidth: 72),
                   child: _button(
-                    bindings.isBound(id) ? '解绑' : '绑定',
+                    bindings.isBound(id) ? context.l10n.unlink : context.l10n.link,
                     !host &&
                             !account.locked &&
                             (bindings.isBound(id) || bindings.isAvailable(id))
@@ -1018,7 +1054,7 @@ class _AccountPageState extends ConsumerState<AccountPage> {
       AccountRowCard(
         row: AccountRow(
           icon: CupertinoIcons.desktopcomputer,
-          title: '已登录设备',
+          title: context.l10n.loggedInDevices,
           trailing: AccountTrailing(spacing: 10, [
             OsmiumText(
               '${_deviceTotal ?? devices.length} / $_deviceMaximum',
@@ -1029,7 +1065,7 @@ class _AccountPageState extends ConsumerState<AccountPage> {
               ),
             ),
             _button(
-              '刷新',
+              context.l10n.refresh,
               _loadingDevicePage ? null : () => _loadDevicePage(),
             ),
           ]),
@@ -1037,8 +1073,18 @@ class _AccountPageState extends ConsumerState<AccountPage> {
       ),
       if (_deviceOffset > 0 || _deviceNextOffset != null)
         AccountTrailing(spacing: 8, [
-          _button('上一页', _loadingDevicePage || _deviceOffset == 0 ? null : () => _loadDevicePage(_deviceOffset - 100)),
-          _button('下一页', _loadingDevicePage || _deviceNextOffset == null ? null : () => _loadDevicePage(_deviceNextOffset!)),
+          _button(
+            context.l10n.layoutExchangePrevious,
+            _loadingDevicePage || _deviceOffset == 0
+                ? null
+                : () => _loadDevicePage(_deviceOffset - 100),
+          ),
+          _button(
+            context.l10n.layoutExchangeMore,
+            _loadingDevicePage || _deviceNextOffset == null
+                ? null
+                : () => _loadDevicePage(_deviceNextOffset!),
+          ),
         ]),
       for (final d in devices.take(100)) _deviceCard(app, d, host, complete),
     ]);
@@ -1052,10 +1098,10 @@ class _AccountPageState extends ConsumerState<AccountPage> {
   ) {
     final local = d.deviceId == app.identity.deviceId;
     final status = d.isBeingControlled
-        ? '被控中'
+        ? context.l10n.inUse
         : d.isOnline
-        ? '在线'
-        : '离线';
+        ? context.l10n.online
+        : context.l10n.offline;
     final inSidebar =
         d.supportsRemoteHost &&
         app.findAccountDevice(d.deviceId) != null &&
@@ -1081,24 +1127,24 @@ class _AccountPageState extends ConsumerState<AccountPage> {
         trailing: AccountTrailing([
           if (power && !d.isOnline)
             _button(
-              '远程开机',
+              context.l10n.wakeUpWol,
               canPower && d.wolMacs.isNotEmpty
-                  ? () => _power(app, d, 'wake', '远程开机')
+                  ? () => _power(app, d, 'wake', context.l10n.wakeUpWol)
                   : null,
             ),
           if (power && d.isOnline) ...[
             _button(
-              '远程重启',
-              canPower ? () => _power(app, d, 'restart', '远程重启') : null,
+              context.l10n.powerRestart,
+              canPower ? () => _power(app, d, 'restart', context.l10n.powerRestart) : null,
             ),
             _button(
-              '远程关机',
-              canPower ? () => _power(app, d, 'shutdown', '远程关机') : null,
+              context.l10n.shutDownLabel,
+              canPower ? () => _power(app, d, 'shutdown', context.l10n.shutDownLabel) : null,
               danger: true,
             ),
           ],
-          _button('重命名', host ? null : () => _rename(app, d)),
-          _button('移除设备', host ? null : () => _remove(app, d)),
+          _button(context.l10n.rename, host ? null : () => _rename(app, d)),
+          _button(context.l10n.removeDevice, host ? null : () => _remove(app, d)),
         ]),
       ),
     );
@@ -1107,26 +1153,26 @@ class _AccountPageState extends ConsumerState<AccountPage> {
   Future<void> _rename(AppController app, AccountDeviceDto d) => _run(() async {
     final name = await showOsmiumTextInput(
       context,
-      title: '重命名设备',
+      title: appStrings.renameDevice,
       initial: d.displayName,
       maxLength: 32,
     );
     if (name == null || name.isEmpty || !mounted) return;
     if (!await app.renameRemoteDevice(d.deviceId, name)) {
-      throw const FormatException('重命名失败');
+      throw FormatException(appStrings.renameFailed);
     }
-    if (mounted) OsmiumToast.show(context, '设备名称已更新');
+    if (mounted) OsmiumToast.show(context, appStrings.deviceNameUpdated);
   });
 
   Future<void> _remove(AppController app, AccountDeviceDto d) => _run(() async {
     if (await showOsmiumConfirm(
           context,
-          title: '移除「${d.displayName}」？',
-          confirmLabel: '移除设备',
+          title: appStrings.removeItemPrompt(d.displayName),
+          confirmLabel: appStrings.removeDevice,
           destructive: true,
         ) &&
         !await app.removeRemoteDevice(d.deviceId)) {
-      throw const FormatException('移除失败');
+      throw FormatException(appStrings.removalFailed);
     }
   });
 
@@ -1139,7 +1185,7 @@ class _AccountPageState extends ConsumerState<AccountPage> {
               ? CupertinoIcons.arrow_right_arrow_left
               : CupertinoIcons.clock,
           title: _tabs[remote ? 3 : 2],
-          trailing: _button('刷新', () => _loadHistory(remote: remote)),
+          trailing: _button(context.l10n.refresh, () => _loadHistory(remote: remote)),
         ),
       ),
       FutureBuilder(
@@ -1158,7 +1204,10 @@ class _AccountPageState extends ConsumerState<AccountPage> {
               ? raw.whereType<Map<String, dynamic>>().take(100).toList()
               : const <Map<String, dynamic>>[];
           final next = result?.data?['next_cursor'];
-          final nextCursor = next is String && next.isNotEmpty && next.length <= 256 ? next : null;
+          final nextCursor =
+              next is String && next.isNotEmpty && next.length <= 256
+              ? next
+              : null;
           final hasPrevious = _historyPages[remote]!.length > 1;
           if (result?.ok != true || rows.isEmpty) {
             return EmptyState(
@@ -1166,10 +1215,10 @@ class _AccountPageState extends ConsumerState<AccountPage> {
                   ? CupertinoIcons.arrow_right_arrow_left
                   : CupertinoIcons.clock,
               title: result?.ok != true
-                  ? '无法获取记录'
+                  ? context.l10n.couldNotLoadHistory
                   : remote
-                  ? '最近1年内暂无远控记录'
-                  : '最近1年内暂无登录记录',
+                  ? context.l10n.noRemoteControlRecordsInThePastYear
+                  : context.l10n.noLoginRecordsInThePastYear,
             );
           }
           return Column(
@@ -1178,8 +1227,22 @@ class _AccountPageState extends ConsumerState<AccountPage> {
             children: [
               if (hasPrevious || nextCursor != null)
                 AccountTrailing(spacing: 8, [
-                  _button('上一页', hasPrevious ? () => _loadHistory(remote: remote, direction: -1) : null),
-                  _button('下一页', nextCursor != null ? () => _loadHistory(remote: remote, direction: 1, next: nextCursor) : null),
+                  _button(
+                    context.l10n.layoutExchangePrevious,
+                    hasPrevious
+                        ? () => _loadHistory(remote: remote, direction: -1)
+                        : null,
+                  ),
+                  _button(
+                    context.l10n.layoutExchangeMore,
+                    nextCursor != null
+                        ? () => _loadHistory(
+                            remote: remote,
+                            direction: 1,
+                            next: nextCursor,
+                          )
+                        : null,
+                  ),
                 ]),
               for (final r in rows)
                 remote ? _remoteRecord(app, r) : _loginRecord(app, r),
@@ -1201,11 +1264,11 @@ class _AccountPageState extends ConsumerState<AccountPage> {
 
   Widget _loginRecord(AppController app, Map<String, dynamic> r) {
     final tag = switch (r['event_type']) {
-      'qr_login' => ' · 扫码',
-      'qr_login_external' => ' · 外部扫码',
+      'qr_login' => context.l10n.qr,
+      'qr_login_external' => context.l10n.externalQr,
       'oauth_google' => ' · Google',
       'oauth_qq' => ' · QQ',
-      'oauth_wechat' => ' · 微信',
+      'oauth_wechat' => context.l10n.wechat,
       _ => '',
     };
     final ip = '${r['ip'] ?? ''}';
@@ -1248,10 +1311,10 @@ class _AccountPageState extends ConsumerState<AccountPage> {
       '${r['peer_device_id'] ?? ''}',
     );
     final role = same
-        ? '同账号'
+        ? context.l10n.sameAccount
         : host
-        ? '被控'
-        : '主控';
+        ? context.l10n.incoming
+        : context.l10n.outgoing;
     final inProgress = r['in_progress'] == true;
     final ended = '${r['ended_at'] ?? ''}'.isNotEmpty;
     return AccountRowCard(
@@ -1260,12 +1323,12 @@ class _AccountPageState extends ConsumerState<AccountPage> {
         title: host ? '$peer → $local' : '$local → $peer',
         caption: [
           role,
-          if (r['view_only'] == true) '仅查看',
+          if (r['view_only'] == true) context.l10n.viewOnly,
           host ? '$peerId → $localId' : '$localId → $peerId',
         ].join(' · '),
         trailing: AccountTrailing(spacing: 16, [
           if (inProgress)
-            AccountStatus('进行中', color: OsmiumMacTheme.brand(context))
+            AccountStatus(context.l10n.inProgress, color: OsmiumMacTheme.brand(context))
           else if (ended)
             AccountStatus(
               formatAccountDuration((r['duration_sec'] as num?)?.toInt() ?? 0),

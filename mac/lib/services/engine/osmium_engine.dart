@@ -7,6 +7,7 @@ import 'dart:typed_data';
 import 'package:crypto/crypto.dart' as crypto;
 import 'package:ffi/ffi.dart';
 
+import '../../core/strings.dart';
 import '../../core/models/host_status.dart';
 import '../../core/models/osmium_settings.dart';
 import '../session/host_capture_config.dart';
@@ -200,6 +201,8 @@ class OsmiumEngine {
   TransportCreationResult? createTransport({
     required String? stunHost,
     required int stunPort,
+    required bool enableIpv6Direct,
+    bool interfaceOnly = false,
   }) {
     final b = _bindings;
     if (b == null) return null;
@@ -208,9 +211,11 @@ class OsmiumEngine {
     final outTransport = calloc<Pointer<Void>>();
     final jsonBuf = calloc<Uint8>(16384);
     try {
-      final ok = b.createTransport(
+      final ok = b.createSessionTransport(
         hostPtr,
         stunPort,
+        interfaceOnly ? 1 : 0,
+        enableIpv6Direct ? 1 : 0,
         outTransport,
         jsonBuf.cast<Utf8>(),
         16384,
@@ -236,28 +241,6 @@ class OsmiumEngine {
     final b = _bindings;
     if (b == null || transport == nullptr) return;
     b.setTransportPunchHint(transport, punchDelayMs, samePublicNetwork ? 1 : 0);
-  }
-
-  TransportCreationResult? createLocalTransport() {
-    final b = _bindings;
-    if (b == null) return null;
-    final outTransport = calloc<Pointer<Void>>();
-    final jsonBuf = calloc<Uint8>(4096);
-    try {
-      final ok = b.createLocalTransport(
-        outTransport,
-        jsonBuf.cast<Utf8>(),
-        4096,
-      );
-      if (ok == 0 || outTransport.value == nullptr) return null;
-      return TransportCreationResult(
-        handle: outTransport.value,
-        candidatesJson: jsonBuf.cast<Utf8>().toDartString(),
-      );
-    } finally {
-      calloc.free(outTransport);
-      calloc.free(jsonBuf);
-    }
   }
 
   void setNatPunchConservative(bool enabled) {
@@ -550,7 +533,7 @@ class OsmiumEngine {
     int timeoutMs = 6000,
   }) {
     final b = _bindings;
-    if (b == null || transport == nullptr) return (0, '引擎未就绪');
+    if (b == null || transport == nullptr) return (0, appStrings.engineIsnTReady);
     final tagPtr = calloc<Uint8>(32);
     final cfgPtr = _allocConfig(settings);
     final errBuf = calloc<Uint8>(512);
@@ -1029,6 +1012,59 @@ class OsmiumEngine {
     _bindings?.switchDisplay(session, displayIndex);
   }
 
+  bool setHostDisplaySetting(
+    Pointer<Void>? session, {
+    required int displayToken,
+    required int displayIndex,
+    required HostDisplaySetting setting,
+    required int value,
+  }) {
+    final b = _bindings;
+    if (b == null ||
+        session == null ||
+        session == nullptr ||
+        displayToken == 0 ||
+        displayIndex < 0) {
+      return false;
+    }
+    final setSetting = b.setHostDisplaySetting;
+    if (setSetting != null) {
+      return setSetting(
+            session,
+            displayToken,
+            displayIndex,
+            setting.wireValue,
+            value,
+          ) !=
+          0;
+    }
+    if (setting == HostDisplaySetting.scale) {
+      final setScale = b.setHostDisplayScale;
+      if (setScale != null) {
+        return setScale(session, displayToken, displayIndex, value) != 0;
+      }
+    }
+    return false;
+  }
+
+  bool setSessionVirtualDisplay(
+    Pointer<Void>? session, {
+    required int requestId,
+    required int width,
+    required int height,
+    required int refreshRate,
+    bool exclusive = false,
+  }) {
+    final fn = exclusive ? _bindings?.setSuperScreen : _bindings?.setSessionVirtualDisplay;
+    if (fn == null ||
+        session == null ||
+        session == nullptr ||
+        requestId <= 0) {
+      return false;
+    }
+    return fn(session, requestId, width, height, refreshRate) != 0;
+  }
+
   void updateVideoParams(
     Pointer<Void>? session, {
     required int width,
@@ -1069,6 +1105,11 @@ class OsmiumEngine {
     _bindings?.setAudioMute(session, muted ? 1 : 0);
   }
 
+  void setAudioVolume(Pointer<Void>? session, double volume) {
+    if (session == null || session == nullptr) return;
+    _bindings?.setAudioVolume?.call(session, volume.clamp(0.0, 1.0));
+  }
+
   void setVirtualAudio(
     Pointer<Void>? session, {
     required bool virtualSpeaker,
@@ -1095,6 +1136,23 @@ class OsmiumEngine {
   void sendSystemAction(Pointer<Void>? session, int action) {
     if (session == null || session == nullptr) return;
     _bindings?.sendSystemAction(session, action);
+  }
+
+  bool get supportsLockPin => _bindings?.sendLockPin != null;
+
+  bool sendLockPin(Pointer<Void>? session, int readyAtMs, String pin) {
+    final fn = _bindings?.sendLockPin;
+    if (fn == null || session == null || session == nullptr) return false;
+    final bytes = utf8.encode(pin);
+    if (bytes.length < 4 || bytes.length > 127) return false;
+    final ptr = calloc<Uint8>(bytes.length);
+    try {
+      ptr.asTypedList(bytes.length).setAll(0, bytes);
+      return fn(session, readyAtMs, ptr, bytes.length) != 0;
+    } finally {
+      ptr.asTypedList(bytes.length).fillRange(0, bytes.length, 0);
+      calloc.free(ptr);
+    }
   }
 
   void requestIdr(Pointer<Void>? session) {
@@ -1124,8 +1182,7 @@ class OsmiumEngine {
       ..enableHdr = s.enableHdr ? 1 : 0
       ..enableYuv444 = s.enableYuv444 ? 1 : 0
       ..enableAudio = s.enableAudio ? 1 : 0
-      ..mouseMode =
-          0; // 0 = Absolute (used by both DirectTouch & virtual cursor mapping)
+      ..mouseMode = s.smartMouse ? 2 : 0;
     return ptr;
   }
 }

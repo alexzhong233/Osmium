@@ -98,6 +98,25 @@ abstract class AppLocalizations {
     Locale('zh'),
   ];
 
+  String get superScreen;
+  String get superScreenStart;
+  String get superScreenAdjust;
+  String get superScreenExit;
+  String get superScreenHint;
+  String get superScreenLocal;
+  String get superScreenPreset;
+  String get superScreenInvalid;
+  String get superScreenWidth;
+  String get superScreenHeight;
+  String get superScreenHz;
+  String get superScreenDriver;
+  String get superScreenPending;
+  String get superScreenReady;
+  String get superScreenRemoved;
+  String get superScreenFailed;
+  String get superScreenRestricted;
+  String get superScreenTimeout;
+
   /// No description provided for @appTitle.
   ///
   /// In en, this message translates to:
@@ -908,6 +927,16 @@ abstract class AppLocalizations {
   /// **'Download APK'**
   String get downloadApk;
 
+  String get downloadHap;
+
+  String get exportReceivedFile;
+
+  String get noReceivedFiles;
+
+  String get receivedFileSaved;
+
+  String get receivedFileExportFailed;
+
   /// No description provided for @copied.
   ///
   /// In en, this message translates to:
@@ -1472,6 +1501,10 @@ abstract class AppLocalizations {
   String get autoBitrate;
 
   String get androidHdrToneMapping;
+
+  String get harmonyKeyboardHint;
+
+  String get harmonySdrHint;
   String get yuv420DecodeFallback;
   String windowsFpsLimitNotice(int requested, int limit);
 
@@ -1808,6 +1841,12 @@ abstract class AppLocalizations {
   /// In en, this message translates to:
   /// **'Reconnect'**
   String get reconnect;
+
+  String get resumeInterruptedSession;
+
+  String get reconnectingNetwork;
+
+  String get waitForPairedLan;
 
   /// No description provided for @weakNetworkNotice.
   ///
@@ -2905,11 +2944,21 @@ abstract class AppLocalizations {
   /// **'Could not switch to a relay. Continuing on the current connection.'**
   String get sessionRelaySwitchFailed;
 
+  String get sessionDirectSwitching;
+
+  String get sessionDirectSwitched;
+
+  String get sessionDirectSwitchFailed;
+
   /// No description provided for @conservativePunching.
   ///
   /// In en, this message translates to:
   /// **'Conservative punching'**
   String get conservativePunching;
+
+  String get ipv6Direct;
+
+  String get ipv6DirectHint;
 
   /// No description provided for @turnOnWhenTheRouterDropsOrStuttersLowersP2pProbe.
   ///
@@ -2928,6 +2977,10 @@ abstract class AppLocalizations {
   /// In en, this message translates to:
   /// **'Server address'**
   String get serverAddress;
+
+  String get showControllerOnlyDevices;
+
+  String get showControllerOnlyDevicesHint;
 
   /// No description provided for @defaultOfficialServer.
   ///
@@ -3340,6 +3393,20 @@ abstract class AppLocalizations {
   /// In en, this message translates to:
   /// **'Change avatar'**
   String get changeAvatar;
+
+  String get avatarTitle;
+
+  String get downloadAvatar;
+
+  String get avatarSaved;
+
+  String get avatarSaveFailed;
+
+  String get removeAvatarConfirm;
+
+  String get noAvatar;
+
+  String get avatarProfileRequired;
 
   /// No description provided for @passwordRequired.
   ///
@@ -4793,6 +4860,14 @@ abstract class AppLocalizations {
   /// **'Aim while holding'**
   String get touchLayoutAimDrag;
 
+  String get touchButtonName;
+
+  String get touchButtonReset;
+
+  String get touchRenamePreset;
+
+  String get touchButtonTextRejected;
+
   /// No description provided for @touchLayoutConfirmDelete.
   ///
   /// In en, this message translates to:
@@ -5205,6 +5280,7 @@ abstract class AppLocalizations {
   String get clipboardSynced;
   String get clipboardTooLargeToPaste;
   String get clipboardTransferFailed;
+  String get clipboardHostDenied;
   String get clipboardTransferDisabled;
   String get themeColor;
   String get themeColorCustom;
@@ -5261,7 +5337,53 @@ abstract class AppLocalizations {
 
   String get messageCenterMore;
 
+  String get avatarReviewPending;
+
+  String get avatarReviewApproved;
+
+  String get avatarReviewRejected;
+
+  String get avatarReviewUnavailable;
+
+  String get avatarReviewRejectedTitle;
+
+  String get layoutIconPending;
+
+  String get layoutIconUnavailable;
+
+  String get layoutIconUpdateRejected;
+
+  String get layoutIconRejectedTitle;
+
+  String get layoutIconRejectedBody;
+
+  String get avatarReviewRejectedBody;
+
+  String get layoutShareMessageTitle;
+
+  String layoutShareMessageBody(String name);
+
+  String get layoutShareGuide;
+
+  String get layoutShareAccepted;
+
+  String get layoutShareSender;
+
+  String get layoutShareMissingEmail;
+
+  String get layoutShareDisclosure;
+
   String get messageCenterMarkAllRead;
+
+  String get messageCenterDelete;
+
+  String get messageCenterDeleteTitle;
+
+  String get messageCenterDeleteBody;
+
+  String get messageCenterDeleteFailed;
+
+  String get messageCenterDeleteSignIn;
 
   String get appBackground;
 
@@ -5280,6 +5402,103 @@ abstract class AppLocalizations {
   String get appBackgroundAccent;
 
   String get appBackgroundAccentHint;
+
+  String get signInToSyncDevices;
+
+  String get lanDevices;
+
+  String get lanTab;
+
+  String get lanScanSettings;
+
+  String get lanLayout;
+
+  String get lanTabLayout;
+
+  String get lanHomeLayout;
+
+  String get lanEmpty;
+
+  String get offlineDevices;
+
+  String get lanPairedTab;
+
+  String get scanQrCode;
+
+  String get invalidQrCode;
+
+  String get lanScanPair;
+
+  String get lanScanHint;
+
+  String get lanAlreadyPaired;
+
+  String get lanPairSuccess;
+
+  String get lanEntryHint;
+
+  String get lanIntro;
+
+  String get lanSearch;
+
+  String get lanScanning;
+
+  String get lanNearby;
+
+  String get lanSaved;
+
+  String get lanOffline;
+
+  String get lanNoPeers;
+
+  String get lanManual;
+
+  String get lanAddress;
+
+  String get lanPort;
+
+  String get lanProbe;
+
+  String get lanPair;
+
+  String get lanVerify;
+
+  String get lanVerifyHint;
+
+
+  String get lanReject;
+
+  String get lanForget;
+
+  String get lanForgetHint;
+
+  String get lanControl;
+
+  String get lanUnavailable;
+
+  String get lanInvalidAddress;
+
+  String get lanIdentityMismatch;
+
+  String get lanPairClosed;
+
+  String get lanDenied;
+
+  String get lanRevoked;
+
+  String get lanBusy;
+
+  String get lanPairingRateLimited;
+
+  String get lanInvalidPairingCode;
+
+  String get lanFull;
+
+  String get lanStorage;
+
+  String get lanMedia;
+
+  String get lanTimeout;
 
   String get appBackgroundNeutral;
 

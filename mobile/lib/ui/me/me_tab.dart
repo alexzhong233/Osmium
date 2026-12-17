@@ -2,29 +2,32 @@ import 'dart:async';
 import 'dart:io';
 
 import 'package:flutter/material.dart';
+import 'package:osmium_message_center/osmium_message_center.dart';
 import 'package:flutter_miuix/miuix.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import 'package:osmium_mobile/core/i18n/osmium_l10n.dart';
-import 'package:osmium_mobile/core/models/account_models.dart';
 import 'package:osmium_mobile/core/theme/osmium_motion.dart';
 import 'package:osmium_mobile/core/theme/osmium_theme.dart';
 import 'package:osmium_mobile/services/update/mobile_update_service.dart';
 import 'package:osmium_mobile/state/app_controller.dart';
 import 'package:osmium_mobile/ui/auth/login_page.dart';
-import 'package:osmium_mobile/ui/auth/qr_scanner_page.dart';
+import 'package:osmium_mobile/ui/devices/lan_devices_page.dart';
 import 'package:osmium_mobile/ui/layouts/layout_exchange_page.dart';
 import 'package:osmium_mobile/ui/me/account_manage_page.dart';
+import 'package:osmium_mobile/ui/me/avatar_preview_page.dart';
 import 'package:osmium_mobile/ui/me/settings_page.dart';
 import 'package:osmium_mobile/ui/shared/home_widgets.dart';
 import 'package:osmium_mobile/ui/shared/miuix_dialogs.dart';
 import 'package:osmium_mobile/ui/shared/osmium_ui_kit.dart';
+import 'package:osmium_mobile/ui/shared/session_launcher.dart';
 import 'package:osmium_mobile/ui/shared/update_dialog.dart';
 
 class MeTab extends ConsumerStatefulWidget {
-  const MeTab({super.key, required this.bottomInset, this.messageEntry});
+  const MeTab({super.key, required this.bottomInset, required this.onConnect, this.messageEntry});
 
   final double bottomInset;
+  final SessionLauncher onConnect;
   final Widget? messageEntry;
 
   @override
@@ -55,13 +58,11 @@ class _MeTabState extends ConsumerState<MeTab> {
 
   void _openQrScanner(AppController app) {
     OsmiumHaptics.selection();
-    if (!app.isLoggedIn) {
-      unawaited(_openLogin());
-      return;
-    }
-    Navigator.of(
+    unawaited(LanDevicesPage.openScanner(
       context,
-    ).push<bool>(MaterialPageRoute(builder: (_) => const QrScannerPage()));
+      localName: app.identity.deviceName,
+      onConnect: widget.onConnect,
+    ));
   }
 
   void _openLayoutExchange(AppController app) {
@@ -144,9 +145,7 @@ class _MeTabState extends ConsumerState<MeTab> {
     final isDark = Theme.of(context).brightness == Brightness.dark;
     final isZh = Localizations.localeOf(context).languageCode == 'zh';
     final topPad = MediaQuery.paddingOf(context).top;
-    final avatarBytes = app.isLoggedIn
-        ? decodeAvatarDataUri(acct?.avatarData)
-        : null;
+    final avatar = ref.watch(accountAvatarProvider);
 
     final displayName = app.isLoggedIn && acct != null
         ? (acct.username.isNotEmpty
@@ -180,7 +179,9 @@ class _MeTabState extends ConsumerState<MeTab> {
                 Row(
                   children: [
                     GestureDetector(
-                      onTap: () => _openAccountPage(app),
+                      onTap: () => app.isLoggedIn
+                          ? showAvatarPreview(context, app)
+                          : _openAccountPage(app),
                       child: Container(
                         width: 64,
                         height: 64,
@@ -189,17 +190,22 @@ class _MeTabState extends ConsumerState<MeTab> {
                           color: OsmiumColors.profileCircle(isDark),
                           shape: BoxShape.circle,
                         ),
-                        child: avatarBytes != null
-                            ? Image.memory(
-                                avatarBytes,
-                                width: 64,
-                                height: 64,
-                                fit: BoxFit.cover,
-                                gaplessPlayback: true,
-                                errorBuilder: (_, _, _) =>
-                                    const _DefaultAvatarSilhouette(),
-                              )
-                            : const _DefaultAvatarSilhouette(),
+                        child: AvatarReviewOverlay(
+                          review: acct?.avatarReview ?? AvatarReview.none,
+                          label: context.l10n.avatarReviewPending,
+                          child: avatar != null
+                              ? Image.memory(
+                                  avatar.bytes,
+                                  key: ValueKey(avatar.scope),
+                                  gaplessPlayback: true,
+                                  width: 64,
+                                  height: 64,
+                                  fit: BoxFit.cover,
+                                  errorBuilder: (_, _, _) =>
+                                      const _DefaultAvatarSilhouette(),
+                                )
+                              : const _DefaultAvatarSilhouette(),
+                        ),
                       ),
                     ),
                     const SizedBox(width: 16),
@@ -253,7 +259,7 @@ class _MeTabState extends ConsumerState<MeTab> {
                     ?widget.messageEntry,
                     IconButton(
                       onPressed: () => _openQrScanner(app),
-                      tooltip: context.l10n.qrSignIn,
+                      tooltip: context.l10n.scanQrCode,
                       icon: Icon(
                         Icons.qr_code_scanner_rounded,
                         size: 23,

@@ -2,6 +2,7 @@ import 'dart:async';
 import 'dart:io';
 
 import 'package:flutter/services.dart';
+import 'package:osmium_mobile/core/mobile_platform.dart';
 
 class NativeSurfaceInfo {
   const NativeSurfaceInfo({
@@ -135,6 +136,9 @@ class NativeGamepadEvent extends NativeInputEvent {
 class PlatformBridge {
   static const _methodChannel = MethodChannel('com.osmium.mobile/native');
 
+  Future<void> dismissMessageNotification(int id) =>
+      _methodChannel.invokeMethod<void>('dismissMessageNotification', {'id': id});
+
   Future<void> postMessageNotification(int id, String title, String preview, String channelName) =>
       _methodChannel.invokeMethod<void>('postMessageNotification', {
         'id': id, 'title': title, 'preview': preview, 'channelName': channelName,
@@ -142,13 +146,13 @@ class PlatformBridge {
   static const _eventChannel = EventChannel('com.osmium.mobile/input_events');
   static const _deepLinkChannel = EventChannel('com.osmium.mobile/deep_links');
   static const _vpnChannel = EventChannel('com.osmium.mobile/vpn_status');
-  static bool get _hasMobileBridge => Platform.isAndroid || Platform.isIOS;
+  static bool get _hasMobileBridge => Platform.isAndroid || Platform.isIOS || isHarmonyOS;
 
   Future<void> setConnectionPresence({
     required bool enabled,
     required bool sessionActive,
   }) async {
-    if (!Platform.isAndroid) return;
+    if (!Platform.isAndroid && !isHarmonyOS) return;
     try {
       await _methodChannel.invokeMethod<bool>('setConnectionPresence', {
         'enabled': enabled,
@@ -162,7 +166,7 @@ class PlatformBridge {
   }
 
   Future<void> setRemotePlayback(String sessionId, {required bool active}) async {
-    if (!Platform.isAndroid || sessionId.isEmpty) return;
+    if ((!Platform.isAndroid && !isHarmonyOS) || sessionId.isEmpty) return;
     try {
       await _methodChannel.invokeMethod<void>('setRemotePlayback', {
         'sessionId': sessionId,
@@ -241,10 +245,16 @@ class PlatformBridge {
   Stream<NativeInputEvent>? _events;
   Stream<String>? _deepLinks;
 
-  Stream<bool> get vpnStatus {
-    if (!Platform.isAndroid) return const Stream.empty();
-    return _vpnChannel.receiveBroadcastStream().cast<bool>();
-  }
+  late final Stream<dynamic> _networkEvents = (Platform.isAndroid || isHarmonyOS)
+      ? _vpnChannel.receiveBroadcastStream()
+      : const Stream.empty();
+
+  Stream<bool> get vpnStatus => _networkEvents
+      .map((event) => event is bool ? event : event is Map && event['vpn'] == true)
+      .distinct();
+
+  Stream<void> get defaultNetworkChanges =>
+      _networkEvents.where((event) => event is Map && event['changed'] == true).map<void>((_) {});
 
   Stream<String> get deepLinks {
     if (!_hasMobileBridge) {
@@ -314,7 +324,7 @@ class PlatformBridge {
           : version;
       return (
         version: displayVersion,
-        gitCommitHash: info?['gitCommitHash'] ?? '',
+        gitCommitHash: info?['gitCommitHash'] ?? const String.fromEnvironment('OSMIUM_GIT_HASH'),
       );
     } on PlatformException {
       return null;
@@ -503,7 +513,7 @@ class PlatformBridge {
   }
 
   Future<void> resizeSurface({required int width, required int height}) async {
-    if (!Platform.isAndroid) return;
+    if (!Platform.isAndroid && !isHarmonyOS) return;
     try {
       await _methodChannel.invokeMethod('resizeSurface', {
         'width': width,
@@ -525,7 +535,7 @@ class PlatformBridge {
     required int textureId,
     required int fps,
   }) async {
-    if (!Platform.isAndroid) return;
+    if (!Platform.isAndroid && !isHarmonyOS) return;
     try {
       await _methodChannel.invokeMethod<void>('setVideoFrameRate', {
         'textureId': textureId,
@@ -558,7 +568,7 @@ class PlatformBridge {
     required List<int> scanCodes,
     required List<int> keyCodes,
   }) async {
-    if (!_hasMobileBridge) return;
+    if (!Platform.isAndroid && !Platform.isIOS) return;
     try {
       await _methodChannel.invokeMethod<void>('setPhysicalKeyboardCapture', {
         'enabled': enabled,
@@ -600,7 +610,7 @@ class PlatformBridge {
       );
       return;
     }
-    if (!Platform.isAndroid) return;
+    if (!Platform.isAndroid && !isHarmonyOS) return;
     try {
       await _methodChannel.invokeMethod('setImmersiveMode', {
         'enabled': enabled,
@@ -621,7 +631,7 @@ class PlatformBridge {
       });
       return;
     }
-    if (!Platform.isAndroid) return;
+    if (!Platform.isAndroid && !isHarmonyOS) return;
     try {
       await _methodChannel.invokeMethod('setOrientationLock', {'mode': mode});
     } catch (_) {}

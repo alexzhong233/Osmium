@@ -1,10 +1,10 @@
 import 'dart:async';
 import 'dart:io';
-import 'dart:typed_data';
 
 import 'package:flutter/services.dart';
 
 import '../../core/constants/osmium_constants.dart';
+import '../storage/unattended_host_snapshot.dart';
 
 typedef HostDisplayOption = ({
   String label,
@@ -62,6 +62,12 @@ class NativePointerWheelEvent extends NativeInputEvent {
 /// Pointer capture ended on the native side (Esc chord, window lost focus).
 class NativePointerCaptureLostEvent extends NativeInputEvent {
   const NativePointerCaptureLostEvent();
+}
+
+/// Native BossKey hid or restored the application windows.
+class NativeBossKeyEvent extends NativeInputEvent {
+  const NativeBossKeyEvent(this.hidden);
+  final bool hidden;
 }
 
 /// A key swallowed by the system-shortcut event tap (Cmd+Tab, Cmd+Space, ...).
@@ -213,6 +219,10 @@ class PlatformBridge {
 
   Future<void> showMainWindow() => _invoke<void>('showMainWindow');
 
+  Future<void> dismissMessageNotification(int id) async {
+    await _invoke<void>('dismissMessageNotification', {'id': id});
+  }
+
   Future<void> postMessageNotification(int id, String title, String preview) async {
     await _invoke<void>('postMessageNotification', {'id': id, 'title': title, 'preview': preview});
   }
@@ -328,7 +338,7 @@ class PlatformBridge {
       'manual': manual,
       'includeTextAndImage': includeTextAndImage,
       'includeFiles': includeFiles,
-      if (maxBytes != null) 'maxBytes': maxBytes,
+      'maxBytes': ?maxBytes,
     });
 
   Future<int?> readClipboardRevision() async {
@@ -344,8 +354,8 @@ class PlatformBridge {
     if (Platform.isLinux && value is List<String>) return false;
     final result = await _invoke<int>('writeSessionClipboard', {
       'value': value,
-      if (expectedRevision != null) 'expectedRevision': expectedRevision,
-      if (stamp != null) 'stamp': stamp,
+      'expectedRevision': ?expectedRevision,
+      'stamp': ?stamp,
     });
     return result == 2 ? null : result == 1;
   }
@@ -353,11 +363,19 @@ class PlatformBridge {
   Future<void> clearSessionClipboard(Uint8List sourceUuid) =>
       _invoke<void>('clearSessionClipboard', {'sourceUuid': sourceUuid});
 
-  Future<int?> launchApplication(String path) =>
-      _invoke<int>('launchApplication', {'path': path});
+  Future<int?> launchApplication(String path, {String? launchKey}) =>
+      _invoke<int>('launchApplication', {
+        'path': path,
+        'launchKey': ?launchKey,
+      });
+
+  Future<void> endQuickLaunch(String launchKey) =>
+      _invoke<void>('endQuickLaunch', {'launchKey': launchKey});
 
   Future<Map<Object?, Object?>?> desktopOptions() =>
       _invoke<Map<Object?, Object?>>('desktopOptions');
+
+  Future<void> setEnglish(bool enabled) => _invoke<void>('setEnglish', {'enabled':enabled});
 
   Future<bool> setMenuBarEnabled(bool enabled) async =>
       await _invoke<bool>('setMenuBarEnabled', {'enabled': enabled}) ?? false;
@@ -367,6 +385,40 @@ class PlatformBridge {
 
   Future<void> openLoginItemsSettings() =>
       _invoke<void>('openLoginItemsSettings');
+
+  Future<MacSystemServiceStatus> systemServiceStatus() async {
+    if (!Platform.isMacOS) return MacSystemServiceStatus.unsupported;
+    return MacSystemServiceStatus.fromMap(
+      await _invoke<Map<Object?, Object?>>('systemServiceStatus'),
+    );
+  }
+
+  Future<MacSystemServiceActionResult> installSystemService({
+    required String loginWindowPlist,
+    required String aquaAgentPlist,
+    String? snapshotJson,
+  }) async {
+    if (!Platform.isMacOS) {
+      return const MacSystemServiceActionResult(ok: false, code: 'unsupported');
+    }
+    return MacSystemServiceActionResult.fromMap(
+      await _invoke<Map<Object?, Object?>>('installSystemService', {
+        'loginWindowPlist': loginWindowPlist,
+        'aquaAgentPlist': aquaAgentPlist,
+        if (snapshotJson != null && snapshotJson.isNotEmpty)
+          'snapshotJson': snapshotJson,
+      }),
+    );
+  }
+
+  Future<MacSystemServiceActionResult> uninstallSystemService() async {
+    if (!Platform.isMacOS) {
+      return const MacSystemServiceActionResult(ok: false, code: 'unsupported');
+    }
+    return MacSystemServiceActionResult.fromMap(
+      await _invoke<Map<Object?, Object?>>('uninstallSystemService'),
+    );
+  }
 
   Future<Map<Object?, Object?>?> ethernetWakeAddresses() =>
       _invoke<Map<Object?, Object?>>('ethernetWakeAddresses');
@@ -412,6 +464,8 @@ class PlatformBridge {
         return NativePointerWheelEvent(i('dx'), i('dy'));
       case 'pointer_capture_lost':
         return const NativePointerCaptureLostEvent();
+      case 'boss_key':
+        return NativeBossKeyEvent(raw['hidden'] == true);
       case 'system_key':
         return NativeSystemKeyEvent(i('usage'), raw['isDown'] == true);
       case 'gamepad':
@@ -519,6 +573,15 @@ class PlatformBridge {
     'swapFaceButtons': swapFaceButtons,
     'background': background,
   });
+
+  Future<bool> setBossKey(int modifiers, int keyCode) async =>
+      await _invoke<bool>('setBossKey', {
+        'modifiers': modifiers,
+        'keyCode': keyCode,
+      }) ??
+      false;
+
+  Future<void> toggleBossKey() => _invoke<void>('toggleBossKey');
 
   /// Center-crops and compresses raw image bytes into a 128x128 JPEG data URI
   /// within the server's avatar size limit (<= 48 KiB target, <= 64 KiB max).

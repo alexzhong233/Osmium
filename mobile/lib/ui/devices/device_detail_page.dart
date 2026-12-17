@@ -43,19 +43,6 @@ class DeviceDetailPage extends ConsumerStatefulWidget {
 
 class _DeviceDetailPageState extends ConsumerState<DeviceDetailPage> {
   final GlobalKey _previewKey = GlobalKey();
-  bool _launchDialogVisible = false;
-  String _launchTitle = '';
-  String _launchStage = '';
-  bool _launchError = false;
-  ValueNotifier<bool>? _cancelToken;
-
-  @override
-  void dispose() {
-    _cancelToken?.value = true;
-    _cancelToken?.dispose();
-    super.dispose();
-  }
-
   AccountDeviceDto? _resolveDevice(AppController app) {
     for (final d in app.accountDevices) {
       if (d.deviceId == widget.deviceId) return d;
@@ -228,60 +215,13 @@ class _DeviceDetailPageState extends ConsumerState<DeviceDetailPage> {
     }
   }
 
-  void _dismissLaunchDialog() {
-    if (!_launchDialogVisible) return;
-    if (!_launchError) {
-      _cancelToken?.value = true;
-    }
-    setState(() => _launchDialogVisible = false);
-  }
-
-  Future<void> _launchQuickApp(QuickLaunchAppDto item) async {
-    if (_launchDialogVisible) return;
+  void _launchQuickApp(QuickLaunchAppDto item) {
     OsmiumHaptics.selection();
-    _cancelToken?.dispose();
-    final cancel = ValueNotifier<bool>(false);
-    _cancelToken = cancel;
-
-    setState(() {
-      _launchTitle = context.l10n.launchingName(item.name);
-      _launchStage = context.l10n.checkingTheTargetDeviceSStatusPermissionsAndAppF;
-      _launchError = false;
-      _launchDialogVisible = true;
-    });
-
-    final result = await ref
-        .read(appControllerProvider)
-        .launchQuickApp(
-          item,
-          onStage: (stage) {
-            if (mounted && _launchDialogVisible && !_launchError) {
-              setState(() => _launchStage = stage);
-            }
-          },
-          cancelled: cancel,
-        );
-
-    if (!mounted) return;
-    if (result.cancelled) {
-      setState(() => _launchDialogVisible = false);
-      return;
-    }
-    if (!result.ok) {
-      setState(() {
-        _launchTitle = context.l10n.canTLaunch;
-        _launchStage = result.message;
-        _launchError = true;
-      });
-      return;
-    }
-
-    setState(() => _launchDialogVisible = false);
-    OsmiumHaptics.confirm();
-    final device = ref
-        .read(appControllerProvider)
-        .findAccountDevice(item.deviceId);
-    if (device != null) _connectDesktop(device);
+    final device = ref.read(appControllerProvider).findAccountDevice(item.deviceId);
+    widget.onConnect(
+      SessionConnectRequest.forQuickLaunch(item, device),
+      sourceKey: _previewKey,
+    );
   }
 
   @override
@@ -330,7 +270,12 @@ class _DeviceDetailPageState extends ConsumerState<DeviceDetailPage> {
 
     final String? alertTitle;
     final String? alertBody;
-    if (device.isOnline && !device.allowRemote) {
+    if (!device.supportsRemoteHost) {
+      alertTitle = isZh ? '该设备不支持被控' : 'Host mode unavailable';
+      alertBody = isZh
+          ? '当前设备类型为移动端或网页端，仅电脑端设备支持远程控制。'
+          : 'Only desktop hosts can accept incoming remote control sessions.';
+    } else if (device.isOnline && !device.allowRemote) {
       alertTitle = isZh ? '该设备不允许被控' : 'Remote control disabled';
       alertBody = isZh
           ? '请在该设备的 Osmium【设置】-【安全】中进行权限设置。'
@@ -340,11 +285,6 @@ class _DeviceDetailPageState extends ConsumerState<DeviceDetailPage> {
       alertBody = isZh
           ? '请确认目标电脑已开机并登录 Osmium，或通过下方「远程开机」唤醒设备。'
           : 'Make sure the host is powered on and signed into Osmium, or use Wake-on-LAN below.';
-    } else if (!device.supportsRemoteHost) {
-      alertTitle = isZh ? '该设备不支持被控' : 'Host mode unavailable';
-      alertBody = isZh
-          ? '当前设备类型为移动端或网页端，仅电脑端设备支持远程控制。'
-          : 'Only desktop hosts can accept incoming remote control sessions.';
     } else if (!device.allowInput) {
       alertTitle = context.l10n.viewOnly;
       alertBody = context.l10n.hostInputNotAllowed;
@@ -740,47 +680,6 @@ class _DeviceDetailPageState extends ConsumerState<DeviceDetailPage> {
                 ),
               ),
             ],
-          ),
-          MiuixOverlayDialog(
-            show: _launchDialogVisible,
-            title: _launchTitle,
-            onDismissRequest: _dismissLaunchDialog,
-            content: Column(
-              mainAxisSize: MainAxisSize.min,
-              crossAxisAlignment: CrossAxisAlignment.stretch,
-              children: [
-                Row(
-                  children: [
-                    if (!_launchError) ...[
-                      const MiuixCircularProgressIndicator(
-                        size: 20,
-                        strokeWidth: 2.3,
-                      ),
-                      const SizedBox(width: 12),
-                    ],
-                    Expanded(
-                      child: Text(
-                        _launchStage,
-                        style: TextStyle(
-                          fontFamily: OsmiumTheme.fontFamily,
-                          fontSize: 14,
-                          height: 1.45,
-                          color: OsmiumColors.textSecondary(isDark),
-                        ),
-                      ),
-                    ),
-                  ],
-                ),
-                const SizedBox(height: 18),
-                MiuixTextButton(
-                  _launchError ? context.l10n.gotIt : context.l10n.actionCancel,
-                  onPressed: _dismissLaunchDialog,
-                  colors: _launchError
-                      ? MiuixButtonDefaults.buttonColorsPrimary(context)
-                      : null,
-                ),
-              ],
-            ),
           ),
         ],
       ),

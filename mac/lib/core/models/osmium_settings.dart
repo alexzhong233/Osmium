@@ -1,6 +1,9 @@
 import 'dart:math' as math;
 
+import '../strings.dart';
+import 'boss_key.dart';
 import 'gamepad_mapping.dart';
+import 'port_rule.dart';
 
 import '../constants/osmium_constants.dart';
 import '../input/hid_key_map.dart';
@@ -8,6 +11,8 @@ import '../input/hid_key_map.dart';
 export '../input/hid_key_map.dart' show CommandKeyMapping;
 
 enum OsdLevel { off, compact, standard, detailed }
+
+enum NetworkOsdSize { small, medium, large }
 
 enum ThemePreference { system, light, dark }
 
@@ -75,6 +80,7 @@ class OsmiumSettings {
     this.enableAudio = true,
     this.enableEncryption = true,
     this.relayOnly = false,
+    this.enableIpv6Direct = false,
     this.conservativeNatPunch = false,
     this.signalingServerOverride = '',
     this.muteOnFocusLoss = false,
@@ -99,7 +105,13 @@ class OsmiumSettings {
     this.hostRememberAuthorization = false,
     this.hostAllowRemotePower = false,
     this.osdLevel = OsdLevel.compact,
+    this.showNetworkOsd = false,
+    this.networkOsdSize = NetworkOsdSize.medium,
+    this.osdPositionLocked = false,
+    this.languagePreference = AppLanguage.system,
     this.themePreference = ThemePreference.system,
+    this.useBackgroundAccent = false,
+    this.themeAccentArgb,
     this.sharedClipboardEnabled = true,
     this.clipboardInlineLimitMiB = defaultClipboardInlineLimitMiB,
     this.fileTransferEnabled = true,
@@ -109,6 +121,7 @@ class OsmiumSettings {
     this.commandKeyMapping = CommandKeyMapping.ctrl,
     this.captureSystemKeys = false,
     this.absoluteMouse = true,
+    this.smartMouse = false,
     this.swapMouseButtons = false,
     this.reverseScroll = false,
     this.multiController = false,
@@ -119,6 +132,8 @@ class OsmiumSettings {
     this.gamepadProfiles = const {},
     this.keepAwake = true,
     this.connectionWarnings = true,
+    this.portRules = const [],
+    this.showLocalDeviceInSidebar = true,
     this.showSidebarDevices = true,
     this.hiddenSidebarDeviceIds = const [],
     this.unlockBitrate = false,
@@ -141,6 +156,8 @@ class OsmiumSettings {
     this.allowCaptureSettingsWhileControlled = false,
     this.hostLockWindowDuringRemote = false,
     this.hostLockScreenAfterSession = false,
+    this.bossKeyModifiers = BossKeyShortcut.defaultModifiers,
+    this.bossKeyKeyCode = BossKeyShortcut.defaultKeyCode,
   });
 
   final int desiredWidth;
@@ -151,7 +168,10 @@ class OsmiumSettings {
   final VideoCodecPref codecPref;
 
   OsmiumSettings get forDecoder {
-    final size = OsmiumConstants.fitDecoderResolution(desiredWidth, desiredHeight);
+    final size = OsmiumConstants.fitDecoderResolution(
+      desiredWidth,
+      desiredHeight,
+    );
     if (size == (desiredWidth, desiredHeight)) return this;
     return copyWith(desiredWidth: size.$1, desiredHeight: size.$2);
   }
@@ -215,6 +235,7 @@ class OsmiumSettings {
   final bool enableAudio;
   final bool enableEncryption;
   final bool relayOnly;
+  final bool enableIpv6Direct;
   final bool conservativeNatPunch;
   final String signalingServerOverride;
   final bool muteOnFocusLoss;
@@ -250,11 +271,18 @@ class OsmiumSettings {
   ];
   final bool hostAllowClipboard;
   final bool hostAllowQuickLaunch;
+
   /// Reuse a portal grant when the user next enables hosting.
   final bool hostRememberAuthorization;
   final bool hostAllowRemotePower;
   final OsdLevel osdLevel;
+  final bool showNetworkOsd;
+  final NetworkOsdSize networkOsdSize;
+  final bool osdPositionLocked;
+  final AppLanguage languagePreference;
   final ThemePreference themePreference;
+  final bool useBackgroundAccent;
+  final int? themeAccentArgb;
   final bool sharedClipboardEnabled;
   final int clipboardInlineLimitMiB;
   int get clipboardInlineLimitBytes => clipboardInlineLimitMiB * 1024 * 1024;
@@ -270,6 +298,7 @@ class OsmiumSettings {
 
   /// Absolute pointer by default; pointer lock switches to relative.
   final bool absoluteMouse;
+  final bool smartMouse;
   final bool swapMouseButtons;
   final bool reverseScroll;
   final bool multiController;
@@ -284,6 +313,8 @@ class OsmiumSettings {
 
   final bool keepAwake;
   final bool connectionWarnings;
+  final List<PortRule> portRules;
+  final bool showLocalDeviceInSidebar;
   final bool showSidebarDevices;
   final List<String> hiddenSidebarDeviceIds;
 
@@ -324,6 +355,11 @@ class OsmiumSettings {
   final bool allowCaptureSettingsWhileControlled;
   final bool hostLockWindowDuringRemote;
   final bool hostLockScreenAfterSession;
+  final int bossKeyModifiers;
+  final int bossKeyKeyCode;
+
+  BossKeyShortcut get bossKey =>
+      BossKeyShortcut.sanitized(bossKeyModifiers, bossKeyKeyCode);
 
   OsmiumSettings copyWith({
     int? desiredWidth,
@@ -337,6 +373,7 @@ class OsmiumSettings {
     bool? enableAudio,
     bool? enableEncryption,
     bool? relayOnly,
+    bool? enableIpv6Direct,
     bool? conservativeNatPunch,
     String? signalingServerOverride,
     bool? muteOnFocusLoss,
@@ -361,7 +398,14 @@ class OsmiumSettings {
     bool? hostRememberAuthorization,
     bool? hostAllowRemotePower,
     OsdLevel? osdLevel,
+    bool? showNetworkOsd,
+    NetworkOsdSize? networkOsdSize,
+    bool? osdPositionLocked,
+    AppLanguage? languagePreference,
     ThemePreference? themePreference,
+    bool? useBackgroundAccent,
+    int? themeAccentArgb,
+    bool clearThemeAccent = false,
     bool? sharedClipboardEnabled,
     int? clipboardInlineLimitMiB,
     bool? fileTransferEnabled,
@@ -371,6 +415,7 @@ class OsmiumSettings {
     CommandKeyMapping? commandKeyMapping,
     bool? captureSystemKeys,
     bool? absoluteMouse,
+    bool? smartMouse,
     bool? swapMouseButtons,
     bool? reverseScroll,
     bool? multiController,
@@ -381,6 +426,8 @@ class OsmiumSettings {
     Map<String, Map<String, String>>? gamepadProfiles,
     bool? keepAwake,
     bool? connectionWarnings,
+    List<PortRule>? portRules,
+    bool? showLocalDeviceInSidebar,
     bool? showSidebarDevices,
     List<String>? hiddenSidebarDeviceIds,
     bool? unlockBitrate,
@@ -403,6 +450,8 @@ class OsmiumSettings {
     bool? allowCaptureSettingsWhileControlled,
     bool? hostLockWindowDuringRemote,
     bool? hostLockScreenAfterSession,
+    int? bossKeyModifiers,
+    int? bossKeyKeyCode,
   }) {
     return OsmiumSettings(
       desiredWidth: desiredWidth ?? this.desiredWidth,
@@ -416,6 +465,7 @@ class OsmiumSettings {
       enableAudio: enableAudio ?? this.enableAudio,
       enableEncryption: enableEncryption ?? this.enableEncryption,
       relayOnly: relayOnly ?? this.relayOnly,
+      enableIpv6Direct: enableIpv6Direct ?? this.enableIpv6Direct,
       conservativeNatPunch: conservativeNatPunch ?? this.conservativeNatPunch,
       signalingServerOverride:
           signalingServerOverride ?? this.signalingServerOverride,
@@ -435,23 +485,34 @@ class OsmiumSettings {
       hostCaptureCursor: hostCaptureCursor ?? this.hostCaptureCursor,
       hostAllowInputControl:
           hostAllowInputControl ?? this.hostAllowInputControl,
-      hostAllowFileTransfer: hostAllowFileTransfer ?? this.hostAllowFileTransfer,
+      hostAllowFileTransfer:
+          hostAllowFileTransfer ?? this.hostAllowFileTransfer,
       standaloneFileTransferEnabled:
           standaloneFileTransferEnabled ?? this.standaloneFileTransferEnabled,
       standaloneFileTransferExplicit: standaloneFileTransferEnabled == false
           ? false
-          : standaloneFileTransferExplicit ?? this.standaloneFileTransferExplicit,
+          : standaloneFileTransferExplicit ??
+                this.standaloneFileTransferExplicit,
       standaloneFileTransferRoot:
           standaloneFileTransferRoot ?? this.standaloneFileTransferRoot,
       standaloneFileTransferExtraRoots:
-          standaloneFileTransferExtraRoots ?? this.standaloneFileTransferExtraRoots,
+          standaloneFileTransferExtraRoots ??
+          this.standaloneFileTransferExtraRoots,
       hostAllowClipboard: hostAllowClipboard ?? this.hostAllowClipboard,
       hostAllowQuickLaunch: hostAllowQuickLaunch ?? this.hostAllowQuickLaunch,
       hostRememberAuthorization:
           hostRememberAuthorization ?? this.hostRememberAuthorization,
       hostAllowRemotePower: hostAllowRemotePower ?? this.hostAllowRemotePower,
       osdLevel: osdLevel ?? this.osdLevel,
+      showNetworkOsd: showNetworkOsd ?? this.showNetworkOsd,
+      networkOsdSize: networkOsdSize ?? this.networkOsdSize,
+      osdPositionLocked: osdPositionLocked ?? this.osdPositionLocked,
+      languagePreference: languagePreference ?? this.languagePreference,
       themePreference: themePreference ?? this.themePreference,
+      useBackgroundAccent: useBackgroundAccent ?? this.useBackgroundAccent,
+      themeAccentArgb: clearThemeAccent
+          ? null
+          : (themeAccentArgb ?? this.themeAccentArgb),
       sharedClipboardEnabled:
           sharedClipboardEnabled ?? this.sharedClipboardEnabled,
       clipboardInlineLimitMiB:
@@ -460,10 +521,12 @@ class OsmiumSettings {
       fileTransferDirection:
           fileTransferDirection ?? this.fileTransferDirection,
       sessionWindowMode: sessionWindowMode ?? this.sessionWindowMode,
-      confirmCloseSessionWindow: confirmCloseSessionWindow ?? this.confirmCloseSessionWindow,
+      confirmCloseSessionWindow:
+          confirmCloseSessionWindow ?? this.confirmCloseSessionWindow,
       commandKeyMapping: commandKeyMapping ?? this.commandKeyMapping,
       captureSystemKeys: captureSystemKeys ?? this.captureSystemKeys,
       absoluteMouse: absoluteMouse ?? this.absoluteMouse,
+      smartMouse: smartMouse ?? this.smartMouse,
       swapMouseButtons: swapMouseButtons ?? this.swapMouseButtons,
       reverseScroll: reverseScroll ?? this.reverseScroll,
       multiController: multiController ?? this.multiController,
@@ -474,6 +537,9 @@ class OsmiumSettings {
       gamepadProfiles: gamepadProfiles ?? this.gamepadProfiles,
       keepAwake: keepAwake ?? this.keepAwake,
       connectionWarnings: connectionWarnings ?? this.connectionWarnings,
+      portRules: portRules ?? this.portRules,
+      showLocalDeviceInSidebar:
+          showLocalDeviceInSidebar ?? this.showLocalDeviceInSidebar,
       showSidebarDevices: showSidebarDevices ?? this.showSidebarDevices,
       hiddenSidebarDeviceIds:
           hiddenSidebarDeviceIds ?? this.hiddenSidebarDeviceIds,
@@ -499,11 +565,14 @@ class OsmiumSettings {
       hostFlashDockOnConnect:
           hostFlashDockOnConnect ?? this.hostFlashDockOnConnect,
       allowCaptureSettingsWhileControlled:
-          allowCaptureSettingsWhileControlled ?? this.allowCaptureSettingsWhileControlled,
+          allowCaptureSettingsWhileControlled ??
+          this.allowCaptureSettingsWhileControlled,
       hostLockWindowDuringRemote:
           hostLockWindowDuringRemote ?? this.hostLockWindowDuringRemote,
       hostLockScreenAfterSession:
           hostLockScreenAfterSession ?? this.hostLockScreenAfterSession,
+      bossKeyModifiers: bossKeyModifiers ?? this.bossKeyModifiers,
+      bossKeyKeyCode: bossKeyKeyCode ?? this.bossKeyKeyCode,
     );
   }
 
@@ -519,6 +588,7 @@ class OsmiumSettings {
     'enableAudio': enableAudio,
     'enableEncryption': enableEncryption,
     'relayOnly': relayOnly,
+    'enableIpv6Direct': enableIpv6Direct,
     'conservativeNatPunch': conservativeNatPunch,
     'signalingServerOverride': signalingServerOverride,
     'muteOnFocusLoss': muteOnFocusLoss,
@@ -543,7 +613,13 @@ class OsmiumSettings {
     'hostRememberAuthorization': hostRememberAuthorization,
     'hostAllowRemotePower': hostAllowRemotePower,
     'osdLevel': osdLevel.index,
+    'showNetworkOsd': showNetworkOsd,
+    'networkOsdSize': networkOsdSize.index,
+    'osdPositionLocked': osdPositionLocked,
+    'languagePreference': languagePreference.name,
     'themePreference': themePreference.index,
+    'useBackgroundAccent': useBackgroundAccent,
+    if (themeAccentArgb != null) 'themeAccentArgb': themeAccentArgb,
     'sharedClipboardEnabled': sharedClipboardEnabled,
     'clipboardInlineLimitMiB': clipboardInlineLimitMiB,
     'fileTransferEnabled': fileTransferEnabled,
@@ -553,6 +629,7 @@ class OsmiumSettings {
     'commandKeyMapping': commandKeyMapping.index,
     'captureSystemKeys': captureSystemKeys,
     'absoluteMouse': absoluteMouse,
+    'smartMouse': smartMouse,
     'swapMouseButtons': swapMouseButtons,
     'reverseScroll': reverseScroll,
     'multiController': multiController,
@@ -563,6 +640,8 @@ class OsmiumSettings {
     'gamepadProfiles': gamepadProfiles,
     'keepAwake': keepAwake,
     'connectionWarnings': connectionWarnings,
+    'portRules': [for (final rule in portRules) rule.toJson()],
+    'showLocalDeviceInSidebar': showLocalDeviceInSidebar,
     'showSidebarDevices': showSidebarDevices,
     'hiddenSidebarDeviceIds': hiddenSidebarDeviceIds,
     'unlockBitrate': unlockBitrate,
@@ -585,6 +664,8 @@ class OsmiumSettings {
     'allowCaptureSettingsWhileControlled': allowCaptureSettingsWhileControlled,
     'hostLockWindowDuringRemote': hostLockWindowDuringRemote,
     'hostLockScreenAfterSession': hostLockScreenAfterSession,
+    'bossKeyModifiers': bossKeyModifiers,
+    'bossKeyKeyCode': bossKeyKeyCode,
   };
 
   factory OsmiumSettings.fromJson(Map<String, dynamic> json) {
@@ -614,9 +695,11 @@ class OsmiumSettings {
       enableAudio: json['enableAudio'] != false,
       enableEncryption: json['enableEncryption'] != false,
       relayOnly: json['relayOnly'] == true,
+      enableIpv6Direct: json['enableIpv6Direct'] == true,
       conservativeNatPunch: json['conservativeNatPunch'] == true,
-      signalingServerOverride:
-          (json['signalingServerOverride'] ?? '').toString().trim(),
+      signalingServerOverride: (json['signalingServerOverride'] ?? '')
+          .toString()
+          .trim(),
       udpVideoMtu: (json['udpVideoMtu'] as num?)?.toInt() ?? 0,
       muteOnFocusLoss: json['muteOnFocusLoss'] == true,
       muteHostSpeakers: json['muteHostSpeakers'] == true,
@@ -626,36 +709,53 @@ class OsmiumSettings {
       requireApprovalDialog: json['requireApprovalDialog'] == true,
       useFixedAccessCode: json['useFixedAccessCode'] == true,
       allowRemoteControl: json['allowRemoteControl'] != false,
-      hostViewOnlyApproved: json['allowRemoteControl'] == true &&
+      hostViewOnlyApproved:
+          json['allowRemoteControl'] == true &&
           json['hostViewOnlyApproved'] == true,
       hostCaptureAudio: json['hostCaptureAudio'] != false,
       hostCaptureCursor: json['hostCaptureCursor'] != false,
       hostAllowInputControl: json['hostAllowInputControl'] != false,
       hostAllowFileTransfer: json['hostAllowFileTransfer'] != false,
-      standaloneFileTransferEnabled: json['standaloneFileTransferEnabled'] != false,
+      standaloneFileTransferEnabled:
+          json['standaloneFileTransferEnabled'] != false,
       standaloneFileTransferExplicit:
           json['standaloneFileTransferEnabled'] == true &&
           json['standaloneFileTransferExplicit'] == true,
       standaloneFileTransferRoot: json['standaloneFileTransferRoot'] is String
-          ? json['standaloneFileTransferRoot'] as String : '',
-      standaloneFileTransferExtraRoots: (json['standaloneFileTransferExtraRoots'] is List
-              ? json['standaloneFileTransferExtraRoots'] as List
-              : const [])
-          .whereType<String>()
-          .where((path) => path.startsWith('/') &&
-              path != json['standaloneFileTransferRoot'])
-          .toSet()
-          .toList(growable: false),
+          ? json['standaloneFileTransferRoot'] as String
+          : '',
+      standaloneFileTransferExtraRoots:
+          (json['standaloneFileTransferExtraRoots'] is List
+                  ? json['standaloneFileTransferExtraRoots'] as List
+                  : const [])
+              .whereType<String>()
+              .where(
+                (path) =>
+                    path.startsWith('/') &&
+                    path != json['standaloneFileTransferRoot'],
+              )
+              .toSet()
+              .toList(growable: false),
       hostAllowClipboard: json['hostAllowClipboard'] == true,
       hostAllowQuickLaunch: json['hostAllowQuickLaunch'] == true,
       hostRememberAuthorization: json['hostRememberAuthorization'] == true,
       hostAllowRemotePower: json['hostAllowRemotePower'] == true,
       osdLevel: enumAt(OsdLevel.values, json['osdLevel'], OsdLevel.compact),
+      showNetworkOsd: json['showNetworkOsd'] == true,
+      networkOsdSize: enumAt(
+        NetworkOsdSize.values,
+        json['networkOsdSize'],
+        NetworkOsdSize.medium,
+      ),
+      osdPositionLocked: json['osdPositionLocked'] == true,
+      languagePreference: AppLanguage.parse(json['languagePreference']),
       themePreference: enumAt(
         ThemePreference.values,
         json['themePreference'],
         ThemePreference.system,
       ),
+      useBackgroundAccent: json['useBackgroundAccent'] == true,
+      themeAccentArgb: (json['themeAccentArgb'] as num?)?.toInt(),
       sharedClipboardEnabled: json['sharedClipboardEnabled'] != false,
       clipboardInlineLimitMiB:
           (json['clipboardInlineLimitMiB'] is int
@@ -681,6 +781,7 @@ class OsmiumSettings {
       ),
       captureSystemKeys: json['captureSystemKeys'] == true,
       absoluteMouse: json['absoluteMouse'] != false,
+      smartMouse: json['smartMouse'] == true,
       swapMouseButtons: json['swapMouseButtons'] == true,
       reverseScroll: json['reverseScroll'] == true,
       multiController: json['multiController'] == true,
@@ -697,6 +798,12 @@ class OsmiumSettings {
       },
       keepAwake: json['keepAwake'] != false,
       connectionWarnings: json['connectionWarnings'] != false,
+      portRules:
+          (json['portRules'] is List ? json['portRules'] as List : const [])
+              .map(PortRule.parse)
+              .whereType<PortRule>()
+              .toList(),
+      showLocalDeviceInSidebar: json['showLocalDeviceInSidebar'] != false,
       showSidebarDevices: json['showSidebarDevices'] != false,
       hiddenSidebarDeviceIds:
           (json['hiddenSidebarDeviceIds'] as List<dynamic>? ?? const [])
@@ -745,6 +852,14 @@ class OsmiumSettings {
           json['allowCaptureSettingsWhileControlled'] == true,
       hostLockWindowDuringRemote: json['hostLockWindowDuringRemote'] == true,
       hostLockScreenAfterSession: json['hostLockScreenAfterSession'] == true,
+      bossKeyModifiers: BossKeyShortcut.sanitized(
+        (json['bossKeyModifiers'] as num?)?.toInt(),
+        (json['bossKeyKeyCode'] as num?)?.toInt(),
+      ).modifiers,
+      bossKeyKeyCode: BossKeyShortcut.sanitized(
+        (json['bossKeyModifiers'] as num?)?.toInt(),
+        (json['bossKeyKeyCode'] as num?)?.toInt(),
+      ).keyCode,
     );
   }
 }

@@ -8,6 +8,7 @@ import 'package:osmium_clipboard/clipboard_control.dart';
 import 'package:osmium_clipboard/clipboard_source.dart';
 import 'package:path_provider/path_provider.dart';
 
+import '../../core/strings.dart';
 import '../../core/models/osmium_settings.dart' show FileTransferDirection;
 import 'pinned_clipboard_file.dart';
 import 'received_file_folders.dart';
@@ -338,6 +339,7 @@ class AuxTransferChannel {
   AuxTransferChannel({
     required bool Function(Uint8List data) sendRaw,
     bool reliableUnderlyingTransport = false,
+    this.clipboardOnly = false,
     bool isHost = false,
     Future<Uint8List>? clipboardSource,
   }) : _isHost = isHost,
@@ -375,6 +377,7 @@ class AuxTransferChannel {
   final int _maxBurst;
   Timer? _pumpTimer;
   final bool _isHost;
+  final bool clipboardOnly;
   int _nextId;
   int _configSeq = 0;
   int _lastPeerConfigSeq = -1;
@@ -438,7 +441,11 @@ class AuxTransferChannel {
     final peer = readClipboardPeer(packet, offset, _peerClipboardInfo?.source);
     if (peer == null) return;
     _clipboardSourceLease ??= ClipboardSourceLease(peer.source);
+    final denied = hostClipboardDenied;
     _peerClipboardInfo = peer;
+    if (denied != hostClipboardDenied && _clipboardEnabled) {
+      onClipboardSharingChanged?.call(!hostClipboardDenied);
+    }
   }
 
   ClipboardStamp? clipboardStampFor(int copyId) {
@@ -456,9 +463,14 @@ class AuxTransferChannel {
   bool acceptsClipboardStamp(ClipboardStamp stamp) =>
       clipboardPeerReady && stamp.matchesSource(_peerClipboardInfo?.source);
 
+  bool get hostClipboardDenied =>
+      !_isHost && ((_peerClipboardInfo?.features ?? 0) & hostClipboardDeniedFlag) != 0;
+  bool get hostClipboardAllowed =>
+      !_isHost && ((_peerClipboardInfo?.features ?? 0) & hostClipboardAllowedFlag) != 0;
   bool get canSendClipboard =>
-      clipboardPeerReady && _clipboardEnabled && (!_isHost || _peerClipboard);
-  bool get canSendFile =>
+      clipboardPeerReady && _clipboardEnabled && (_isHost ? _peerClipboard : !hostClipboardDenied);
+  bool get canSendFile => !clipboardOnly && _canPublishFiles;
+  bool get _canPublishFiles =>
       !_disposed &&
       _fileEnabled &&
       (_isHost
@@ -466,7 +478,7 @@ class AuxTransferChannel {
                 _fileDirection != FileTransferDirection.controllerToHost
           : _hostAllowsFiles != false &&
                 _fileDirection != FileTransferDirection.hostToController);
-  bool get canSendClipboardFiles => canSendClipboard && canSendFile && _peerClipboardFileRanges &&
+  bool get canSendClipboardFiles => canSendClipboard && _canPublishFiles && _peerClipboardFileRanges &&
       (_peerClipboardInfo!.capabilities & _nativeDemandClipboardCapability) != 0;
 
   bool get canReceiveClipboardFiles => canSendClipboard && _canReceiveFile &&
@@ -485,7 +497,10 @@ class AuxTransferChannel {
 
   Uint8List _clipboardConfigPacket(int offset) => clipboardFeaturePacket(
     offset, _localClipboardCapabilities, _localInlineMiB,
-    _clipboardEnabled ? _clipboardFeatures : _rawClipboardFeature, _localClipboardUuid,
+    _clipboardEnabled
+        ? _clipboardFeatures | (_isHost ? hostClipboardAllowedFlag : 0)
+        : _rawClipboardFeature | (_isHost ? hostClipboardDeniedFlag : 0),
+    _localClipboardUuid,
   );
 
   void _refreshClipboardConfig() {
@@ -783,7 +798,7 @@ class AuxTransferChannel {
     Future<void> add(String path, String relative, int depth) async {
       if (!allowed()) return;
       if (entries.length >= 10000 || depth > 32) {
-        throw const FileSystemException('文件夹包含的项目过多');
+        throw FileSystemException(appStrings.tooManyItemsInFolder);
       }
       final type = await FileSystemEntity.type(path, followLinks: false);
       if (type != FileSystemEntityType.directory &&
@@ -791,11 +806,11 @@ class AuxTransferChannel {
         return;
       }
       if (!names.add(relative.toLowerCase())) {
-        throw const FileSystemException('文件名重复');
+        throw FileSystemException(appStrings.duplicateFilename);
       }
       final isDir = type == FileSystemEntityType.directory;
       final size = isDir ? 0 : await addFile(File(path), entries.length);
-      if (size > limit() - total) throw const FileSystemException('文件过大');
+      if (size > limit() - total) throw FileSystemException(appStrings.fileTooLarge);
       total += size;
       entries.add({'rel': relative, 'size': size, 'dir': isDir});
       if (isDir) {
@@ -832,7 +847,7 @@ class AuxTransferChannel {
     final (manifest, roots, total) = batch;
     final header = ByteData(4)..setUint32(0, manifest.length, Endian.little);
     if (4 + manifest.length + total > limit()) {
-      throw const FileSystemException('文件过大');
+      throw FileSystemException(appStrings.fileTooLarge);
     }
     final builder = BytesBuilder(copy: false)
       ..add(header.buffer.asUint8List())
@@ -842,12 +857,12 @@ class AuxTransferChannel {
       if (await FileSystemEntity.type(file.path, followLinks: false) !=
               FileSystemEntityType.file ||
           await file.length() != length) {
-        throw const FileSystemException('文件在传输前发生变化');
+        throw FileSystemException(appStrings.fileChangedBeforeTransfer);
       }
       final bytes = await file
           .openRead(0, length)
           .fold(BytesBuilder(copy: false), (b, chunk) => b..add(chunk));
-      if (bytes.length != length) throw const FileSystemException('文件在传输前发生变化');
+      if (bytes.length != length) throw FileSystemException(appStrings.fileChangedBeforeTransfer);
       builder.add(bytes.takeBytes());
     }
     if (_disposed || !canSendFile || builder.length > limit()) return;
@@ -855,7 +870,7 @@ class AuxTransferChannel {
       AuxTransferType.fileBatch,
       builder.takeBytes(),
       roots.length,
-      roots.length == 1 ? roots.single : '${roots.length} 个项目',
+      roots.length == 1 ? roots.single : appStrings.itemCount(roots.length),
     );
   }
 
@@ -885,7 +900,7 @@ class AuxTransferChannel {
       }, onDirectory: selection.directories.add);
       if (batch == null) return false;
       final (manifest, _, _) = batch;
-      if (manifest.length > _maxFileManifest) throw const FileSystemException('文件过大');
+      if (manifest.length > _maxFileManifest) throw FileSystemException(appStrings.fileTooLarge);
       selection.manifest = ClipboardFileManifest.parse(manifest);
       if (selection.manifest == null) return false;
       if (!allowed() || !await ownsClipboard() || !allowed()) return false;
@@ -1277,7 +1292,7 @@ class AuxTransferChannel {
                 totalBytes: outgoing.payload.length,
                 completed: false,
                 failed: true,
-                message: '接收端未能保存文件',
+                message: appStrings.receiverFailedToSaveFile,
               ),
             );
           }
@@ -1317,13 +1332,13 @@ class AuxTransferChannel {
       return;
     }
     final limit = switch (type) {
-      AuxTransferType.desktopWallpaper when !_isHost => 4 * 1024 * 1024,
+      AuxTransferType.desktopWallpaper when !_isHost && !clipboardOnly => 4 * 1024 * 1024,
       AuxTransferType.portMapping
           when portPacketReceived != null &&
               _finishedPortPackets.length < 32768 =>
         maxPortPacketBytes,
       AuxTransferType.clipboardRaw => ClipboardExchange.rawPacketLimit(clipboardInlineLimit),
-      AuxTransferType.fileBatch => _canReceiveFile ? _maxFileBytes : 0,
+      AuxTransferType.fileBatch => !clipboardOnly && _canReceiveFile ? _maxFileBytes : 0,
       AuxTransferType.fileClipboard when _acceptsFileControl(itemCount, totalBytes) =>
         _fileControlHeader + ClipboardStamp.headerBytes + _maxFileManifest,
       AuxTransferType.workspaceControl when workspaceControlReceived != null =>
@@ -1412,7 +1427,7 @@ class AuxTransferChannel {
             totalBytes: tr.payload.length,
             completed: false,
             failed: true,
-            message: '主机拒绝接收',
+            message: appStrings.theHostRefusedTheTransfer,
           ),
         );
       }
@@ -1898,7 +1913,7 @@ class AuxTransferChannel {
           totalBytes: tr.payload.length,
           completed: false,
           failed: true,
-          message: '传输超时',
+          message: appStrings.transferTimedOut,
         ),
       );
     }

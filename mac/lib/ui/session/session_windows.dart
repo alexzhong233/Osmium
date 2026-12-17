@@ -4,9 +4,13 @@ import 'dart:isolate';
 import 'dart:ui' show IsolateNameServer;
 
 import 'package:flutter/services.dart';
+import 'package:osmium_network/session_hint.dart';
 import 'package:flutter/widgets.dart';
 
+import '../../core/strings.dart';
+import '../shell/window_language.dart';
 import '../../core/models/account_models.dart';
+import '../../core/models/boss_key.dart';
 import '../../core/models/device_identity.dart';
 import '../../core/models/osmium_settings.dart';
 import '../../core/models/remote_session_profile.dart';
@@ -15,6 +19,8 @@ import '../../services/session/remote_session_controller.dart';
 import '../../services/signaling/signaling_client.dart';
 import '../../services/storage/secure_storage_service.dart';
 import '../../state/app_controller.dart';
+import '../../core/models/port_rule.dart';
+import '../../services/session/port_mapping_client.dart';
 import 'remote_session_page.dart';
 
 const _windowChannel = MethodChannel('com.osmium.mac/session_window');
@@ -42,6 +48,23 @@ class SessionWindows {
   late final bool Function()? _previousHostClipboardWatch;
   late final bool Function() _watchHostClipboard;
 
+  final mappingChanges = ValueNotifier<int>(0);
+  Map<String, String> get devices => {
+    for (final w in _windows.values) w.target: w.request.targetDeviceName,
+  };
+  String? route(String device) => switch (_windows[device]?.route) {
+    'direct' => appStrings.p2PDirect,
+    'relay' => appStrings.relay,
+    _ => null,
+  };
+  String? status(PortRule rule) => _windows[rule.device]?.states[rule.key];
+  void toggle(PortRule rule, bool enable) {
+    final w = _windows[rule.device];
+    if (w?.route != null && (!enable || !_app.host.windowLocked)) {
+      w?.client?.send(['mapping', rule.toJson(), enable]);
+    }
+  }
+
   bool get isNotEmpty => _windows.isNotEmpty;
   bool contains(String deviceId) =>
       _windows.containsKey(DeviceIdentity.normalizeDeviceId(deviceId));
@@ -55,8 +78,10 @@ class SessionWindows {
       port.close();
       return false;
     }
-    final window = _Window(target, request, name, port);
+    final window = _Window(target, request, name, port,
+        (_app.accountService.session?.userId, _app.accountService.apiBaseUrl));
     _windows[target] = window;
+    mappingChanges.value++;
     port.listen((message) => unawaited(_receive(window, message)));
     try {
       return await _native.invokeMethod<bool>('openSessionWindow', {
@@ -70,10 +95,13 @@ class SessionWindows {
   }
 
   Map<String, Object> _sharedState() => {
+    'language': _app.settings.languagePreference.name,
     'signaling': _app.signaling.sessionWindowState,
     'hostLocked': _app.host.windowLocked,
     'confirmClose': _app.settings.confirmCloseSessionWindow,
     'clipboardLimitMiB': _app.settings.clipboardInlineLimitMiB,
+    'bossKeyModifiers': _app.settings.bossKey.modifiers,
+    'bossKeyKeyCode': _app.settings.bossKey.keyCode,
     'systemProxy': _app.signaling.proxy.systemProxy,
     'bypassProxy': _app.signaling.proxy.bypass,
   };
@@ -111,6 +139,7 @@ class SessionWindows {
           'name': req.targetDeviceName,
           'code': req.accessCode,
           'sameAccount': req.sameAccount,
+          'quickLaunchName': req.quickLaunch?.name,
           'viewOnly': req.viewOnly,
           'settings': _app.settings.toJson(),
           'profile': _app.sessionProfileFor(window.target).toJson(),
@@ -118,6 +147,14 @@ class SessionWindows {
           'allowRemotePower': peer?.allowRemotePower ?? false,
         }),
       ]);
+    } else if (message case [
+      'mappingState',
+      final String? route,
+      final Map states,
+    ]) {
+      window.route = route;
+      window.states = Map<String, String>.from(states);
+      mappingChanges.value++;
     } else if (message case ['clipboardWatch', final bool selected]) {
       window.watchesClipboard = selected;
     } else if (message case ['send', final String payload]) {
@@ -155,7 +192,7 @@ class SessionWindows {
             'type': 'connect_reject',
             'sessionId': sid,
             'code': 'HOST_BUSY',
-            'reason': '本机当前无法发起远程控制',
+            'reason': appStrings.sessionStartUnavailable,
           }),
         ]);
         return;
@@ -188,13 +225,49 @@ class SessionWindows {
 
   Future<Object?> _call(_Window window, String action, Object? value) async {
     switch (action) {
+      case 'quickLaunch':
+        final entry = window.request.quickLaunch;
+        final owner = (_app.accountService.session?.userId, _app.accountService.apiBaseUrl);
+        if (entry == null || window.owner != owner || window.launchLifetime != null) {
+          return appStrings.quickLaunchFailed;
+        }
+        final lifetime = window.launchLifetime = ValueNotifier(false);
+        final result = await _app.launchQuickApp(
+          entry,
+          cancelled: lifetime,
+          onStage: (stage) {
+            if (_current(window) && !lifetime.value) window.client?.send(['launchStage', stage]);
+          },
+        );
+        if (lifetime.value || window.owner != (_app.accountService.session?.userId, _app.accountService.apiBaseUrl)) {
+          return appStrings.quickLaunchFailed;
+        }
+        if (result.cancelled) return appStrings.quickLaunchFailed;
+        return result.ok ? '' : result.message;
+      case 'cancelQuickLaunch':
+        window.releaseQuickLaunch();
+        return null;
       case 'ensure':
         return _app.signaling.ensureConnectedAndResponsive(
           timeout: Duration(milliseconds: value as int),
         );
+      case 'recoveryToken':
+        final account = _app.accountService;
+        if (!account.isLoggedIn || (account.session?.userId, account.apiBaseUrl) != window.owner) {
+          return null;
+        }
+        return account.currentLtoken;
       case 'token':
         return await _app.refreshLtokenForRemoteConnect() ??
             _app.accountService.currentLtoken;
+      case 'markActive':
+        window.hint ??= SessionHint(window.target, SessionHint.scope(window.owner.$1, window.owner.$2),
+            value != false || window.request.viewOnly, null)..begin();
+        return null;
+      case 'clearActive':
+        window.hint?.finish();
+        window.hint = null;
+        return null;
       case 'history':
         final req = window.request;
         await _app.recordConnectionHistory(
@@ -218,7 +291,7 @@ class SessionWindows {
       case 'power':
         final peer = _app.findAccountDevice(window.target);
         if (peer == null || !window.request.sameAccount) {
-          return {'ok': false, 'message': '设备当前不可用'};
+          return {'ok': false, 'message': appStrings.deviceUnavailable};
         }
         final res = await _app.executeRemotePowerAction(peer, value as String);
         return {'ok': res.ok, 'message': res.message};
@@ -228,7 +301,10 @@ class SessionWindows {
 
   void _detach(_Window window) {
     if (!_current(window)) return;
+    window.releaseQuickLaunch();
+    window.hint?.finish();
     _windows.remove(window.target);
+    mappingChanges.value++;
     IsolateNameServer.removePortNameMapping(window.portName);
     window.port.close();
     for (final entry in window.sessions.entries) {
@@ -252,16 +328,30 @@ class SessionWindows {
     for (final window in _windows.values.toList()) {
       _detach(window);
     }
+    mappingChanges.dispose();
   }
 }
 
 class _Window {
-  _Window(this.target, this.request, this.portName, this.port);
+  _Window(this.target, this.request, this.portName, this.port, this.owner);
+  final (String?, String) owner;
+  SessionHint? hint;
   final String target;
   final SessionConnectRequest request;
+  ValueNotifier<bool>? launchLifetime;
+
+  void releaseQuickLaunch() {
+    final lifetime = launchLifetime;
+    launchLifetime = null;
+    lifetime?.value = true;
+    lifetime?.dispose();
+  }
+
   final String portName;
   final ReceivePort port;
   SendPort? client;
+  String? route;
+  Map<String, String> states = {};
   bool watchesClipboard = false;
   final sessions = <String, String>{};
 }
@@ -281,23 +371,73 @@ class SessionWindowClient extends ChangeNotifier {
   final SendPort _main;
   late final SignalingClient signaling;
   final boot = Completer<Map<String, Object?>>();
+  String? quickLaunchName;
+  ValueChanged<String>? onLaunchStage;
   final closeRequests = StreamController<void>.broadcast();
+  final fullScreenChanges = StreamController<bool>.broadcast();
   bool focused = false;
   bool hostLocked = false;
   bool confirmClose = true;
   int clipboardLimitMiB = OsmiumSettings.defaultClipboardInlineLimitMiB;
+  BossKeyShortcut bossKey = BossKeyShortcut.defaultShortcut;
+  final bossKeyHiddenChanges = StreamController<bool>.broadcast();
   bool _watchingClipboard = false;
 
+  PortMappingClient? _mapper;
+  String? _route;
+  PortMappingClient? get shellMapping => hostLocked ? null : _mapper;
+  void _publishMappings() => _main.send([
+    'mappingState',
+    _route,
+    _mapper?.states ?? <String, String>{},
+  ]);
+  void syncMappings(RemoteSessionController? session) {
+    final mappingChannel = hostLocked ? null : session?.mappingChannel;
+    final channel = hostLocked
+        ? null
+        : (session?.shellChannel ?? mappingChannel);
+    final route = mappingChannel == null
+        ? null
+        : session!.mappingRelay
+        ? 'relay'
+        : 'direct';
+    if (_mapper?.channel == channel && _route == route) return;
+    _route = route;
+    if (_mapper?.channel != channel) {
+      final old = _mapper;
+      _mapper = null;
+      old?.dispose();
+      if (channel != null) {
+        _mapper = PortMappingClient(channel, _publishMappings);
+      }
+    }
+    _publishMappings();
+  }
+
   void accept(Object? message) {
+    if (message case ['mapping', final Map data, final bool enable]) {
+      final rule = PortRule.parse(data);
+      if (rule == null || hostLocked) return;
+      if (enable) {
+        unawaited(_mapper?.start(rule));
+      } else {
+        _mapper?.stop(rule.key);
+      }
+      return;
+    }
     if (message case ['state' || 'ready', final String payload]) {
       if (message case ['ready', _] when boot.isCompleted) return;
       final state = jsonDecode(payload) as Map<String, Object?>;
+      updateWindowLanguage(state['language']);
       _applyState(state);
       if (message case ['ready', _] when !boot.isCompleted) {
+        quickLaunchName = state['quickLaunchName'] as String?;
         boot.complete(state);
       } else {
         notifyListeners();
       }
+    } else if (message case ['launchStage', final String stage]) {
+      onLaunchStage?.call(stage);
     } else if (message case ['signal', final String raw]) {
       signaling.receiveSessionWindowMessage(raw);
     }
@@ -314,6 +454,10 @@ class SessionWindowClient extends ChangeNotifier {
     hostLocked = state['hostLocked'] == true;
     confirmClose = state['confirmClose'] != false;
     clipboardLimitMiB = state['clipboardLimitMiB'] as int;
+    bossKey = BossKeyShortcut.sanitized(
+      (state['bossKeyModifiers'] as num?)?.toInt(),
+      (state['bossKeyKeyCode'] as num?)?.toInt(),
+    );
   }
 
   Future<T?> call<T>(String action, [Object? value]) async {
@@ -325,7 +469,8 @@ class SessionWindowClient extends ChangeNotifier {
         value is Map ? jsonDecode(jsonEncode(value)) : value,
         reply.sendPort,
       ]);
-      return switch (await reply.first.timeout(const Duration(seconds: 20))) {
+      final timeout = Duration(seconds: action == 'quickLaunch' ? 45 : 20);
+      return switch (await reply.first.timeout(timeout)) {
         [true, final T response] => response,
         _ => null,
       };
@@ -370,8 +515,14 @@ Future<(Widget, ThemePreference)?> startSessionWindow(List<String> args) async {
   receive.listen(client.accept);
   _windowChannel.setMethodCallHandler((call) async {
     if (call.method == 'closeRequested') client.closeRequests.add(null);
+    if (call.method == 'fullScreen') {
+      client.fullScreenChanges.add(call.arguments == true);
+    }
     if (call.method == 'focus') {
       client.setFocused(call.arguments == true);
+    }
+    if (call.method == 'bossKeyHidden') {
+      client.bossKeyHiddenChanges.add(call.arguments == true);
     }
   });
   main.send(['hello', receive.sendPort]);

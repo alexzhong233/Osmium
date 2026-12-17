@@ -11,13 +11,13 @@ namespace Osmium.Core.Network;
 public sealed partial class P2PCoordinator
 {
     private const string LanSessionPrefix = "lan:";
+    public const string LanPathLost = "LAN_PATH_LOST";
     private const int LanSetupTimeoutMs = 45_000;
     private const int LanAuthTimeoutMs = 4000;
     private const int MaxLanClientSessions = 4;
     private LanHostSession? _lanHostSession;
 
-    private sealed record LanHostSession(string Fingerprint, CancellationTokenSource Lifetime,
-        OsmiumHostStatsDelegate Stats, OsmiumHostEndedDelegate Ended, OsmiumAuxDataDelegate AuxData);
+    private sealed record LanHostSession(string Fingerprint, CancellationTokenSource Lifetime);
 
     internal async Task RunLanControllerAsync(LanChannel channel, string hostName, Func<bool> isAuthorized, Action openingWindow,
         CancellationTokenSource lifetime, ClientConnectUiSink? uiSink = null)
@@ -113,6 +113,7 @@ public sealed partial class P2PCoordinator
         Task window)
     {
         var received = channel.ExpectAsync(LanMessage.Established, 0, setup.Token);
+        bool interrupted = false;
         try
         {
             var ready = state.LanReady!.Task.WaitAsync(setup.Token);
@@ -125,9 +126,14 @@ public sealed partial class P2PCoordinator
             lock (_clientLock) state.Established = true;
             ClientSessionEstablished?.Invoke(state.SessionId, DateTimeOffset.UtcNow.ToUnixTimeMilliseconds());
             await channel.WaitForCloseAsync(setup.Token).ConfigureAwait(false);
+            interrupted = !LanNetwork.GetInterfaces().Any(net => net.Address.Equals(channel.Local.Address) &&
+                net.Reaches(channel.Remote.Address));
         }
         catch (Exception ex) when (ex is IOException or InvalidDataException or SocketException or OperationCanceledException)
         {
+            interrupted = !window.IsCompleted && !state.Lifetime.IsCancellationRequested && ex is not LanRemoteException &&
+                (ex is IOException or SocketException || (!state.Established && ex is OperationCanceledException));
+            if (interrupted) await Task.WhenAny(window, Task.Delay(350)).ConfigureAwait(false);
         }
         finally
         {
@@ -141,7 +147,7 @@ public sealed partial class P2PCoordinator
                 state.PeerEnded = true;
             }
 
-            if (notify) ClientSessionEnded?.Invoke(state.SessionId, string.Empty);
+            if (notify) ClientSessionEnded?.Invoke(state.SessionId, interrupted ? LanPathLost : string.Empty);
         }
     }
 
@@ -156,6 +162,7 @@ public sealed partial class P2PCoordinator
         string sessionId = LanSessionPrefix + Guid.NewGuid().ToString("N");
         string peerId = LanSessionPrefix + channel.PeerFingerprint;
         var pending = new PendingIncomingPeer(peerId, false, lifetime);
+        await WaitForHostStopAsync(setup.Token).ConfigureAwait(false);
         bool reserved;
         lock (_clientLock)
         {
@@ -172,6 +179,7 @@ public sealed partial class P2PCoordinator
         IntPtr transport = IntPtr.Zero;
         uint? displaySlot = null;
         LanHostSession? created = null;
+        bool interrupted = false;
         try
         {
             if (peerPort == 0 || !EffectiveAllowRemoteControl || !isAuthorized())
@@ -206,6 +214,7 @@ public sealed partial class P2PCoordinator
                 return;
             }
 
+            PrepareHostEnvironment(peerId, null);
             var settings = _settings.Settings;
             var config = CreateHostCaptureConfig(settings, viewOnly, isWebClient: false);
             config.AllowRemoteDriverMgmt = 0;
@@ -215,7 +224,7 @@ public sealed partial class P2PCoordinator
             {
                 if (!await EnsureVirtualDisplayDriverInstalledAsync().ConfigureAwait(false)) return;
                 setup.Token.ThrowIfCancellationRequested();
-                if (!TryBeginHostDisplayBehavior(settings.HostDisplayBehavior, profile, out var display)) return;
+                if (!TryBeginHostDisplayBehavior(peerId, settings.HostDisplayBehavior, profile, out var display)) return;
                 displaySlot = display.SlotId;
                 config.DisplayIndex = display.DisplayIndex;
                 config.TargetDisplayDeviceName = display.DeviceName;
@@ -252,6 +261,13 @@ public sealed partial class P2PCoordinator
             await channel.SendAsync(LanMessage.Established, setup.Token).ConfigureAwait(false);
             setup.CancelAfter(Timeout.InfiniteTimeSpan);
             await channel.WaitForCloseAsync(setup.Token).ConfigureAwait(false);
+            interrupted = !LanNetwork.GetInterfaces().Any(net => net.Address.Equals(channel.Local.Address) &&
+                net.Reaches(channel.Remote.Address));
+        }
+        catch (Exception ex) when (created != null && !setup.IsCancellationRequested &&
+                                   ex is SocketException or IOException and not LanRemoteException)
+        {
+            interrupted = true;
         }
         catch (LanRemoteException)
         {
@@ -259,7 +275,8 @@ public sealed partial class P2PCoordinator
         }
         finally
         {
-            if (created != null) StopHostSession(false, "LAN controller disconnected", expectedSessionId: sessionId);
+            if (created != null) StopHostSession(false, interrupted ? LanPathLost : "LAN controller disconnected",
+                expectedSessionId: sessionId);
             if (transport != IntPtr.Zero) NativeMethods.Osmium_DestroyTransport(transport);
             RestoreHostDisplayBehavior(displaySlot);
             ReleaseIncomingPeer(sessionId, pending);
@@ -289,7 +306,8 @@ public sealed partial class P2PCoordinator
             finally { _hostNativeHandleLock.ExitReadLock(); }
         }, log: _log)
         {
-            GetHostAllowsFileTransfer = () => false,
+            GetHostAllowsFileTransfer = () => config.AllowInputControl != 0 && _hostSessionEstablished &&
+                EffectiveAllowInputControl && _settings.Settings.HostAllowFileTransfer,
             ValidateIncomingTransfer = (_, _) => AuxTransferRejectReason.Disabled
         };
         if (config.AllowInputControl != 0 && ConfirmShellAsync is { } confirmShell)
@@ -308,11 +326,11 @@ public sealed partial class P2PCoordinator
                     EffectiveAllowInputControl;
         }
 
-        var host = new LanHostSession(fingerprint, lifetime,
-            (in OsmiumHostStats stats) => RecordHostVideoStats(in stats),
+        var host = new LanHostSession(fingerprint, lifetime);
+        var callbackOwner = new HostCallbacks(
+            (in OsmiumHostStats stats) => RecordHostVideoStats(sessionId, in stats),
             (code, message) =>
             {
-                CancelSessionLifetime(lifetime);
                 _ = Task.Run(() => StopHostSession(false, message, expectedSessionId: sessionId));
             },
             (data, length) =>
@@ -322,12 +340,7 @@ public sealed partial class P2PCoordinator
                 Marshal.Copy(data, copy, 0, length);
                 aux.HandleIncomingPacket(copy);
             });
-        var callbacks = new OsmiumHostCallbacks
-        {
-            OnStatsUpdated = Marshal.GetFunctionPointerForDelegate(host.Stats),
-            OnEnded = Marshal.GetFunctionPointerForDelegate(host.Ended),
-            OnAuxData = Marshal.GetFunctionPointerForDelegate(host.AuxData)
-        };
+        var callbacks = callbackOwner.ToNative();
 
         if (NativeMethods.Osmium_StartHostSession(transport, in config, in profile, in callbacks,
                 out var handle, fixedFrameRate: _settings.Settings.HostFixedFrameRate,
@@ -342,7 +355,9 @@ public sealed partial class P2PCoordinator
         if (_settings.Settings.HostAllowVirtualKeyboard && config.AllowInputControl != 0 && isAuthorized())
             HidMaestroInput.ConfigureHost(handle, _settings.Settings.HostAllowHidMaestro);
 
+        if (config.AllowInputControl != 0) BindHostClipboard(aux, lan: true);
         _lanHostSession = host;
+        _hostCallbacks = callbackOwner;
         Volatile.Write(ref _hostAuxChannel, aux);
         _activeHostHandle = handle;
         _activeHostTransport = transport;
@@ -360,8 +375,17 @@ public sealed partial class P2PCoordinator
         return host;
     }
 
+    internal string? ActiveLanController
+    {
+        get
+        {
+            lock (_hostLock) return _hostSessionEstablished ? _lanHostSession?.Fingerprint : null;
+        }
+    }
+
     internal void DisconnectLanController(string fingerprint)
     {
+        EndHostGrace(LanSessionPrefix + fingerprint);
         string? sessionId;
         lock (_hostLock)
             sessionId = _lanHostSession?.Fingerprint == fingerprint ? _activeHostSessionId : null;

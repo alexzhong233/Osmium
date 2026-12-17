@@ -584,9 +584,13 @@
 
                                     <controls:SettingsRowCard x:Name="RowHostHidMaestro" IsGrouped="True"
                                                               Glyph="&#xE765;">
-                                        <ToggleSwitch x:Name="HostHidMaestroSwitch"
-                                                      Style="{StaticResource OsmiumCompactToggleStyle}"
-                                                      Toggled="HostHidMaestroSwitch_Toggled" />
+                                        <StackPanel Orientation="Horizontal" Spacing="8">
+                                            <Button x:Name="UninstallHidMaestroBtn" Visibility="Collapsed"
+                                                    Click="UninstallHidMaestroBtn_Click" />
+                                            <ToggleSwitch x:Name="HostHidMaestroSwitch"
+                                                          Style="{StaticResource OsmiumCompactToggleStyle}"
+                                                          Toggled="HostHidMaestroSwitch_Toggled" />
+                                        </StackPanel>
                                     </controls:SettingsRowCard>
 
                                     <Border Style="{StaticResource OsmiumHorizontalDividerStyle}" />
@@ -747,7 +751,7 @@
 
                         <controls:SettingsRowCard x:Name="RowClientRes" Glyph="&#xF66F;">
                             <StackPanel Orientation="Horizontal" Spacing="8">
-                                <ComboBox x:Name="ClientResCombo" MinWidth="185" CornerRadius="6"
+                                <ComboBox x:Name="ClientResCombo" MinWidth="228" CornerRadius="6"
                                           SelectionChanged="ClientResCombo_SelectionChanged" />
                                 <Button x:Name="BtnCustomRes" CornerRadius="6" Click="CustomRes_Click" />
                             </StackPanel>
@@ -889,6 +893,14 @@
                                     <ToggleSwitch x:Name="PerfOverlaySwitch"
                                                   Style="{StaticResource OsmiumCompactToggleStyle}"
                                                   Toggled="SettingSwitch_Toggled" />
+                                </controls:SettingsRowCard>
+
+                                <Border Style="{StaticResource OsmiumHorizontalDividerStyle}" />
+
+                                <controls:SettingsRowCard x:Name="RowOsdPositionLock" IsGrouped="True" ShowIcon="False">
+                                    <ToggleSwitch x:Name="OsdPositionLockSwitch"
+                                                  Style="{StaticResource OsmiumCompactToggleStyle}"
+                                                  Toggled="OsdPositionLockSwitch_Toggled" />
                                 </controls:SettingsRowCard>
 
                                 <Border Style="{StaticResource OsmiumHorizontalDividerStyle}" />
@@ -1046,6 +1058,12 @@
                             <ToggleSwitch x:Name="AutomaticRelayFallbackSwitch"
                                           Style="{StaticResource OsmiumCompactToggleStyle}"
                                           Toggled="AutomaticRelayFallbackSwitch_Toggled" />
+                        </controls:SettingsRowCard>
+
+                        <controls:SettingsRowCard x:Name="RowIPv6Direct" Glyph="&#xE774;">
+                            <ToggleSwitch x:Name="IPv6DirectSwitch"
+                                          Style="{StaticResource OsmiumCompactToggleStyle}"
+                                          Toggled="IPv6DirectSwitch_Toggled" />
                         </controls:SettingsRowCard>
 
                         <controls:SettingsRowCard x:Name="RowConservativeNatPunch" Glyph="&#xE83D;">

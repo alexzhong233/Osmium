@@ -53,6 +53,9 @@ class SessionSignals {
   final ValueNotifier<SessionStatsSnapshot> stats = ValueNotifier(
     const SessionStatsSnapshot(),
   );
+  final ValueNotifier<SessionStatsSnapshot> osdStats = ValueNotifier(
+    const SessionStatsSnapshot(),
+  );
   final ValueNotifier<AuxTransferProgressEvent?> transfer = ValueNotifier(null);
   final ValueNotifier<HostSessionStatusDto> hostStatus = ValueNotifier(
     const HostSessionStatusDto(),
@@ -112,6 +115,10 @@ class SessionSignals {
 
     final nextStats = _controller.stats;
     if (!_statsEqual(stats.value, nextStats)) stats.value = nextStats;
+    final nextOsdStats = _controller.osdStats;
+    if (!_statsEqual(osdStats.value, nextOsdStats)) {
+      osdStats.value = nextOsdStats;
+    }
     if (phaseNow != SessionPhase.streaming) _weakNetworkDismissed = false;
     weakNetwork.value = !_weakNetworkDismissed && _controller.weakNetwork;
 
@@ -161,6 +168,9 @@ class SessionSignals {
       nextHost.displays.length,
       _controller.hostDisplayScale,
       _controller.canChangeHostDisplayScale,
+      _controller.superScreen,
+      _controller.superScreenPending,
+      _controller.canChangeSuperScreen,
       nextHost.allowPrivacyScreen,
       nextHost.privacyScreenActive,
       nextHost.requiresSecureDesktopInput,
@@ -189,6 +199,9 @@ class SessionSignals {
     int,
     HostDisplayScaleDto?,
     bool,
+    HostSessionVirtualDisplayDto?,
+    bool,
+    bool,
     bool,
     bool,
     bool,
@@ -212,6 +225,7 @@ class SessionSignals {
     clipboard.dispose();
     weakNetwork.dispose();
     stats.dispose();
+    osdStats.dispose();
     transfer.dispose();
     hostStatus.dispose();
     textFocus.dispose();
@@ -268,5 +282,6 @@ class SessionSignals {
           a.touchTap == b.touchTap &&
           a.mouseClick == b.mouseClick &&
           a.displays.length == b.displays.length &&
+          a.sessionVirtualDisplay == b.sessionVirtualDisplay &&
           a.mouseMode == b.mouseMode);
 }

@@ -5,8 +5,10 @@ import 'dart:typed_data';
 
 import 'package:ffi/ffi.dart';
 
+import '../../core/strings.dart';
 import 'aux_channel.dart';
 import 'received_file_folders.dart';
+import 'workspace_partial.dart';
 
 final _random = Random.secure();
 
@@ -16,9 +18,16 @@ String workspaceFileSuffix() => List.generate(
 ).join();
 
 class WorkspaceFileSink implements AuxWorkspaceFile {
-  WorkspaceFileSink(this.target, this.verify, this.permission, this.finished)
-    : temporary = _temporary(target) {
-    temporary.createSync(exclusive: true);
+  WorkspaceFileSink(this.target, this.verify, this.permission, this.finished,
+      {this.ticket, this.size = 0, int start = 0}) {
+    final saved = WorkspacePartial.take(ticket, target, size, start);
+    if (saved != null) {
+      temporary = saved.temporary;
+      _file = saved.handle;
+      _finishReceipt = ReceivedFileFolders.begin(target);
+      return;
+    }
+    temporary = _temporary(target)..createSync(exclusive: true);
     try {
       _file = temporary.openSync(mode: FileMode.writeOnly);
       _finishReceipt = ReceivedFileFolders.begin(target);
@@ -32,7 +41,9 @@ class WorkspaceFileSink implements AuxWorkspaceFile {
   final void Function() verify;
   final bool Function() permission;
   final void Function(bool committed) finished;
-  final File temporary;
+  late final File temporary;
+  final String? ticket;
+  final int size;
   late final RandomAccessFile _file;
   late final void Function(bool) _finishReceipt;
   Future<void>? _writing;
@@ -66,17 +77,17 @@ class WorkspaceFileSink implements AuxWorkspaceFile {
 
   @override
   Future<void> write(Uint8List bytes) {
-    if (!allowed) throw const FileSystemException('文件传输授权已撤销');
+    if (!allowed) throw FileSystemException(appStrings.fileAccessRevoked);
     return _writing = _file.writeFrom(bytes).then<void>((_) {});
   }
 
   @override
   Future<void> commit() async {
-    if (!allowed) throw const FileSystemException('文件传输授权已撤销');
+    if (!allowed) throw FileSystemException(appStrings.fileAccessRevoked);
     _committing = true;
     try {
       await _file.close();
-      if (!allowed) throw const FileSystemException('文件传输授权已撤销');
+      if (!allowed) throw FileSystemException(appStrings.fileAccessRevoked);
       verify();
       _moved = _publish(temporary.path, target);
       _committed = true;
@@ -94,6 +105,14 @@ class WorkspaceFileSink implements AuxWorkspaceFile {
     if (_committing) return; // commit will observe cancellation and clean up
     try {
       await _writing;
+      if (ticket != null) {
+        final partial = WorkspacePartial(target, temporary, _file, size, await _file.position());
+        if (partial.park(ticket)) {
+          _finishReceipt(false);
+          finished(false);
+          return;
+        }
+      }
     } on Exception {
       // A failed write still needs its temporary file removed.
     }
@@ -141,7 +160,7 @@ class WorkspaceFileSink implements AuxWorkspaceFile {
       final exclusive = Platform.isMacOS ? 4 : 1; // RENAME_EXCL / RENAME_NOREPLACE
       if (_rename?.call(cwd, from, cwd, to, exclusive) == 0) return true;
       if (_link(from, to) == 0) return false;
-      throw const FileSystemException('无法保存文件，目标已存在或磁盘不可用');
+      throw FileSystemException(appStrings.fileSaveConflict);
     } finally {
       calloc.free(from);
       calloc.free(to);

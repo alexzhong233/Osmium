@@ -147,6 +147,7 @@ public sealed partial class RemoteSessionWindow : Window
 
         if (!captured)
         {
+            if (IsOsdPointerActive) return;
             if ((rm.LastX != 0 || rm.LastY != 0) && !_pointerInTopBar)
             {
                 lock (_mousePacerLock)
@@ -392,6 +393,7 @@ public sealed partial class RemoteSessionWindow : Window
         _fullscreenBarHideTimer.Stop();
 
         StopMousePacer();
+        DisposeOsdPositions();
         ReleaseCursorCapture(manualPause: false);
         DetachInputWndProcAndHooks();
         DisposeAuxTransferChannel();
@@ -555,6 +557,11 @@ public sealed partial class RemoteSessionWindow : Window
     private static int ShowCursor(bool show) => PInvoke.ShowCursor(show);
 
     private static IntPtr SetCursor(IntPtr hCursor) => (IntPtr)PInvoke.SetCursor((HCURSOR)hCursor);
+
+    private const uint WmRefreshVideoCursor = 0x8000 + 0x4C1;
+
+    private static bool PostVideoCursorRefresh(IntPtr hwnd) =>
+        PInvoke.PostMessageW((HWND)hwnd, WmRefreshVideoCursor, default, default);
 
     private static unsafe IntPtr CreateCursor(IntPtr hInst, int xHotSpot, int yHotSpot, int nWidth, int nHeight,
         byte[] pvANDPlane, byte[] pvXORPlane)

@@ -1,12 +1,15 @@
 import 'dart:async';
-import 'dart:math';
+import 'dart:convert';
 import 'dart:io';
+import 'dart:ui' show Color;
 
 import 'package:flutter/foundation.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
+import '../core/strings.dart';
 import '../core/constants/osmium_constants.dart';
 import '../core/models/account_models.dart';
+import '../core/models/boss_key.dart';
 import '../core/models/device_identity.dart';
 import '../core/models/osmium_settings.dart';
 import '../core/models/remote_session_profile.dart';
@@ -22,7 +25,16 @@ import '../services/signaling/signaling_client.dart';
 import '../services/storage/device_wallpaper_store.dart';
 import '../services/storage/secure_storage_service.dart';
 import '../services/storage/settings_repository.dart';
+import '../services/storage/unattended_host_snapshot.dart';
+import '../services/storage/window_background_store.dart';
+import '../ui/theme/osmium_mac_theme.dart';
 
+final unattendedLaunchModeProvider = Provider<UnattendedLaunchMode>(
+  (ref) => UnattendedLaunchMode.normal,
+);
+final unattendedSnapshotStoreProvider = Provider<UnattendedHostSnapshotStore>(
+  (ref) => UnattendedHostSnapshotStore(),
+);
 final secureStorageProvider = Provider<SecureStorageService>(
   (ref) => SecureStorageService(),
 );
@@ -31,6 +43,9 @@ final settingsRepositoryProvider = Provider<SettingsRepository>(
 );
 final deviceWallpaperStoreProvider = Provider<DeviceWallpaperStore>(
   (ref) => DeviceWallpaperStore(),
+);
+final windowBackgroundStoreProvider = Provider<WindowBackgroundStore>(
+  (ref) => WindowBackgroundStore(),
 );
 final osmiumEngineProvider = Provider<OsmiumEngine>((ref) => OsmiumEngine());
 final platformBridgeProvider = Provider<PlatformBridge>(
@@ -63,13 +78,19 @@ class AppController extends ChangeNotifier {
     required this.accountService,
     required this.signaling,
     DeviceWallpaperStore? wallpaperStore,
+    WindowBackgroundStore? windowBackgroundStore,
     PlatformBridge? platformBridge,
     OsmiumEngine? engine,
     SecureStorageService? secureStorage,
+    UnattendedHostSnapshotStore? unattendedSnapshotStore,
+    this.unattendedMode = UnattendedLaunchMode.normal,
   }) : platformBridge = platformBridge ?? PlatformBridge(),
        secureStorage = secureStorage ?? SecureStorageService(),
+       unattendedSnapshotStore =
+           unattendedSnapshotStore ?? UnattendedHostSnapshotStore(),
        engine = engine ?? OsmiumEngine(),
        wallpaperStore = wallpaperStore ?? DeviceWallpaperStore(),
+       windowBackgroundStore = windowBackgroundStore ?? WindowBackgroundStore(),
        _account = accountService.session,
        // A saved sign-in shows device placeholders until the list arrives.
        _refreshingDevices = accountService.isLoggedIn;
@@ -78,15 +99,112 @@ class AppController extends ChangeNotifier {
   final AccountService accountService;
   final SignalingClient signaling;
   final DeviceWallpaperStore wallpaperStore;
+  final WindowBackgroundStore windowBackgroundStore;
   final SecureStorageService secureStorage;
+  final UnattendedHostSnapshotStore unattendedSnapshotStore;
+  final UnattendedLaunchMode unattendedMode;
   final PlatformBridge platformBridge;
   final OsmiumEngine engine;
+
+  WindowBackground? _windowBackground;
+  bool _hasWindowBackgroundCopy = false;
+  bool _windowBackgroundUnreadable = false;
+  bool _importingWindowBackground = false;
+  int _windowBackgroundVersion = 0;
+
+  WindowBackground? get windowBackground => _windowBackground;
+  bool get hasWindowBackgroundCopy => _hasWindowBackgroundCopy;
+  bool get windowBackgroundUnreadable => _windowBackgroundUnreadable;
+  bool get importingWindowBackground => _importingWindowBackground;
+  int get windowBackgroundVersion => _windowBackgroundVersion;
+  Color? get backgroundAccent => _windowBackground?.palette.accent;
+
+  Color? get effectiveAccentSeed {
+    if (_settings.useBackgroundAccent && backgroundAccent != null) {
+      return backgroundAccent;
+    }
+    return OsmiumMacTheme.colorFromArgb(_settings.themeAccentArgb);
+  }
+
+  Future<void> _restoreWindowBackground() async {
+    final startVersion = _windowBackgroundVersion;
+    final hasCopy = await windowBackgroundStore.exists();
+    if (!hasCopy) return;
+    _hasWindowBackgroundCopy = true;
+    try {
+      final loaded = await windowBackgroundStore.load();
+      if (_windowBackgroundVersion != startVersion) return;
+      _windowBackground = loaded;
+      _windowBackgroundUnreadable = false;
+      _windowBackgroundVersion++;
+    } catch (_) {
+      if (_windowBackgroundVersion != startVersion) return;
+      _windowBackground = null;
+      _windowBackgroundUnreadable = true;
+    }
+    notifyListeners();
+  }
+
+  Future<void> importWindowBackgroundFromFile(String path) =>
+      _importWindowBackground(() => windowBackgroundStore.importFromFile(path));
+
+  Future<void> importWindowBackgroundFromUrl(String url) =>
+      _importWindowBackground(
+        () => windowBackgroundStore.importFromUrl(
+          url,
+          createClient: signaling.proxy.createClient,
+        ),
+      );
+
+  Future<void> _importWindowBackground(
+    Future<WindowBackground> Function() action,
+  ) async {
+    if (_importingWindowBackground) return;
+    _importingWindowBackground = true;
+    notifyListeners();
+    try {
+      final loaded = await action();
+      _windowBackground = loaded;
+      _hasWindowBackgroundCopy = true;
+      _windowBackgroundUnreadable = false;
+      _windowBackgroundVersion++;
+    } finally {
+      _importingWindowBackground = false;
+      notifyListeners();
+    }
+  }
+
+  Future<void> removeWindowBackground() async {
+    if (_importingWindowBackground) return;
+    await windowBackgroundStore.remove();
+    _windowBackground = null;
+    _hasWindowBackgroundCopy = false;
+    _windowBackgroundUnreadable = false;
+    _windowBackgroundVersion++;
+    notifyListeners();
+  }
+
+  Future<void> setUseBackgroundAccent(bool enabled) =>
+      updateSettings(_settings.copyWith(useBackgroundAccent: enabled));
+
+  Future<void> setManualAccent(int? argb) => updateSettings(
+    _settings.copyWith(
+      themeAccentArgb: argb,
+      clearThemeAccent: argb == null,
+      useBackgroundAccent: _hasWindowBackgroundCopy ? false : null,
+    ),
+  );
   late final HostSessionController host = HostSessionController(
     signaling,
     engine,
     platformBridge,
     () => _settings,
-    persistCode: secureStorage.saveTemporaryCode,
+    persistCode: (code) async {
+      await secureStorage.saveTemporaryCode(code);
+      if (!unattendedMode.isLoginWindow) {
+        unawaited(syncUnattendedSnapshot());
+      }
+    },
     standaloneFileRoots: () => _accessibleStandaloneFileRoots,
   );
 
@@ -371,8 +489,165 @@ class AppController extends ChangeNotifier {
     }
   }
 
+  /// Builds a snapshot of the current host identity, settings, and credentials
+  /// for the pre-login `LoginWindow` agent.
+  UnattendedHostSnapshot buildUnattendedSnapshot({int? updatedAtMs}) =>
+      UnattendedHostSnapshot(
+        identity: _identity,
+        settings: _settings,
+        fixedAccessCode: host.fixedAccessCode,
+        temporaryCode: host.code,
+        accountSession: accountService.session,
+        updatedAtMs: updatedAtMs ?? DateTime.now().millisecondsSinceEpoch,
+      );
+
+  /// Synchronizes the shared unattended snapshot when running interactively.
+  ///
+  /// When [createDirectory] is false (the default for passive background sync),
+  /// this is a no-op until the system service directory has been created.
+  Future<bool> syncUnattendedSnapshot({bool createDirectory = false}) async {
+    if (unattendedMode.isLoginWindow || !_initialized) return false;
+    return unattendedSnapshotStore.save(
+      buildUnattendedSnapshot(),
+      createDirectory: createDirectory,
+    );
+  }
+
+  Future<MacSystemServiceStatus> systemServiceStatus() =>
+      platformBridge.systemServiceStatus();
+
+  Future<MacSystemServiceActionResult> installSystemService() async {
+    final current = await platformBridge.systemServiceStatus();
+    if (!current.supported) {
+      return const MacSystemServiceActionResult(ok: false, code: 'unsupported');
+    }
+    if (!current.bundleInApplications) {
+      return MacSystemServiceActionResult(
+        ok: false,
+        code: 'not_in_applications',
+        status: current,
+      );
+    }
+    final exe = current.executablePath.isNotEmpty
+        ? current.executablePath
+        : MacSystemServiceSpec.defaultExecutablePath;
+    final snapshotJson = jsonEncode(buildUnattendedSnapshot().toJson());
+    return platformBridge.installSystemService(
+      loginWindowPlist: MacSystemServiceSpec.buildLoginWindowPlist(
+        executablePath: exe,
+      ),
+      aquaAgentPlist: MacSystemServiceSpec.buildAquaAgentPlist(
+        executablePath: exe,
+      ),
+      snapshotJson: snapshotJson,
+    );
+  }
+
+  Future<MacSystemServiceActionResult> uninstallSystemService() =>
+      platformBridge.uninstallSystemService();
+
+  Future<void> _initializeLoginWindowAgent() async {
+    final snapshot = await unattendedSnapshotStore.load();
+    if (snapshot == null) {
+      _initialized = true;
+      notifyListeners();
+      return;
+    }
+
+    _identity = snapshot.identity;
+    _settings = snapshot.sanitizedForLoginWindow();
+    final normalizedOverride = SignalingClient.normalizeServerOverride(
+      _settings.signalingServerOverride,
+    );
+    if (normalizedOverride != _settings.signalingServerOverride) {
+      _settings = _settings.copyWith(
+        signalingServerOverride: normalizedOverride,
+      );
+    }
+    accountService.setApiBaseUrl(
+      SignalingClient.apiBaseUrlFromSignaling(_settings.signalingServerUrl),
+    );
+    host.fixedAccessCode = snapshot.fixedAccessCode;
+    host.initializeTemporaryCode(snapshot.temporaryCode);
+    await _applyProxyPolicy();
+    accountService.useProxyPolicy(signaling.proxy);
+    _account = await accountService.initialize();
+
+    _sigStateSub = signaling.stateStream.listen((state) {
+      _signalingState = state;
+      if (state == SignalingConnectionState.connected) {
+        _signalingEverConnected = true;
+      }
+      notifyListeners();
+    });
+
+    _sigAccountAuthSub = signaling.accountAuthStatusStream.listen((authed) {
+      if (!authed && accountService.isLoggedIn && !_rotatingWsAuth) {
+        final elapsed = DateTime.now()
+            .difference(_lastWsAuthRotateAt)
+            .inSeconds;
+        if (elapsed >= 15) {
+          unawaited(_ensureFreshLtokenForSignaling());
+        }
+      }
+    });
+
+    _sigAccountRevokedSub = signaling.accountRevokedStream.listen((userId) {
+      if (accountService.session?.userId == userId) {
+        unawaited(accountService.clearSession());
+      }
+    });
+
+    _acctSub = accountService.sessionStream.listen((session) {
+      final prevLtoken = _account?.ltoken;
+      _account = session;
+      final nextToken = accountService.currentLtoken;
+      if (session == null ||
+          nextToken != prevLtoken ||
+          !signaling.isAccountAuthenticated) {
+        signaling.updateAuthToken(nextToken);
+      }
+      notifyListeners();
+    });
+
+    _hostCommands = signaling.hostCommandStream.listen(
+      _hostAccountActions.handle,
+    );
+    await _publishAccountActions();
+    await host.refreshAuthorization();
+    signaling.start(
+      serverUrl: _settings.signalingServerUrl,
+      deviceId: _identity.deviceId,
+      deviceName: _identity.deviceName,
+      deviceSecret: _identity.deviceSecret,
+      ltoken: accountService.currentLtoken,
+    );
+
+    _ltokenRefreshTimer?.cancel();
+    _ltokenRefreshTimer = Timer.periodic(const Duration(minutes: 6), (_) {
+      if (!accountService.isLoggedIn) return;
+      final sess = accountService.session;
+      if (sess == null ||
+          sess.isLtokenExpiringSoon ||
+          !signaling.isAccountAuthenticated) {
+        unawaited(_ensureFreshLtokenForSignaling());
+      }
+    });
+
+    _initialized = true;
+    notifyListeners();
+
+    if (accountService.isLoggedIn) {
+      unawaited(_ensureFreshLtokenForSignaling());
+    }
+  }
+
   Future<void> initialize() async {
     if (_initialized) return;
+    if (unattendedMode.isLoginWindow) {
+      await _initializeLoginWindowAgent();
+      return;
+    }
 
     final macName = (await platformBridge.getComputerName())?.trim();
     _identity = await settingsRepo.loadOrCreateIdentity(
@@ -399,6 +674,7 @@ class AppController extends ChangeNotifier {
     _history = await settingsRepo.loadHistory();
     _sessionProfiles = await settingsRepo.loadSessionProfiles();
     _deviceWallpapers = Map.unmodifiable(await wallpaperStore.loadAll());
+    unawaited(_restoreWindowBackground());
     _account = await accountService.initialize();
 
     _sigStateSub = signaling.stateStream.listen((state) {
@@ -487,6 +763,7 @@ class AppController extends ChangeNotifier {
         host.disconnectAllExtendedDisplays();
         host.disconnectStandaloneFiles();
       }
+      unawaited(syncUnattendedSnapshot());
       notifyListeners();
     });
 
@@ -526,6 +803,15 @@ class AppController extends ChangeNotifier {
     });
 
     _initialized = true;
+    unawaited(syncUnattendedSnapshot());
+    if (Platform.isMacOS) {
+      unawaited(
+        platformBridge.setBossKey(
+          _settings.bossKey.modifiers,
+          _settings.bossKey.keyCode,
+        ),
+      );
+    }
     notifyListeners();
 
     if (accountService.isLoggedIn) {
@@ -643,10 +929,10 @@ class AppController extends ChangeNotifier {
 
   Future<AccountApiResult<AccountSessionData>> refreshAccountProfile() async {
     if (!accountService.isLoggedIn) {
-      return const AccountApiResult(
+      return AccountApiResult(
         ok: false,
         httpStatusCode: 401,
-        message: '未登录',
+        message: appStrings.notSignedInLabel,
       );
     }
     final res = await accountService.fetchAccountStatus();
@@ -663,10 +949,10 @@ class AppController extends ChangeNotifier {
       _oauthBindings = null;
       _oauthBindingsLoading = false;
       _oauthBindingsFailed = false;
-      return const AccountApiResult(
+      return AccountApiResult(
         ok: false,
         httpStatusCode: 401,
-        message: '未登录',
+        message: appStrings.notSignedInLabel,
       );
     }
     final generation = _accountGeneration;
@@ -830,15 +1116,18 @@ class AppController extends ChangeNotifier {
   }
 
   /// Per-host session choices; created on first use and saved by [saveSessionProfile].
+  String _profileKey(String deviceId) =>
+      deviceId.startsWith('lan:') ? deviceId : DeviceIdentity.normalizeDeviceId(deviceId);
+
   RemoteSessionProfile sessionProfileFor(String deviceId) =>
-      _sessionProfiles[DeviceIdentity.normalizeDeviceId(deviceId)] ??
+      _sessionProfiles[_profileKey(deviceId)] ??
       RemoteSessionProfile();
 
   Future<void> saveSessionProfile(
     String deviceId,
     RemoteSessionProfile profile,
   ) async {
-    final id = DeviceIdentity.normalizeDeviceId(deviceId);
+    final id = _profileKey(deviceId);
     if (id.isEmpty) return;
     _sessionProfiles[id] = profile;
     await settingsRepo.saveSessionProfiles(_sessionProfiles);
@@ -921,9 +1210,30 @@ class AppController extends ChangeNotifier {
     }
     notifyListeners();
     await settingsRepo.saveSettings(effective);
+    unawaited(syncUnattendedSnapshot());
     if (standaloneRootChanged || standaloneEnabledChanged) {
       await _refreshStandaloneFileDirectory();
     }
+  }
+
+  /// Registers and persists the global BossKey shortcut.
+  /// Returns `false` if the shortcut is invalid or could not be registered with the OS.
+  Future<bool> setBossKey(BossKeyShortcut shortcut) async {
+    if (!shortcut.isValid) return false;
+    if (Platform.isMacOS) {
+      final ok = await platformBridge.setBossKey(
+        shortcut.modifiers,
+        shortcut.keyCode,
+      );
+      if (!ok) return false;
+    }
+    await updateSettings(
+      _settings.copyWith(
+        bossKeyModifiers: shortcut.modifiers,
+        bossKeyKeyCode: shortcut.keyCode,
+      ),
+    );
+    return true;
   }
 
   Future<void> setAllowRemoteControl(bool allow, {bool viewOnly = false}) async {
@@ -951,6 +1261,7 @@ class AppController extends ChangeNotifier {
       notifyListeners();
     }
     await secureStorage.saveFixedAccessCode(trimmed);
+    unawaited(syncUnattendedSnapshot());
   }
 
   /// Windows `IsSameAccountController` for the session this Mac is hosting.
@@ -977,6 +1288,7 @@ class AppController extends ChangeNotifier {
     _identity = _identity.copyWith(deviceName: trimmed);
     await settingsRepo.saveDeviceName(trimmed);
     signaling.updateDeviceName(trimmed);
+    unawaited(syncUnattendedSnapshot());
     notifyListeners();
     if (accountService.isLoggedIn && _identity.deviceId.isNotEmpty) {
       unawaited(accountService.renameDevice(_identity.deviceId, trimmed));
@@ -997,6 +1309,7 @@ class AppController extends ChangeNotifier {
   }
 
   void _resetAccountLists() {
+    _hostAccountActions.cancelLaunch();
     _accountGeneration++;
     _refreshingQuickLaunch = false;
     _applyAccountDevices(const []);
@@ -1065,45 +1378,45 @@ class AppController extends ChangeNotifier {
     switch (reason.toUpperCase()) {
       case 'DIRECTORY_NOT_FOUND':
       case 'PATH_NOT_FOUND':
-        return '目标计算机上不存在该目录，请检查路径是否正确';
+        return appStrings.remoteDirectoryMissing;
       case 'BINARY_NOT_FOUND':
       case 'NO_EXECUTABLE_IN_DIR':
       case 'NOT_VALID_EXE':
       case 'INVALID_EXECUTABLE':
-        return '目标目录中未找到有效的可执行二进制文件';
+        return appStrings.launchTargetNotFound;
       case 'PROCESS_EXITED_EARLY':
-        return '程序启动后已提前退出，未检测到前台窗口';
+        return appStrings.launchExitedEarly;
       case 'FOREGROUND_TIMEOUT':
       case 'LAUNCH_TIMEOUT':
-        return '等待程序窗口抵达前台超时，请检查目标计算机状态';
+        return appStrings.launchWindowTimeout;
       case 'HOST_BUSY':
-        return '目标计算机当前正在进行其他远程会话，请稍后再试';
+        return appStrings.targetSessionBusy;
       case 'ACCESS_DENIED':
-        return '无权访问目标计算机上的该目录';
+        return appStrings.accessDeniedWhileReadingTheTargetFolder;
     }
     switch (code) {
       case OsmiumErrorCode.deviceOffline:
-        return '目标计算机当前离线，无法校验并启动程序';
+        return appStrings.targetComputerIsCurrentlyOffline;
       case OsmiumErrorCode.forbidden:
-        return '目标设备不属于当前登录账户，无法操作';
+        return appStrings.targetComputerDoesNotBelongToYourAccount;
       case OsmiumErrorCode.quickLaunchDisabled:
-        return '目标计算机未开启快速启动功能';
+        return appStrings.quickLaunchIsDisabledOnTheTargetComputer;
       case OsmiumErrorCode.remoteDisabled:
-        return '目标计算机未允许远程控制';
+        return appStrings.remoteControlDisabled;
       case OsmiumErrorCode.quickLaunchNotFound:
-        return '目标目录中未找到有效的可执行二进制文件';
+        return appStrings.launchTargetNotFound;
       case OsmiumErrorCode.selfConnect:
-        return '无法对当前设备发起远程控制';
+        return appStrings.youCanTStartARemoteSessionOnThisDevice;
       case OsmiumErrorCode.reverseSession:
         return reverseSessionMessage;
       case OsmiumErrorCode.accountLocked:
-        return '账号已锁定，请先解锁';
+        return appStrings.theAccountIsLockedUnlockItFirst;
       case OsmiumErrorCode.accountAuthRequired:
-        return '请先登录同一账户后再使用快速启动';
+        return appStrings.quickLaunchSignIn;
       case OsmiumErrorCode.rateLimited:
-        return '操作过于频繁，请稍后再试';
+        return appStrings.tooManyAttemptsTryAgainLater;
     }
-    return '启动失败，请检查网络与目标计算机状态后重试';
+    return appStrings.quickLaunchFailed;
   }
 
   Future<({bool ok, String message, String deviceName, bool cancelled})>
@@ -1112,10 +1425,13 @@ class AppController extends ChangeNotifier {
     required void Function(String stage) onStage,
     required ValueNotifier<bool> cancelled,
   }) async {
+    if (cancelled.value) {
+      return (ok: false, message: '', deviceName: app.deviceName, cancelled: true);
+    }
     if (!accountService.isLoggedIn) {
       return (
         ok: false,
-        message: '请先登录同一账户后再使用快速启动',
+        message: appStrings.quickLaunchSignIn,
         deviceName: app.deviceName,
         cancelled: false,
       );
@@ -1123,7 +1439,7 @@ class AppController extends ChangeNotifier {
     if (_signalingState != SignalingConnectionState.connected) {
       return (
         ok: false,
-        message: '尚未连接到信令服务器，请稍候重试',
+        message: appStrings.notConnectedToSignalingYetTryAgainShortly,
         deviceName: app.deviceName,
         cancelled: false,
       );
@@ -1132,6 +1448,15 @@ class AppController extends ChangeNotifier {
     final targetId = DeviceIdentity.normalizeDeviceId(app.deviceId);
     final peer = findAccountDevice(targetId);
     final displayName = peer?.displayName ?? app.deviceName;
+    final cooldown = signaling.remainingConnectCooldownMs;
+    if (cooldown > 0) {
+      return (
+        ok: false,
+        message: appStrings.waitSeconds((cooldown / 1000).ceil()),
+        deviceName: displayName,
+        cancelled: false,
+      );
+    }
     if (host.isControlledByDevice(targetId)) {
       return (
         ok: false,
@@ -1143,7 +1468,7 @@ class AppController extends ChangeNotifier {
     if (peer == null) {
       return (
         ok: false,
-        message: '目标设备不属于当前登录账户，无法操作',
+        message: appStrings.targetComputerDoesNotBelongToYourAccount,
         deviceName: displayName,
         cancelled: false,
       );
@@ -1151,7 +1476,7 @@ class AppController extends ChangeNotifier {
     if (!peer.isOnline) {
       return (
         ok: false,
-        message: '目标计算机当前离线，无法校验并启动程序',
+        message: appStrings.targetComputerIsCurrentlyOffline,
         deviceName: displayName,
         cancelled: false,
       );
@@ -1159,7 +1484,7 @@ class AppController extends ChangeNotifier {
     if (!peer.allowQuickLaunch) {
       return (
         ok: false,
-        message: '目标计算机未开启快速启动功能',
+        message: appStrings.quickLaunchIsDisabledOnTheTargetComputer,
         deviceName: displayName,
         cancelled: false,
       );
@@ -1167,7 +1492,7 @@ class AppController extends ChangeNotifier {
     if (!peer.allowRemote) {
       return (
         ok: false,
-        message: '目标计算机未允许远程控制',
+        message: appStrings.remoteControlDisabled,
         deviceName: displayName,
         cancelled: false,
       );
@@ -1175,33 +1500,34 @@ class AppController extends ChangeNotifier {
     if (peer.isBeingControlled) {
       return (
         ok: false,
-        message: '目标计算机当前正在进行其他远程会话，请稍后再试',
+        message: appStrings.targetSessionBusy,
         deviceName: displayName,
         cancelled: false,
       );
     }
 
-    onStage('正在校验目标设备在线状态、权限与程序目录…');
+    onStage(appStrings.launchVerifying);
 
-    final rnd = Random.secure();
-    final reqId =
-        'ql_${DateTime.now().millisecondsSinceEpoch}_${rnd.nextInt(1 << 30).toRadixString(16)}';
-
+    final reqId = 'ql_${DeviceIdentity.generateDeviceSecret()}';
     final completer = Completer<QuickLaunchStartResponseEvent?>();
     late final StreamSubscription<QuickLaunchStartResponseEvent> sub;
     sub = signaling.quickLaunchStartResponseStream.listen((evt) {
-      if (evt.requestId != reqId) return;
-      if (evt.status.toLowerCase() == 'launching') {
-        onStage('校验通过，正在启动程序并等待窗口抵达前台…');
+      if (evt.requestId != reqId || completer.isCompleted) return;
+      if ((evt.ok || evt.hostDeviceId.isNotEmpty) &&
+          DeviceIdentity.normalizeDeviceId(evt.hostDeviceId) != targetId) {
         return;
       }
-      if (!completer.isCompleted) {
-        completer.complete(evt);
+      if (evt.status.toLowerCase() == 'launching') {
+        onStage(appStrings.launchWaitingForWindow);
+        return;
       }
+      completer.complete(evt);
     });
 
+    var ready = false;
     void onCancelChanged() {
       if (cancelled.value) {
+        cancelled.removeListener(onCancelChanged);
         signaling.sendQuickLaunchCancel(
           requestId: reqId,
           targetDeviceId: targetId,
@@ -1243,7 +1569,7 @@ class AppController extends ChangeNotifier {
       if (!sent) {
         return (
           ok: false,
-          message: '信令连接不可用，请稍后重试',
+          message: appStrings.signalingIsnTAvailableTryAgainShortly,
           deviceName: displayName,
           cancelled: false,
         );
@@ -1259,7 +1585,8 @@ class AppController extends ChangeNotifier {
         );
       }
       if (evt.ok && evt.status.toLowerCase() == 'ready') {
-        onStage('程序窗口已抵达前台，正在启动远程控制…');
+        ready = true;
+        onStage(appStrings.appReadyForRemoteControl);
         return (
           ok: true,
           message: '',
@@ -1275,7 +1602,7 @@ class AppController extends ChangeNotifier {
       );
     } finally {
       timer.cancel();
-      cancelled.removeListener(onCancelChanged);
+      if (!ready) cancelled.removeListener(onCancelChanged);
       await sub.cancel();
     }
   }
@@ -1387,16 +1714,16 @@ class AppController extends ChangeNotifier {
   ) async {
     final normAction = action.trim().toLowerCase();
     if (!accountService.isLoggedIn) {
-      return (ok: false, message: '请先登录同一账户后再执行远程电源操作');
+      return (ok: false, message: appStrings.remotePowerSignIn);
     }
     if (!isProfileComplete) {
       return (
         ok: false,
-        message: '为了保障设备安全，请先在「我的」中绑定邮箱并设置登录密码，完成后即可使用远程开关机功能',
+        message: appStrings.secureAccountHint,
       );
     }
     if (!device.isComputerDevice) {
-      return (ok: false, message: '仅支持对同账户电脑设备执行远程电源操作');
+      return (ok: false, message: appStrings.remotePowerSameAccount);
     }
 
     final res = await accountService.sendDevicePowerCommand(
@@ -1406,7 +1733,7 @@ class AppController extends ChangeNotifier {
     if (!res.ok || res.data == null) {
       return (
         ok: false,
-        message: res.message.isNotEmpty ? res.message : '远程电源操作失败',
+        message: res.message.isNotEmpty ? res.message : appStrings.remotePowerActionFailed,
       );
     }
 
@@ -1414,7 +1741,7 @@ class AppController extends ChangeNotifier {
     final name = device.displayName;
     if (normAction == 'wake') {
       if (data.alreadyOnline) {
-        return (ok: true, message: '「$name」当前已处于在线状态，无需唤醒。');
+        return (ok: true, message: appStrings.wakeAlreadyOnline(name));
       }
       final macs = data.wolMacs.isNotEmpty ? data.wolMacs : device.wolMacs;
       final broadcasts = data.wolBroadcasts.isNotEmpty
@@ -1432,22 +1759,22 @@ class AppController extends ChangeNotifier {
         return (
           ok: true,
           message:
-              '已向「$name」发送远程开机信号（通过本机局域网及${data.relayedCount}台在线设备协助唤醒），请等待15-60秒。',
+              appStrings.wakeViaPeers(name, data.relayedCount),
         );
       }
       return (
         ok: true,
-        message: '已通过本机局域网向「$name」发送远程开机信号。若不在同一Wi-Fi/局域网，需目标局域网内有同账号在线电脑协助唤醒。',
+        message: appStrings.wakeViaLan(name),
       );
     }
 
     if (normAction == 'restart') {
       final delay = data.delaySeconds > 0 ? data.delaySeconds : 3;
-      return (ok: true, message: '已向「$name」发送远程重启指令，目标电脑将在约$delay秒后重启。');
+      return (ok: true, message: appStrings.restartCommandSent(name, delay));
     }
 
     final delay = data.delaySeconds > 0 ? data.delaySeconds : 3;
-    return (ok: true, message: '已向「$name」发送远程关机指令，目标电脑将在约$delay秒后关机。');
+    return (ok: true, message: appStrings.shutdownCommandSent(name, delay));
   }
 
   Future<void> recordConnectionHistory({
@@ -1515,6 +1842,7 @@ class AppController extends ChangeNotifier {
       deviceId: _identity.deviceId,
       deviceSecret: _identity.deviceSecret,
     );
+    unawaited(syncUnattendedSnapshot());
     notifyListeners();
   }
 
@@ -1547,8 +1875,11 @@ final appControllerProvider = ChangeNotifierProvider<AppController>((ref) {
     accountService: ref.read(accountServiceProvider),
     signaling: ref.read(signalingClientProvider),
     wallpaperStore: ref.read(deviceWallpaperStoreProvider),
+    windowBackgroundStore: ref.read(windowBackgroundStoreProvider),
     platformBridge: ref.read(platformBridgeProvider),
     engine: ref.read(osmiumEngineProvider),
     secureStorage: ref.read(secureStorageProvider),
+    unattendedSnapshotStore: ref.read(unattendedSnapshotStoreProvider),
+    unattendedMode: ref.read(unattendedLaunchModeProvider),
   );
 });

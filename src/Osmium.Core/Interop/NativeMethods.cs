@@ -464,12 +464,24 @@ public static partial class NativeMethods
     [UnmanagedCallConv(CallConvs = [typeof(CallConvCdecl)])]
     public static partial int Osmium_EnumGpus([Out, MarshalUsing(CountElementName = nameof(maxCount))] OsmiumGpuInfo[] outGpus, int maxCount);
 
+    [LibraryImport(DllName, StringMarshalling = StringMarshalling.Utf8)]
+    [UnmanagedCallConv(CallConvs = [typeof(CallConvCdecl)])]
+    internal static partial IntPtr Osmium_AcquireVideoWarmup(string? preferredGpuId);
+
     [LibraryImport(DllName)]
     [UnmanagedCallConv(CallConvs = [typeof(CallConvCdecl)])]
     public static partial int Osmium_GetDriverStatus(
         out int outHasUsbIp,
         out int outIsElevated,
         out int outIsSystem);
+
+    [LibraryImport(DllName)]
+    [UnmanagedCallConv(CallConvs = [typeof(CallConvCdecl)])]
+    public static partial int Osmium_InstallUsbIpDriver();
+
+    [LibraryImport(DllName)]
+    [UnmanagedCallConv(CallConvs = [typeof(CallConvCdecl)])]
+    public static partial int Osmium_UninstallUsbIpDriver();
 
     [LibraryImport(DllName)]
     [UnmanagedCallConv(CallConvs = [typeof(CallConvCdecl)])]
@@ -570,17 +582,11 @@ public static partial class NativeMethods
     public static partial int Osmium_AddGamepadMapping(
         string mappingString);
 
-    public static int Osmium_CreateTransport(
-        string? stunHost,
-        ushort stunPort,
-        out IntPtr outTransport,
-        System.Text.StringBuilder outLocalCandidatesJson,
-        int jsonBufLen) =>
-        CreateTransportBinding.Value(stunHost, stunPort, out outTransport, outLocalCandidatesJson, jsonBufLen);
-
-    public static int Osmium_CreateLocalTransport(
+    public static int Osmium_CreateSessionTransport(
+        string? stunHost, ushort stunPort, bool interfaceOnly, bool enableIPv6Direct,
         out IntPtr outTransport, System.Text.StringBuilder outLocalCandidatesJson, int jsonBufLen) =>
-        CreateLocalTransportBinding.Value(out outTransport, outLocalCandidatesJson, jsonBufLen);
+        CreateSessionTransportBinding.Value(stunHost, stunPort, interfaceOnly ? 1 : 0, enableIPv6Direct ? 1 : 0,
+            out outTransport, outLocalCandidatesJson, jsonBufLen);
 
     [LibraryImport(DllName)]
     [UnmanagedCallConv(CallConvs = [typeof(CallConvCdecl)])]
@@ -850,6 +856,11 @@ public static partial class NativeMethods
 
     [LibraryImport(DllName)]
     [UnmanagedCallConv(CallConvs = [typeof(CallConvCdecl)])]
+    public static partial int Osmium_ClientSetSuperScreen(
+        IntPtr clientHandle, uint requestId, int width, int height, int refreshRate);
+
+    [LibraryImport(DllName)]
+    [UnmanagedCallConv(CallConvs = [typeof(CallConvCdecl)])]
     public static partial void Osmium_HostSetSessionVirtualDisplayPermission(IntPtr hostHandle, int allowed);
 
     [LibraryImport(DllName)]
@@ -978,6 +989,14 @@ public static partial class NativeMethods
     [UnmanagedCallConv(CallConvs = [typeof(CallConvCdecl)])]
     public static partial void Osmium_ClientSetMute(IntPtr clientHandle, int muted);
 
+    [LibraryImport(DllName)]
+    [UnmanagedCallConv(CallConvs = [typeof(CallConvCdecl)])]
+    public static partial void Osmium_ClientMarkInterrupted(IntPtr clientHandle);
+
+    [LibraryImport(DllName)]
+    [UnmanagedCallConv(CallConvs = [typeof(CallConvCdecl)])]
+    public static partial int Osmium_ClientPollRecovery(IntPtr clientHandle, int visible);
+
     /// <summary>
     /// Local playback volume in [0, 1]. Applied on this machine only; the host
     /// keeps capturing and sending audio unchanged.
@@ -1032,22 +1051,12 @@ public static partial class NativeMethods
         new(() => GetEngineExport<GetConnectedGamepadsExport>(nameof(Osmium_GetConnectedGamepads)));
 
     [UnmanagedFunctionPointer(CallingConvention.Cdecl, CharSet = CharSet.Ansi)]
-    private delegate int CreateTransportExport(
-        string? stunHost,
-        ushort stunPort,
-        out IntPtr outTransport,
-        System.Text.StringBuilder outLocalCandidatesJson,
-        int jsonBufLen);
-
-    private static readonly Lazy<CreateTransportExport> CreateTransportBinding =
-        new(() => GetEngineExport<CreateTransportExport>(nameof(Osmium_CreateTransport)));
-
-    [UnmanagedFunctionPointer(CallingConvention.Cdecl)]
-    private delegate int CreateLocalTransportExport(
+    private delegate int CreateSessionTransportExport(
+        string? stunHost, ushort stunPort, int interfaceOnly, int enableIPv6Direct,
         out IntPtr outTransport, System.Text.StringBuilder outLocalCandidatesJson, int jsonBufLen);
 
-    private static readonly Lazy<CreateLocalTransportExport> CreateLocalTransportBinding =
-        new(() => GetEngineExport<CreateLocalTransportExport>(nameof(Osmium_CreateLocalTransport)));
+    private static readonly Lazy<CreateSessionTransportExport> CreateSessionTransportBinding =
+        new(() => GetEngineExport<CreateSessionTransportExport>(nameof(Osmium_CreateSessionTransport)));
 
     [UnmanagedFunctionPointer(CallingConvention.Cdecl, CharSet = CharSet.Ansi)]
     private delegate int ConnectPeerP2PExport(

@@ -106,6 +106,21 @@ namespace osmium::natpunch
         return PunchBudgetProfile::Balanced;
     }
 
+    struct StunSchedule
+    {
+        uint64_t fallbackMs;
+        uint64_t quietMs;
+        uint64_t deadlineMs;
+    };
+
+    inline StunSchedule PlanStun(uint64_t start, bool background, bool hasAlternative)
+    {
+        const bool balanced = !background && GetEffectivePunchProfile(start) == PunchBudgetProfile::Balanced;
+        const uint64_t deadline = start + 950;
+        if (!balanced) return {start + 270, deadline, deadline};
+        return {start + 75, start + (hasAlternative ? 280 : 500), deadline};
+    }
+
     enum class NatKind : uint8_t
     {
         Unknown,
@@ -1398,6 +1413,21 @@ namespace osmium::natpunch
             return true;
         }
         return false;
+    }
+
+    inline std::string DirectCandidateType(const std::string& type)
+    {
+        if (type == "pub6") return "pub6-optin";
+        if (type == "vpn6") return "vpn6-optin";
+        return type;
+    }
+
+    inline bool ClassifyOptedInIPv6Candidate(const uint8_t address[16], const std::string& type,
+                                            const char*& outType, int& outTier)
+    {
+        if (type != "pub6-optin" && type != "vpn6-optin") return false;
+        const auto base = type.substr(0, 4);
+        return ClassifyPeerIPv6Candidate(address, base, outType, outTier) && base == outType;
     }
 
     inline int ClassifyIncomingIPv6Tier(const uint8_t b[16])

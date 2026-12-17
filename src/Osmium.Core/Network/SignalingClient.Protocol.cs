@@ -114,9 +114,22 @@ public sealed partial class SignalingClient : IDisposable
                     if (State == SignalingConnectionState.Connected) RequestRelayPathProbe();
                     break;
                 }
-                case "message_center_changed":
-                    MessageCenterChanged?.Invoke();
+                case "avatar_review_changed":
+                    if (socket == _ws) AvatarReviewChanged?.Invoke();
                     break;
+                case "message_center_changed":
+                {
+                    if (socket != _ws) break;
+                    var recipient = root.TryGetProperty("recipient", out var recipientValue) &&
+                        recipientValue.ValueKind == JsonValueKind.String ? recipientValue.GetString() : null;
+                    long? removed = root.TryGetProperty("deletedId", out var noticeId) &&
+                        noticeId.ValueKind == JsonValueKind.Number && noticeId.TryGetInt64(out var valueId) ? valueId : null;
+                    var progress = recipient != null && root.TryGetProperty("readState", out var readState) &&
+                        readState.ValueKind == JsonValueKind.Object
+                        ? readState.Deserialize<MessageReadProgress>(JsonSerializerOptions.Web) : null;
+                    MessageCenterChanged?.Invoke(recipient, removed, progress);
+                    break;
+                }
                 case "service_policy":
                     SetGuestControllerPolicy(root.TryGetProperty("guestControllerEnabled", out var guestEnabled) &&
                                              guestEnabled.ValueKind == JsonValueKind.True);
@@ -607,6 +620,9 @@ public sealed partial class SignalingClient : IDisposable
                                 ? sas.GetString()
                                 : null,
                         FileTransferOnly = FileWorkspaceSignaling.IsRequested(root),
+                        MultiplexedAudioOnly = root.TryGetProperty("requestedProfile", out var profile) &&
+                            profile.ValueKind == JsonValueKind.Object &&
+                            profile.TryGetProperty("audioMuxOnly", out var mux) && mux.ValueKind == JsonValueKind.True,
                         ViewOnlyRequested = root.TryGetProperty("viewOnlyRequested", out var vor) &&
                                             vor.ValueKind == JsonValueKind.True,
                         WebRtcRequested = root.TryGetProperty("webrtcRequested", out var wr) &&

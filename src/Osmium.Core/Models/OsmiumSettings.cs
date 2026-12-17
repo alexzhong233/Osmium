@@ -270,6 +270,10 @@ public sealed class RemoteSessionProfile
     }
 }
 
+public readonly record struct RemoteOsdPosition(double X, double Y);
+
+public readonly record struct RemoteOsdLayout(RemoteOsdPosition? Performance, RemoteOsdPosition? Network);
+
 public sealed record RemoteSessionWindowSize(int Width, int Height)
 {
     public bool IsMaximized { get; init; } = true;
@@ -354,6 +358,8 @@ public sealed class OsmiumSettings
         }
     }
 
+    public bool EnableIPv6Direct { get; set; }
+
     public bool ConservativeNatPunch
     {
         get;
@@ -381,6 +387,10 @@ public sealed class OsmiumSettings
     public const int DefaultLanPort = 47642;
 
     public bool AllowLanRemoteControl { get; set; }
+
+    public bool ShowLanPeersInSidebar { get; set; }
+
+    public int LanCardColumns { get; set; } = 1;
 
     public int LanListenPort { get; set; } = DefaultLanPort;
 
@@ -651,6 +661,8 @@ public sealed class OsmiumSettings
     } = OsdDetailLevel.Standard;
 
     public bool ShowNetworkOsd { get; set; }
+
+    public bool OsdPositionLocked { get; set; }
 
     public NetworkOsdSize NetworkOsdSize { get; set; } = NetworkOsdSize.Medium;
 
@@ -1058,8 +1070,10 @@ public sealed class OsmiumSettings
         AdvHostCaptureMode = 0;
     }
 
-    public bool HostAllowVirtualKeyboard { get; set; }
+    public bool HostAllowVirtualKeyboard { get; set; } = true;
     public bool HostAllowHidMaestro { get; set; } = true;
+    public bool AutoInstallUsbIp { get; set; } = true;
+    public bool AutoInstallHidMaestro { get; set; } = true;
 
     public bool ShowSameAccountDevicesInSidebar
     {
@@ -1098,6 +1112,8 @@ public sealed class OsmiumSettings
     } = new(StringComparer.Ordinal);
 
     public Dictionary<string, RemoteSessionWindowSize> RemoteSessionWindowSizes { get; set; } = new();
+
+    public Dictionary<string, RemoteOsdLayout> RemoteSessionOsdLayouts { get; set; } = new();
 
     public static int GetDefaultBitrateKbps(int width, int height, int fps, bool yuv444 = false)
     {

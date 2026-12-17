@@ -76,7 +76,8 @@ namespace osmium::proto
         InputLockPin = 0x4F,
         KcpSegment = 0x50,
         P2pUpgradeControl = 0x51,
-        P2pPathProbe = 0x52
+        P2pPathProbe = 0x52,
+        ControlSuperScreen = 0x53
     };
 
     enum class VideoCodecId : uint8_t
@@ -137,6 +138,8 @@ namespace osmium::proto
         kPeerCapAdaptiveRoute | kPeerCapPersistentRoutes;
     constexpr uint8_t kP2pUpgradeFlagIpv4Standby = 0x01;
     constexpr uint8_t kP2pUpgradeFlagStayOnRelay = 0x02;
+    // Set on offers after the user asks to leave the relay; clears an earlier decline.
+    constexpr uint8_t kP2pUpgradeFlagResumeDirect = 0x04;
 
     enum class P2pUpgradeOp : uint8_t
     {
@@ -145,7 +148,8 @@ namespace osmium::proto
         Decline = 3,
         RelayKeepalive = 4,
         ReturnToRelay = 5,
-        ProbeReady = 6
+        ProbeReady = 6,
+        DirectCommitted = 7
     };
 
     constexpr uint8_t kAudioFlagStreamStart = 0x01;
@@ -502,6 +506,10 @@ namespace osmium::proto
         int32_t enableYuv444;
     };
 
+    constexpr int32_t kHideHostCursorOff = 0;
+    constexpr int32_t kHideHostCursorNormal = 1;
+    constexpr int32_t kHideHostCursorAlways = 2;
+
     struct ControlMouseModePayload
     {
         AppPacketHeader hdr;
@@ -655,6 +663,7 @@ namespace osmium::proto
         case AppPacketType::ControlDesktopPair:
         case AppPacketType::ControlDisplaySettings:
         case AppPacketType::ControlSessionVirtualDisplay:
+        case AppPacketType::ControlSuperScreen:
         case AppPacketType::HostDisplaySettings:
         case AppPacketType::ControlVideoParams:
         case AppPacketType::ControlMouseMode:

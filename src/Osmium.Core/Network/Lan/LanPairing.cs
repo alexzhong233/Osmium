@@ -2,6 +2,7 @@ using System.Buffers.Binary;
 using System.Globalization;
 using System.Security.Cryptography;
 using System.Security.Cryptography.X509Certificates;
+using System.Text;
 
 namespace Osmium.Core.Network;
 
@@ -44,5 +45,35 @@ internal static class LanPairing
         hash.AppendData(controlled);
         hash.AppendData(nonce);
         return hash.GetHashAndReset();
+    }
+}
+
+internal sealed class LanPairingInvitation(string fingerprint, int port, string targets) : IDisposable
+{
+    internal static readonly TimeSpan Lifetime = TimeSpan.FromMinutes(1);
+    private readonly byte[] _secret = RandomNumberGenerator.GetBytes(32);
+    private readonly long _issued = Environment.TickCount64;
+    private readonly DateTimeOffset _expires = DateTimeOffset.UtcNow + Lifetime;
+    private bool _disposed;
+
+    public string Targets => targets;
+    public bool IsValid => !_disposed && Environment.TickCount64 - _issued < Lifetime.TotalMilliseconds &&
+                           DateTimeOffset.UtcNow < _expires;
+    public string Payload => FormattableString.Invariant($"OSMIUM:LAN:2:{fingerprint}:{port}:{targets}:{Convert.ToHexString(_secret)}");
+
+    public bool Verify(string controller, ReadOnlySpan<byte> request)
+    {
+        if (!IsValid || controller == fingerprint || request.Length <= SHA256.HashSizeInBytes ||
+            request.Length > SHA256.HashSizeInBytes + LanNames.MaxBytes) return false;
+        using var mac = IncrementalHash.CreateHMAC(HashAlgorithmName.SHA256, _secret);
+        mac.AppendData(Encoding.ASCII.GetBytes($"Osmium LAN QR v2:{fingerprint}:{controller}:"));
+        mac.AppendData(request[SHA256.HashSizeInBytes..]);
+        return CryptographicOperations.FixedTimeEquals(mac.GetHashAndReset(), request[..SHA256.HashSizeInBytes]);
+    }
+
+    public void Dispose()
+    {
+        _disposed = true;
+        CryptographicOperations.ZeroMemory(_secret);
     }
 }

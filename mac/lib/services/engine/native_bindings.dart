@@ -135,11 +135,13 @@ class NativeBindings {
           int Function(Pointer<Uint8>, Pointer<Uint8>)
         >('OsmiumMobile_DeriveAudioKey');
 
-    createTransport = _lib
+    createSessionTransport = _lib
         .lookupFunction<
           Int32 Function(
             Pointer<Utf8>,
             Uint16,
+            Int32,
+            Int32,
             Pointer<Pointer<Void>>,
             Pointer<Utf8>,
             Int32,
@@ -147,17 +149,13 @@ class NativeBindings {
           int Function(
             Pointer<Utf8>,
             int,
+            int,
+            int,
             Pointer<Pointer<Void>>,
             Pointer<Utf8>,
             int,
           )
-        >('OsmiumMobile_CreateTransport');
-
-    createLocalTransport = _lib
-        .lookupFunction<
-          Int32 Function(Pointer<Pointer<Void>>, Pointer<Utf8>, Int32),
-          int Function(Pointer<Pointer<Void>>, Pointer<Utf8>, int)
-        >('OsmiumMobile_CreateLocalTransport');
+        >('OsmiumMobile_CreateSessionTransport');
 
     setNatPunchConservative = _lib
         .lookupFunction<Void Function(Int32), void Function(int)>(
@@ -430,6 +428,36 @@ class NativeBindings {
           void Function(Pointer<Void>, int)
         >('OsmiumMobile_SwitchDisplay');
 
+    try {
+      setHostDisplaySetting = _lib
+          .lookupFunction<
+            Int32 Function(Pointer<Void>, Uint32, Int32, Int32, Int32),
+            int Function(Pointer<Void>, int, int, int, int)
+          >('OsmiumMobile_SetHostDisplaySetting');
+    } on ArgumentError {
+      setHostDisplaySetting = null;
+    }
+
+    try {
+      setHostDisplayScale = _lib
+          .lookupFunction<
+            Int32 Function(Pointer<Void>, Uint32, Int32, Int32),
+            int Function(Pointer<Void>, int, int, int)
+          >('OsmiumMobile_SetHostDisplayScale');
+    } on ArgumentError {
+      setHostDisplayScale = null;
+    }
+
+    try {
+      setSessionVirtualDisplay = _lib
+          .lookupFunction<
+            Int32 Function(Pointer<Void>, Uint32, Int32, Int32, Int32),
+            int Function(Pointer<Void>, int, int, int, int)
+          >('OsmiumMobile_SetSessionVirtualDisplay');
+    } on ArgumentError {
+      setSessionVirtualDisplay = null;
+    }
+
     updateVideoParams = _lib
         .lookupFunction<
           Void Function(
@@ -455,6 +483,16 @@ class NativeBindings {
           Void Function(Pointer<Void>, Int32),
           void Function(Pointer<Void>, int)
         >('OsmiumMobile_SetAudioMute');
+
+    try {
+      setAudioVolume = _lib
+          .lookupFunction<
+            Void Function(Pointer<Void>, Float),
+            void Function(Pointer<Void>, double)
+          >('OsmiumMobile_SetAudioVolume');
+    } on ArgumentError {
+      setAudioVolume = null;
+    }
 
     releaseHeldInput = _lib
         .lookupFunction<
@@ -485,6 +523,16 @@ class NativeBindings {
           Void Function(Pointer<Void>, Int32),
           void Function(Pointer<Void>, int)
         >('OsmiumMobile_SendSystemAction');
+
+    try {
+      sendLockPin = _lib
+          .lookupFunction<
+            Int32 Function(Pointer<Void>, Uint64, Pointer<Uint8>, Int32),
+            int Function(Pointer<Void>, int, Pointer<Uint8>, int)
+          >('OsmiumMobile_SendLockPin');
+    } on ArgumentError {
+      sendLockPin = null;
+    }
 
     requestIdr = _lib
         .lookupFunction<
@@ -714,11 +762,13 @@ class NativeBindings {
   late final int Function(
     Pointer<Utf8>,
     int,
+    int,
+    int,
     Pointer<Pointer<Void>>,
     Pointer<Utf8>,
     int,
   )
-  createTransport;
+  createSessionTransport;
   late final int Function(
     Pointer<Void>,
     Pointer<Uint8>,
@@ -752,8 +802,6 @@ class NativeBindings {
     Pointer<Int32>,
   )
   transportReceivePacket;
-  late final int Function(Pointer<Pointer<Void>>, Pointer<Utf8>, int)
-  createLocalTransport;
   late final void Function(int) setNatPunchConservative;
   late final void Function(Pointer<Void>, int, Pointer<Utf8>, int, int, int)
   configureTransportP2pUpgrade;
@@ -802,15 +850,29 @@ class NativeBindings {
   sendGamepad;
   late final void Function(Pointer<Void>, int, Pointer<Uint8>, int) sendTouch;
   late final void Function(Pointer<Void>, int) switchDisplay;
+  late final int Function(Pointer<Void>, int, int, int, int)?
+  setHostDisplaySetting;
+  late final int Function(Pointer<Void>, int, int, int, int)? setSuperScreen =
+      _lib.providesSymbol('OsmiumMobile_SetSuperScreen')
+      ? _lib.lookupFunction<
+          Int32 Function(Pointer<Void>, Uint32, Int32, Int32, Int32),
+          int Function(Pointer<Void>, int, int, int, int)
+        >('OsmiumMobile_SetSuperScreen')
+      : null;
+  late final int Function(Pointer<Void>, int, int, int)? setHostDisplayScale;
+  late final int Function(Pointer<Void>, int, int, int, int)?
+  setSessionVirtualDisplay;
   late final void Function(Pointer<Void>, int, int, int, int, int, int)
   updateVideoParams;
   late final void Function(Pointer<Void>, int, int) setMouseMode;
   late final void Function(Pointer<Void>, int) setAudioMute;
+  late final void Function(Pointer<Void>, double)? setAudioVolume;
   late final void Function(Pointer<Void>, int) releaseHeldInput;
   late final void Function(Pointer<Void>, int, int) setVirtualAudio;
   late final int Function(Pointer<Void>, int) setMicCaptureEnabled;
   late final void Function(Pointer<Void>, int) setTextFocusTracking;
   late final void Function(Pointer<Void>, int) sendSystemAction;
+  late final int Function(Pointer<Void>, int, Pointer<Uint8>, int)? sendLockPin;
   late final void Function(Pointer<Void>) requestIdr;
   late final int Function(Pointer<Void>, Pointer<Uint8>, int) sendAuxData;
 }

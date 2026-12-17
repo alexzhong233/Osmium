@@ -7,6 +7,7 @@ import 'dart:typed_data';
 import 'package:crypto/crypto.dart' as crypto;
 import 'package:ffi/ffi.dart';
 
+import 'package:osmium_mobile/core/mobile_platform.dart';
 import 'package:osmium_mobile/core/models/host_status.dart';
 import 'package:osmium_mobile/core/models/osmium_settings.dart';
 import 'package:osmium_mobile/services/engine/native_bindings.dart';
@@ -82,7 +83,8 @@ class OsmiumEngine {
   final NativeBindings? _bindings;
 
   bool get isAvailable => _bindings != null;
-  bool get supportsAv1 => _bindings?.supportsAv1 ?? !Platform.isIOS;
+  bool get supportsAv1 => _bindings?.supportsAv1 ?? (!Platform.isIOS && !isHarmonyOS);
+  bool get supportsHevc => _bindings?.supportsHevc ?? !isHarmonyOS;
   bool get supportsDirectRecovery => _bindings?.getDirectStandbyStatus != null;
 
   NativeKeyPair? generateKeyPair() {
@@ -176,6 +178,8 @@ class OsmiumEngine {
   TransportCreationResult? createTransport({
     required String? stunHost,
     required int stunPort,
+    required bool enableIpv6Direct,
+    bool interfaceOnly = false,
   }) {
     final b = _bindings;
     if (b == null) return null;
@@ -184,9 +188,11 @@ class OsmiumEngine {
     final outTransport = calloc<Pointer<Void>>();
     final jsonBuf = calloc<Uint8>(16384);
     try {
-      final ok = b.createTransport(
+      final ok = b.createSessionTransport(
         hostPtr,
         stunPort,
+        interfaceOnly ? 1 : 0,
+        enableIpv6Direct ? 1 : 0,
         outTransport,
         jsonBuf.cast<Utf8>(),
         16384,
@@ -214,21 +220,26 @@ class OsmiumEngine {
     b.setTransportPunchHint(transport, punchDelayMs, samePublicNetwork ? 1 : 0);
   }
 
-  TransportCreationResult? createLocalTransport() {
-    final b = _bindings;
-    if (b == null) return null;
-    final outHandle = calloc<Pointer<Void>>();
-    final outJson = calloc<Uint8>(4096);
+  ({Pointer<Void> transport, int port}) createLanTransport(int localAddress) {
+    final port = calloc<Uint16>();
     try {
-      final ok = b.createLocalTransport(outHandle, outJson.cast<Utf8>(), 4096);
-      if (ok == 0 || outHandle.value == nullptr) return null;
-      return TransportCreationResult(
-        handle: outHandle.value,
-        candidatesJson: outJson.cast<Utf8>().toDartString(),
-      );
+      final handle = _bindings!.createLanTransport(localAddress, port);
+      if (handle == nullptr) throw StateError('LAN socket unavailable');
+      return (transport: handle, port: port.value);
     } finally {
-      calloc.free(outHandle);
-      calloc.free(outJson);
+      calloc.free(port);
+    }
+  }
+
+  bool connectLanTransport(Pointer<Void> transport, int address, int port, Uint8List key) {
+    if (key.length != 32) return false;
+    final buffer = calloc<Uint8>(32);
+    try {
+      buffer.asTypedList(32).setAll(0, key);
+      return _bindings!.connectLanTransport(transport, address, port, buffer) == 1;
+    } finally {
+      buffer.asTypedList(32).fillRange(0, 32, 0);
+      calloc.free(buffer);
     }
   }
 
@@ -285,6 +296,11 @@ class OsmiumEngine {
     final preference = enabled ? (automaticFallback ? 2 : 1) : 0;
     return _bindings?.setTransportRelayPreference?.call(transport, preference) ?? 0;
   }
+
+  /// Leaves a relay chosen earlier, clearing declines on both ends. Returns 0
+  /// when no direct probe can start, otherwise the current route.
+  int resumeDirectTransport(Pointer<Void> transport) =>
+      _bindings?.setTransportRelayPreference?.call(transport, 3) ?? 0;
 
   void enableIpv4Standby(Pointer<Void> transport) {
     _bindings?.enableIpv4Standby?.call(transport);
@@ -887,6 +903,23 @@ class OsmiumEngine {
         setScale(session, displayToken, displayIndex, scale) != 0;
   }
 
+  bool setSuperScreen(
+    Pointer<Void>? session, {
+    required int requestId,
+    required int width,
+    required int height,
+    required int refreshRate,
+  }) {
+    final fn = _bindings?.setSuperScreen;
+    if (fn == null ||
+        session == null ||
+        session == nullptr ||
+        requestId <= 0) {
+      return false;
+    }
+    return fn(session, requestId, width, height, refreshRate) != 0;
+  }
+
   void updateVideoParams(
     Pointer<Void>? session, {
     required int width,
@@ -929,9 +962,11 @@ class OsmiumEngine {
     Pointer<Void>? session, {
     required int mouseMode,
     required bool hideHostCursor,
+    bool hideOnSecureDesktop = false,
   }) {
     if (session == null || session == nullptr) return;
-    _bindings?.setMouseMode(session, mouseMode, hideHostCursor ? 1 : 0);
+    final hideMode = !hideHostCursor ? 0 : (hideOnSecureDesktop ? 2 : 1);
+    _bindings?.setMouseMode(session, mouseMode, hideMode);
   }
 
   void setAudioMute(Pointer<Void>? session, bool muted) {
@@ -1014,20 +1049,24 @@ class OsmiumEngine {
 
   Pointer<OsmiumMobileClientConfigStruct> _allocConfig(OsmiumSettings s) {
     final ptr = calloc<OsmiumMobileClientConfigStruct>();
-    final needsCompatibleCodec =
-        Platform.isIOS &&
-        (s.codecPref == VideoCodecPref.auto ||
-            s.codecPref == VideoCodecPref.av1) &&
-        !supportsAv1;
+    var codec = s.codecPref;
+    if ((Platform.isIOS || isHarmonyOS) &&
+        (codec == VideoCodecPref.auto || codec == VideoCodecPref.av1) &&
+        !supportsAv1) {
+      codec = VideoCodecPref.hevc;
+    }
+    if (isHarmonyOS &&
+        (codec == VideoCodecPref.auto || codec == VideoCodecPref.hevc) &&
+        !supportsHevc) {
+      codec = VideoCodecPref.h264;
+    }
     ptr.ref
       ..desiredWidth = s.desiredWidth
       ..desiredHeight = s.desiredHeight
       ..desiredFps = s.desiredFps
       ..desiredBitrateKbps = s.streamBitrateKbps
-      ..codecPreference = needsCompatibleCodec
-          ? VideoCodecPref.hevc.index
-          : s.codecPref.index
-      ..enableHdr = s.enableHdr ? 1 : 0
+      ..codecPreference = codec.index
+      ..enableHdr = s.enableHdr && !isHarmonyOS ? 1 : 0
       ..enableYuv444 = s.enableYuv444 ? 1 : 0
       ..enableAudio = s.enableAudio ? 1 : 0
       ..mouseMode =

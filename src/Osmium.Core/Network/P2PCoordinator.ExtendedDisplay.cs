@@ -291,6 +291,17 @@ public sealed partial class P2PCoordinator : IDisposable
         _signaling.ForgetLiveSession(rt.Info.SessionId);
         if (rememberPlacement) RememberExtendedDisplayPlacement(rt);
 
+        TryFinishHostCleanup(rt.Info.SessionId, () => ReleaseExtendedDisplayResources(rt));
+        if (notifyPeer && !string.IsNullOrEmpty(rt.Info.SessionId) && !string.IsNullOrEmpty(rt.Info.ClientDeviceId))
+        {
+            _ = _signaling.SendSessionEndAsync(rt.Info.SessionId, rt.Info.ClientDeviceId, reason, role: "host", failed: false);
+        }
+
+        ExtendedDisplaysChanged?.Invoke();
+    }
+
+    private void ReleaseExtendedDisplayResources(ExtendedDisplayRuntime rt)
+    {
         if (rt.HostHandle != IntPtr.Zero)
         {
             try
@@ -337,13 +348,7 @@ public sealed partial class P2PCoordinator : IDisposable
             _log.Error($"Osmium_UnplugVirtualDisplay(slot={rt.Info.SlotId}) failed: {ex.Message}");
         }
 
-        if (notifyPeer && !string.IsNullOrEmpty(rt.Info.SessionId) && !string.IsNullOrEmpty(rt.Info.ClientDeviceId))
-        {
-            _ = _signaling.SendSessionEndAsync(rt.Info.SessionId, rt.Info.ClientDeviceId, reason, role: "host", failed: false);
-        }
-
         _log.Info($"Extended display session ended and virtual monitor unplugged: {rt.Info.ClientDeviceName} ({rt.Info.DeviceName}, slot={rt.Info.SlotId})");
-        ExtendedDisplaysChanged?.Invoke();
     }
 
     private bool HandleExtendedDisplaySignalingSessionEnded(string sessionId, string reason)
@@ -471,7 +476,8 @@ public sealed partial class P2PCoordinator : IDisposable
                     (stunHost, stunPort) = (args.StunHost, args.StunPort);
                 }
 
-                preTransportTask = Task.Run(() => CreateSessionTransport(stunHost, stunPort));
+                bool enableIPv6Direct = _settings.Settings.EnableIPv6Direct;
+                preTransportTask = Task.Run(() => CreateSessionTransport(stunHost, stunPort, enableIPv6Direct));
 
                 ConnectAuthEventArgs authMsg;
                 using (var authTimeout = new CancellationTokenSource(TimeSpan.FromSeconds(15)))
@@ -516,7 +522,7 @@ public sealed partial class P2PCoordinator : IDisposable
                     var probe = preTransportTask;
                     preTransportTask = null;
                     (transport, localCandidatesJson) =
-                        await CompleteTransportProbeAsync(probe, relayOnly, probeTimeout.Token);
+                        await CompleteTransportProbeAsync(probe, relayOnly, enableIPv6Direct, probeTimeout.Token);
                 }
 
                 if (transport == IntPtr.Zero)

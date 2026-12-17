@@ -1,6 +1,9 @@
 import 'dart:convert';
 import 'dart:typed_data';
 
+import 'package:osmium_message_center/osmium_message_center.dart';
+
+import '../strings.dart';
 import '../constants/osmium_constants.dart';
 
 /// Decodes a server-returned `data:image/(jpeg|png|webp);base64,...` URI into
@@ -57,6 +60,7 @@ class AccountSessionData {
     this.hasRecoveryEmail = false,
     required this.username,
     this.avatarData,
+    this.avatarReview = AvatarReview.none,
     required this.stoken,
     required this.stokenExpiresAtUnix,
     required this.ltoken,
@@ -75,6 +79,7 @@ class AccountSessionData {
   final bool hasRecoveryEmail;
   final String username;
   final String? avatarData;
+  final AvatarReview avatarReview;
   final String stoken;
   final int stokenExpiresAtUnix;
   final String ltoken;
@@ -117,6 +122,7 @@ class AccountSessionData {
     String? username,
     String? avatarData,
     bool clearAvatar = false,
+    AvatarReview? avatarReview,
     String? stoken,
     int? stokenExpiresAtUnix,
     String? ltoken,
@@ -135,6 +141,7 @@ class AccountSessionData {
       hasRecoveryEmail: hasRecoveryEmail ?? this.hasRecoveryEmail,
       username: username ?? this.username,
       avatarData: clearAvatar ? null : (avatarData ?? this.avatarData),
+      avatarReview: avatarReview ?? this.avatarReview,
       stoken: stoken ?? this.stoken,
       stokenExpiresAtUnix: stokenExpiresAtUnix ?? this.stokenExpiresAtUnix,
       ltoken: ltoken ?? this.ltoken,
@@ -155,6 +162,7 @@ class AccountSessionData {
     'has_recovery_email': hasRecoveryEmail,
     'username': username,
     'avatar_data': avatarData,
+    'avatar_review': avatarReview.toJson(),
     'stoken': stoken,
     'stoken_expires_at': stokenExpiresAtUnix,
     'ltoken': ltoken,
@@ -181,6 +189,7 @@ class AccountSessionData {
       hasRecoveryEmail: hasRecoveryEmail,
       username: (json['username'] ?? '').toString(),
       avatarData: json['avatar_data'] as String?,
+      avatarReview: AvatarReview.parse(json['avatar_review']),
       stoken: (json['stoken'] ?? '').toString(),
       stokenExpiresAtUnix: (json['stoken_expires_at'] as num?)?.toInt() ?? 0,
       ltoken: (json['ltoken'] ?? '').toString(),
@@ -212,6 +221,7 @@ class AccountSessionData {
       hasRecoveryEmail: hasRecoveryEmail,
       username: (json['username'] ?? '').toString(),
       avatarData: json['avatar_data'] as String?,
+      avatarReview: AvatarReview.parse(json['avatar_review']),
       stoken: (json['stoken'] ?? '').toString(),
       stokenExpiresAtUnix: stExp > 0 ? now + stExp : 0,
       ltoken: (json['ltoken'] ?? '').toString(),
@@ -890,7 +900,7 @@ class QrPcLoginInfo {
       deviceName: (json['device_name'] ?? 'Osmium PC').toString(),
       osVersion: (json['os_version'] ?? 'Windows').toString(),
       ipMasked: (json['ip_masked'] ?? '').toString(),
-      ipLocation: (json['ip_location'] ?? '未知位置').toString(),
+      ipLocation: (json['ip_location'] ?? appStrings.unknownLocation).toString(),
       loginTimeMs: (json['login_time'] as num?)?.toInt() ?? 0,
       loginTimeIso: (json['login_time_iso'] ?? '').toString(),
     );
@@ -953,7 +963,7 @@ class LoginKeyItemDto {
   factory LoginKeyItemDto.fromJson(Map<String, dynamic> json) {
     return LoginKeyItemDto(
       id: (json['id'] ?? '').toString(),
-      name: (json['name'] ?? '登录密钥').toString(),
+      name: (json['name'] ?? appStrings.loginKey).toString(),
       keyPrefix: (json['key_prefix'] ?? '').toString(),
       createdAt: (json['created_at'] as num?)?.toInt() ?? 0,
       lastUsedAt: (json['last_used_at'] as num?)?.toInt() ?? 0,
@@ -1000,7 +1010,7 @@ class LoginKeyCreateData {
   factory LoginKeyCreateData.fromJson(Map<String, dynamic> json) {
     return LoginKeyCreateData(
       id: (json['id'] ?? '').toString(),
-      name: (json['name'] ?? '登录密钥').toString(),
+      name: (json['name'] ?? appStrings.loginKey).toString(),
       keyPrefix: (json['key_prefix'] ?? '').toString(),
       loginKey: (json['login_key'] ?? '').toString(),
       createdAt: (json['created_at'] as num?)?.toInt() ?? 0,

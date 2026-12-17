@@ -257,7 +257,60 @@ private final class InputEvents: NSObject, FlutterStreamHandler {
   }
 }
 
+private final class QuickLaunchApplication {
+  let key: String
+  private var owned: NSRunningApplication?
+  private var stopped = false
+
+  init(_ key: String) {
+    self.key = key
+  }
+
+  func open(_ url: URL, result: @escaping FlutterResult) {
+    let workspace = NSWorkspace.shared
+    let existing = Set(workspace.runningApplications.map(\.processIdentifier))
+    let target = url.resolvingSymlinksInPath().standardizedFileURL.path
+    workspace.openApplication(at: url, configuration: .init()) { app, _ in
+      DispatchQueue.main.async {
+        guard let app, !app.isTerminated,
+              app.bundleURL?.resolvingSymlinksInPath().standardizedFileURL.path == target else {
+          result(nil)
+          return
+        }
+        if !existing.contains(app.processIdentifier) && app.processIdentifier != ProcessInfo.processInfo.processIdentifier {
+          self.owned = app
+        }
+        self.waitForLaunch(app, result: result)
+      }
+    }
+  }
+
+  private func waitForLaunch(_ app: NSRunningApplication, result: @escaping FlutterResult) {
+    if stopped || app.isTerminated {
+      stop()
+      result(nil)
+    } else if app.isFinishedLaunching {
+      result(app.processIdentifier)
+    } else {
+      DispatchQueue.main.asyncAfter(deadline: .now() + 0.1) {
+        self.waitForLaunch(app, result: result)
+      }
+    }
+  }
+
+  func stop() {
+    stopped = true
+    guard let app = owned, !app.isTerminated else { return }
+    owned = nil
+    app.terminate()
+    DispatchQueue.main.asyncAfter(deadline: .now() + 2) {
+      if !app.isTerminated { app.forceTerminate() }
+    }
+  }
+}
+
 final class OsmiumNativePlugin: NSObject, FlutterPlugin {
+  private var quickLaunch: QuickLaunchApplication?
   private let registry: FlutterTextureRegistry
   private weak var window: NSWindow?
   private static weak var lastKeyWindow: NSWindow?
@@ -265,6 +318,7 @@ final class OsmiumNativePlugin: NSObject, FlutterPlugin {
   private let clipboardFiles = FinderClipboardFiles()
   private var video: VideoTexture?
   private var mouseMonitor: Any?
+  private var bottomEdgeMonitor: Any?
   private var systemKeyTap: CFMachPort?
   private var systemKeySource: CFRunLoopSource?
   private var interceptedKeys: [Int64: Int] = [:]
@@ -314,6 +368,15 @@ final class OsmiumNativePlugin: NSObject, FlutterPlugin {
       name: NSWindow.didBecomeKeyNotification, object: window)
     NotificationCenter.default.addObserver(self, selector: #selector(clearHostAttention),
       name: NSApplication.didBecomeActiveNotification, object: NSApp)
+    NotificationCenter.default.addObserver(self, selector: #selector(bossKeyHiddenChanged(_:)),
+      name: .osmiumBossKeyHiddenChanged, object: nil)
+    NotificationCenter.default.addObserver(self, selector: #selector(stopQuickLaunch),
+      name: NSApplication.willTerminateNotification, object: NSApp)
+  }
+
+  @objc private func stopQuickLaunch() {
+    quickLaunch?.stop()
+    quickLaunch = nil
   }
 
   func handle(_ call: FlutterMethodCall, result: @escaping FlutterResult) {
@@ -372,8 +435,8 @@ final class OsmiumNativePlugin: NSObject, FlutterPlugin {
         return
       }
       let panel = NSOpenPanel()
-      panel.title = "允许同账号设备访问此目录"
-      panel.prompt = "授权"
+      panel.title = AppDelegate.english ? "Allow devices on this account to access this folder" : "允许同账号设备访问此目录"
+      panel.prompt = AppDelegate.english ? "Allow" : "授权"
       panel.canChooseDirectories = true
       panel.canChooseFiles = false
       panel.allowsMultipleSelection = false
@@ -402,6 +465,14 @@ final class OsmiumNativePlugin: NSObject, FlutterPlugin {
     case "getComputerName": result(Host.current().localizedName ?? ProcessInfo.processInfo.hostName)
     case "showMainWindow":
       (NSApp.delegate as? AppDelegate)?.showWindow()
+      result(nil)
+    case "dismissMessageNotification":
+      if let id = args["id"] as? NSNumber {
+        let center = UNUserNotificationCenter.current()
+        let identifiers = ["osmium.message.\(id)"]
+        center.removePendingNotificationRequests(withIdentifiers: identifiers)
+        center.removeDeliveredNotifications(withIdentifiers: identifiers)
+      }
       result(nil)
     case "postMessageNotification":
       if let id = args["id"] as? NSNumber, let title = args["title"] as? String,
@@ -586,9 +657,20 @@ final class OsmiumNativePlugin: NSObject, FlutterPlugin {
     case "launchApplication":
       guard let path = args["path"] as? String, path.hasPrefix("/"),
             path.lowercased().hasSuffix(".app") else { result(nil); return }
-      NSWorkspace.shared.openApplication(at: URL(fileURLWithPath: path), configuration: .init()) { app, _ in
-        DispatchQueue.main.async { result(app?.processIdentifier) }
+      let url = URL(fileURLWithPath: path, isDirectory: true)
+      if let key = args["launchKey"] as? String {
+        guard quickLaunch == nil, !key.isEmpty else { result(nil); return }
+        let launch = QuickLaunchApplication(key)
+        quickLaunch = launch
+        launch.open(url, result: result)
+      } else {
+        NSWorkspace.shared.openApplication(at: url, configuration: .init()) { app, _ in
+          DispatchQueue.main.async { result(app?.processIdentifier) }
+        }
       }
+    case "endQuickLaunch":
+      if let key = args["launchKey"] as? String, quickLaunch?.key == key { stopQuickLaunch() }
+      result(nil)
     case "ethernetWakeAddresses":
       guard let store = SCDynamicStoreCreate(nil, "Osmium" as CFString, nil, nil) else {
         result(nil)
@@ -616,6 +698,9 @@ final class OsmiumNativePlugin: NSObject, FlutterPlugin {
         }
       }
       result(["macs": macs, "broadcasts": broadcasts])
+    case "setEnglish":
+      (NSApp.delegate as? AppDelegate)?.setEnglish(enabled)
+      result(nil)
     case "desktopOptions":
       var options = ["menuBar": (NSApp.delegate as? AppDelegate)?.keepsMenuBarItem == true]
       if #available(macOS 13.0, *) {
@@ -642,6 +727,26 @@ final class OsmiumNativePlugin: NSObject, FlutterPlugin {
     case "openLoginItemsSettings":
       if #available(macOS 13.0, *) { SMAppService.openSystemSettingsLoginItems() }
       result(nil)
+    case "systemServiceStatus":
+      result(Self.systemServiceStatusPayload())
+    case "installSystemService":
+      guard let loginPlist = args["loginWindowPlist"] as? String, !loginPlist.isEmpty,
+            let aquaPlist = args["aquaAgentPlist"] as? String, !aquaPlist.isEmpty else {
+        result(["ok": false, "code": "invalid_args", "message": "Missing LaunchAgent plist payload."])
+        return
+      }
+      let snapshotJson = args["snapshotJson"] as? String
+      Self.installSystemService(
+        loginWindowPlist: loginPlist,
+        aquaAgentPlist: aquaPlist,
+        snapshotJson: snapshotJson
+      ) { payload in
+        DispatchQueue.main.async { result(payload) }
+      }
+    case "uninstallSystemService":
+      Self.uninstallSystemService { payload in
+        DispatchQueue.main.async { result(payload) }
+      }
     case "requestPowerAuthorization":
       result(runSystemEvents("get name"))
     case "performPowerAction":
@@ -754,6 +859,17 @@ final class OsmiumNativePlugin: NSObject, FlutterPlugin {
       Self.backgroundGamepad = args["background"] as? Bool ?? false
       GCController.shouldMonitorBackgroundEvents = Self.backgroundGamepad
       result(nil)
+    case "setBossKey":
+      guard let modifiers = args["modifiers"] as? Int,
+            let keyCode = args["keyCode"] as? Int,
+            let delegate = NSApp.delegate as? AppDelegate else {
+        result(false)
+        return
+      }
+      result(delegate.setBossKey(modifiers: modifiers, keyCode: keyCode))
+    case "toggleBossKey":
+      (NSApp.delegate as? AppDelegate)?.toggleBossKey()
+      result(nil)
     default: result(FlutterMethodNotImplemented)
     }
   }
@@ -856,6 +972,34 @@ final class OsmiumNativePlugin: NSObject, FlutterPlugin {
     CGImageDestinationAddImage(dest, square, [kCGImageDestinationLossyCompressionQuality: 0.78] as CFDictionary)
     guard CGImageDestinationFinalize(dest), out.length <= 48 * 1024 else { return nil }
     return "data:image/jpeg;base64," + out.base64EncodedString()
+  }
+
+  // Some macOS versions still reveal the Dock under sustained edge pressure
+  // with .hideDock. Keep only the local cursor off that edge. Flutter receives
+  // the original event, including button state and relative motion.
+  func setFullscreenEdgeGuard(_ enabled: Bool) {
+    if let monitor = bottomEdgeMonitor {
+      NSEvent.removeMonitor(monitor)
+      bottomEdgeMonitor = nil
+    }
+    guard enabled else { return }
+    bottomEdgeMonitor = NSEvent.addLocalMonitorForEvents(matching: [
+      .mouseMoved, .leftMouseDragged, .rightMouseDragged, .otherMouseDragged
+    ]) { [weak self] event in
+      guard let self, self.mouseMonitor == nil, NSApp.isActive,
+            let window = self.window, window.isKeyWindow, event.window === window,
+            window.styleMask.contains(.fullScreen), let screen = window.screen else { return event }
+      let frame = screen.frame
+      // Use the live location so queued motion cannot pull the cursor back
+      // after it has moved away or crossed to another display.
+      let point = NSEvent.mouseLocation
+      let limit = frame.minY + 4  // logical points, see remotePointerY in Dart
+      guard point.y < limit, frame.contains(point),
+            let primary = NSScreen.screens.first else { return event }
+      // AppKit uses a bottom-left origin; Quartz uses the primary display's top left.
+      CGWarpMouseCursorPosition(CGPoint(x: point.x, y: primary.frame.maxY - limit))
+      return event
+    }
   }
 
   private func setPointerCapture(_ enabled: Bool) -> Bool {
@@ -980,8 +1124,8 @@ final class OsmiumNativePlugin: NSObject, FlutterPlugin {
       DispatchQueue.main.async {
         guard self?.hostNotification == id else { return }
         let content = UNMutableNotificationContent()
-        content.title = "收到远程控制连接"
-        content.body = "\(peer) 已连接到此 Mac。"
+        content.title = AppDelegate.english ? "Incoming remote connection" : "收到远程控制连接"
+        content.body = AppDelegate.english ? "\(peer) connected to this Mac." : "\(peer) 已连接到此 Mac。"
         center.add(UNNotificationRequest(identifier: id.uuidString, content: content, trigger: nil),
           withCompletionHandler: nil)
       }
@@ -990,6 +1134,14 @@ final class OsmiumNativePlugin: NSObject, FlutterPlugin {
 
   @objc private func becameKey() {
     Self.lastKeyWindow = window
+  }
+
+  @objc private func bossKeyHiddenChanged(_ note: Notification) {
+    let hidden = note.userInfo?["hidden"] as? Bool ?? false
+    if hidden {
+      lostFocus()
+    }
+    events.sink?(["kind": "boss_key", "hidden": hidden])
   }
 
   @objc private func lostFocus() {
@@ -1001,6 +1153,7 @@ final class OsmiumNativePlugin: NSObject, FlutterPlugin {
   }
 
   func closeSessionResources() {
+    setFullscreenEdgeGuard(false)
     lostFocus()
     _ = setSystemKeyCapture(false)
     setPreventSleep(false)
@@ -1014,6 +1167,219 @@ final class OsmiumNativePlugin: NSObject, FlutterPlugin {
     var error: NSDictionary?
     let script = NSAppleScript(source: "tell application \"System Events\" to \(command)")
     return script?.executeAndReturnError(&error) != nil && error == nil
+  }
+
+  private static let systemServiceLoginWindowLabel = "com.osmium.osmiumMac.loginwindow"
+  private static let systemServiceAquaAgentLabel = "com.osmium.osmiumMac.agent"
+  private static let systemServiceLaunchAgentsDir = "/Library/LaunchAgents"
+  private static let systemServiceLoginWindowPlistPath =
+    "/Library/LaunchAgents/com.osmium.osmiumMac.loginwindow.plist"
+  private static let systemServiceAquaAgentPlistPath =
+    "/Library/LaunchAgents/com.osmium.osmiumMac.agent.plist"
+  private static let systemServiceSupportDir = "/Library/Application Support/Osmium"
+  private static let systemServiceSnapshotPath =
+    "/Library/Application Support/Osmium/unattended-host.json"
+
+  private static func isPermanentAppBundlePath(_ path: String) -> Bool {
+    let trimmed = path.trimmingCharacters(in: .whitespacesAndNewlines)
+    guard !trimmed.isEmpty else { return false }
+    if trimmed.contains("AppTranslocation") ||
+       trimmed.hasPrefix("/Volumes/") ||
+       trimmed.hasPrefix("/private/var/folders/") ||
+       trimmed.hasPrefix("/var/folders/") {
+      return false
+    }
+    return trimmed.hasPrefix("/Applications/") && trimmed.hasSuffix(".app")
+  }
+
+  private static func executablePathFromPlist(at path: String) -> String? {
+    guard let dict = NSDictionary(contentsOfFile: path) as? [String: Any],
+          let args = dict["ProgramArguments"] as? [String],
+          let first = args.first, !first.isEmpty else {
+      return nil
+    }
+    return first
+  }
+
+  private static func systemServiceStatusPayload() -> [String: Any] {
+    let fm = FileManager.default
+    let bundlePath = Bundle.main.bundlePath
+    let executablePath = Bundle.main.executablePath ?? (bundlePath + "/Contents/MacOS/Osmium")
+    let loginInstalled = fm.fileExists(atPath: systemServiceLoginWindowPlistPath)
+    let aquaInstalled = fm.fileExists(atPath: systemServiceAquaAgentPlistPath)
+    let anyInstalled = loginInstalled || aquaInstalled
+    let installed = loginInstalled && aquaInstalled
+    let snapshotPresent = fm.fileExists(atPath: systemServiceSnapshotPath)
+    let loginExe = executablePathFromPlist(at: systemServiceLoginWindowPlistPath)
+    let aquaExe = executablePathFromPlist(at: systemServiceAquaAgentPlistPath)
+    let installedExe = loginExe ?? aquaExe ?? ""
+    let bundleInApplications = isPermanentAppBundlePath(bundlePath)
+    let pathMismatch = anyInstalled &&
+      ((loginInstalled && loginExe != executablePath) || (aquaInstalled && aquaExe != executablePath))
+    let needsRepair = anyInstalled && (!installed || pathMismatch || !snapshotPresent)
+    return [
+      "supported": true,
+      "installed": installed,
+      "loginWindowInstalled": loginInstalled,
+      "aquaAgentInstalled": aquaInstalled,
+      "snapshotPresent": snapshotPresent,
+      "bundlePath": bundlePath,
+      "executablePath": executablePath,
+      "bundleInApplications": bundleInApplications,
+      "installedExecutablePath": installedExe,
+      "needsRepair": needsRepair,
+      "isLoginWindowAgent": AppDelegate.isLoginWindowAgent,
+      "isBackgroundAgent": AppDelegate.isBackgroundAgent,
+    ]
+  }
+
+  private static func shellQuote(_ value: String) -> String {
+    "'" + value.replacingOccurrences(of: "'", with: "'\\''") + "'"
+  }
+
+  private static func escapeAppleScriptString(_ value: String) -> String {
+    value
+      .replacingOccurrences(of: "\\", with: "\\\\")
+      .replacingOccurrences(of: "\"", with: "\\\"")
+  }
+
+  private static func runPrivilegedShellScript(_ shellCommand: String) -> (ok: Bool, cancelled: Bool, message: String) {
+    let appleScript = "do shell script \"\(escapeAppleScriptString(shellCommand))\" with administrator privileges\n"
+    let process = Process()
+    process.executableURL = URL(fileURLWithPath: "/usr/bin/osascript")
+    process.arguments = ["-"]
+    let stdinPipe = Pipe()
+    let stdoutPipe = Pipe()
+    let stderrPipe = Pipe()
+    process.standardInput = stdinPipe
+    process.standardOutput = stdoutPipe
+    process.standardError = stderrPipe
+    do {
+      try process.run()
+    } catch {
+      return (false, false, error.localizedDescription)
+    }
+    if let data = appleScript.data(using: .utf8) {
+      stdinPipe.fileHandleForWriting.write(data)
+    }
+    try? stdinPipe.fileHandleForWriting.close()
+    process.waitUntilExit()
+    let errData = stderrPipe.fileHandleForReading.readDataToEndOfFile()
+    let errText = String(data: errData, encoding: .utf8)?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
+    if process.terminationStatus == 0 {
+      return (true, false, "")
+    }
+    let lowered = errText.lowercased()
+    let cancelled = errText.contains("-128") || lowered.contains("user canceled") || lowered.contains("user cancelled")
+    return (false, cancelled, errText)
+  }
+
+  private static func installSystemService(
+    loginWindowPlist: String,
+    aquaAgentPlist: String,
+    snapshotJson: String?,
+    completion: @escaping ([String: Any]) -> Void
+  ) {
+    let bundlePath = Bundle.main.bundlePath
+    guard isPermanentAppBundlePath(bundlePath) else {
+      completion([
+        "ok": false,
+        "code": "not_in_applications",
+        "message": "Osmium must be installed in /Applications before enabling the system service.",
+        "status": systemServiceStatusPayload(),
+      ])
+      return
+    }
+
+    DispatchQueue.global(qos: .userInitiated).async {
+      let fm = FileManager.default
+      let stagingDir = fm.temporaryDirectory.appendingPathComponent("osmium-svc-\(UUID().uuidString)", isDirectory: true)
+      defer { try? fm.removeItem(at: stagingDir) }
+
+      do {
+        try fm.createDirectory(at: stagingDir, withIntermediateDirectories: true, attributes: [.posixPermissions: 0o700])
+        let stagedLogin = stagingDir.appendingPathComponent("\(systemServiceLoginWindowLabel).plist")
+        let stagedAqua = stagingDir.appendingPathComponent("\(systemServiceAquaAgentLabel).plist")
+        try loginWindowPlist.write(to: stagedLogin, atomically: true, encoding: .utf8)
+        try aquaAgentPlist.write(to: stagedAqua, atomically: true, encoding: .utf8)
+
+        let uid = getuid()
+        var commands: [String] = [
+          "set -e",
+          "mkdir -p \(shellQuote(systemServiceLaunchAgentsDir)) \(shellQuote(systemServiceSupportDir))",
+          "chown \(uid):0 \(shellQuote(systemServiceSupportDir))",
+          "chmod 700 \(shellQuote(systemServiceSupportDir))",
+        ]
+
+        if let snapshotJson, !snapshotJson.isEmpty {
+          let stagedSnapshot = stagingDir.appendingPathComponent("unattended-host.json")
+          try snapshotJson.write(to: stagedSnapshot, atomically: true, encoding: .utf8)
+          commands.append("cp \(shellQuote(stagedSnapshot.path)) \(shellQuote(systemServiceSnapshotPath))")
+          commands.append("chown \(uid):0 \(shellQuote(systemServiceSnapshotPath))")
+          commands.append("chmod 600 \(shellQuote(systemServiceSnapshotPath))")
+        }
+
+        commands.append("cp \(shellQuote(stagedLogin.path)) \(shellQuote(systemServiceLoginWindowPlistPath))")
+        commands.append("chown 0:0 \(shellQuote(systemServiceLoginWindowPlistPath))")
+        commands.append("chmod 644 \(shellQuote(systemServiceLoginWindowPlistPath))")
+
+        commands.append("cp \(shellQuote(stagedAqua.path)) \(shellQuote(systemServiceAquaAgentPlistPath))")
+        commands.append("chown 0:0 \(shellQuote(systemServiceAquaAgentPlistPath))")
+        commands.append("chmod 644 \(shellQuote(systemServiceAquaAgentPlistPath))")
+
+        commands.append(
+          "/bin/launchctl bootout gui/\(uid)/\(systemServiceAquaAgentLabel) >/dev/null 2>&1 || true"
+        )
+        commands.append(
+          "/bin/launchctl bootstrap gui/\(uid) \(shellQuote(systemServiceAquaAgentPlistPath)) >/dev/null 2>&1 || true"
+        )
+
+        let outcome = runPrivilegedShellScript(commands.joined(separator: "; "))
+        let status = systemServiceStatusPayload()
+        if outcome.ok {
+          completion(["ok": true, "code": "ok", "message": "", "status": status])
+        } else {
+          completion([
+            "ok": false,
+            "code": outcome.cancelled ? "cancelled" : "failed",
+            "message": outcome.message,
+            "status": status,
+          ])
+        }
+      } catch {
+        completion([
+          "ok": false,
+          "code": "staging_failed",
+          "message": error.localizedDescription,
+          "status": systemServiceStatusPayload(),
+        ])
+      }
+    }
+  }
+
+  private static func uninstallSystemService(completion: @escaping ([String: Any]) -> Void) {
+    DispatchQueue.global(qos: .userInitiated).async {
+      let uid = getuid()
+      let commands: [String] = [
+        "set -e",
+        "/bin/launchctl bootout gui/\(uid)/\(systemServiceAquaAgentLabel) >/dev/null 2>&1 || true",
+        "/bin/launchctl bootout loginwindow/\(systemServiceLoginWindowLabel) >/dev/null 2>&1 || true",
+        "rm -f \(shellQuote(systemServiceLoginWindowPlistPath)) \(shellQuote(systemServiceAquaAgentPlistPath))",
+        "rm -rf \(shellQuote(systemServiceSupportDir))",
+      ]
+      let outcome = runPrivilegedShellScript(commands.joined(separator: "; "))
+      let status = systemServiceStatusPayload()
+      if outcome.ok {
+        completion(["ok": true, "code": "ok", "message": "", "status": status])
+      } else {
+        completion([
+          "ok": false,
+          "code": outcome.cancelled ? "cancelled" : "failed",
+          "message": outcome.message,
+          "status": status,
+        ])
+      }
+    }
   }
 
   private func setPreventSleep(_ enabled: Bool) {
@@ -1095,6 +1461,7 @@ final class OsmiumNativePlugin: NSObject, FlutterPlugin {
 
   deinit {
     NotificationCenter.default.removeObserver(self)
+    setFullscreenEdgeGuard(false)
     gamepadTimer?.invalidate()
     _ = setSystemKeyCapture(false)
     video?.close()

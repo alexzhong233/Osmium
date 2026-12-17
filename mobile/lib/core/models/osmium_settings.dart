@@ -109,9 +109,12 @@ class OsmiumSettings {
     this.enableYuv444 = false,
     this.enableAudio = true,
     this.enableEncryption = true,
+    this.showControllerOnlyDevices = false,
+    this.showLanTab = true,
     this.sessionDebugLogging = false,
     this.connectionMode = RemoteConnectionMode.auto,
     this.automaticRelayFallback = true,
+    this.enableIpv6Direct = false,
     this.conservativeNatPunch = false,
     this.signalingServerOverride = '',
     this.osdLevel = OsdLevel.compact,
@@ -238,12 +241,15 @@ class OsmiumSettings {
   final bool enableYuv444;
   final bool enableAudio;
   final bool enableEncryption;
+  final bool showControllerOnlyDevices;
+  final bool showLanTab;
   final bool sessionDebugLogging;
   final RemoteConnectionMode connectionMode;
   final bool automaticRelayFallback;
 
   /// Legacy view used by the connection pipeline.
   bool get relayOnly => connectionMode == RemoteConnectionMode.relayOnly;
+  final bool enableIpv6Direct;
   final bool conservativeNatPunch;
   final String signalingServerOverride;
   final OsdLevel osdLevel;
@@ -311,9 +317,12 @@ class OsmiumSettings {
     bool? enableYuv444,
     bool? enableAudio,
     bool? enableEncryption,
+    bool? showControllerOnlyDevices,
+    bool? showLanTab,
     bool? sessionDebugLogging,
     RemoteConnectionMode? connectionMode,
     bool? automaticRelayFallback,
+    bool? enableIpv6Direct,
     bool? conservativeNatPunch,
     String? signalingServerOverride,
     OsdLevel? osdLevel,
@@ -368,9 +377,13 @@ class OsmiumSettings {
       enableYuv444: enableYuv444 ?? this.enableYuv444,
       enableAudio: enableAudio ?? this.enableAudio,
       enableEncryption: enableEncryption ?? this.enableEncryption,
+      showLanTab: showLanTab ?? this.showLanTab,
+      showControllerOnlyDevices:
+          showControllerOnlyDevices ?? this.showControllerOnlyDevices,
       sessionDebugLogging: sessionDebugLogging ?? this.sessionDebugLogging,
       connectionMode: connectionMode ?? this.connectionMode,
       automaticRelayFallback: automaticRelayFallback ?? this.automaticRelayFallback,
+      enableIpv6Direct: enableIpv6Direct ?? this.enableIpv6Direct,
       conservativeNatPunch: conservativeNatPunch ?? this.conservativeNatPunch,
       signalingServerOverride:
           signalingServerOverride ?? this.signalingServerOverride,
@@ -429,10 +442,13 @@ class OsmiumSettings {
     'enableYuv444': enableYuv444,
     'enableAudio': enableAudio,
     'enableEncryption': enableEncryption,
+    'showControllerOnlyDevices': showControllerOnlyDevices,
+    'showLanTab': showLanTab,
     'sessionDebugLogging': sessionDebugLogging,
     'automaticRelayFallback': automaticRelayFallback,
     'relayOnly': relayOnly,
     'connectionMode': connectionMode.name,
+    'enableIpv6Direct': enableIpv6Direct,
     'conservativeNatPunch': conservativeNatPunch,
     'signalingServerOverride': signalingServerOverride,
     'osdLevel': osdLevel.index,
@@ -590,9 +606,12 @@ class OsmiumSettings {
       enableYuv444: json['enableYuv444'] == true,
       enableAudio: json['enableAudio'] != false,
       enableEncryption: json['enableEncryption'] != false,
+      showControllerOnlyDevices: json['showControllerOnlyDevices'] == true,
+      showLanTab: json['showLanTab'] != false,
       sessionDebugLogging: json['sessionDebugLogging'] == true,
       connectionMode: _connectionModeFromJson(json),
       automaticRelayFallback: json['automaticRelayFallback'] != false,
+      enableIpv6Direct: json['enableIpv6Direct'] == true,
       conservativeNatPunch: json['conservativeNatPunch'] == true,
       signalingServerOverride:
           (json['signalingServerOverride'] ?? '').toString().trim(),

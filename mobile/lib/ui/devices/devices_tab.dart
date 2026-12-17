@@ -10,15 +10,19 @@ import 'package:osmium_mobile/core/models/account_models.dart';
 import 'package:osmium_mobile/core/models/device_identity.dart';
 import 'package:osmium_mobile/core/theme/osmium_motion.dart';
 import 'package:osmium_mobile/core/theme/osmium_theme.dart';
+import 'package:osmium_mobile/services/session/remote_session_controller.dart';
 import 'package:osmium_mobile/state/app_controller.dart';
 import 'package:osmium_mobile/ui/auth/login_page.dart';
-import 'package:osmium_mobile/ui/auth/qr_scanner_page.dart';
 import 'package:osmium_mobile/ui/devices/device_detail_page.dart';
 import 'package:osmium_mobile/ui/devices/device_annotations.dart';
+import 'package:osmium_mobile/ui/devices/lan_devices_page.dart';
 import 'package:osmium_mobile/ui/shared/home_widgets.dart';
 import 'package:osmium_mobile/ui/shared/miuix_dialogs.dart';
 import 'package:osmium_mobile/ui/shared/osmium_ui_kit.dart';
 import 'package:osmium_mobile/ui/shared/session_launcher.dart';
+import 'package:osmium_network/lan_network.dart';
+
+part 'lan_devices_tab.dart';
 
 enum _DeviceSortMode {
   onlineFirst,
@@ -99,7 +103,7 @@ class _DevicesTabState extends ConsumerState<DevicesTab> {
     });
     if (_searchVisible) {
       WidgetsBinding.instance.addPostFrameCallback((_) {
-        if (mounted) _searchFocus.requestFocus();
+        if (mounted && _searchVisible) _searchFocus.requestFocus();
       });
     }
   }
@@ -111,6 +115,13 @@ class _DevicesTabState extends ConsumerState<DevicesTab> {
       context: context,
       title: context.l10n.allDevices,
       builder: (ctx) {
+        Future<void> select(VoidCallback apply) async {
+          final sheet = ModalRoute.of(ctx);
+          Navigator.of(ctx).pop();
+          if (!OsmiumMotion.reduced(context)) await sheet?.completed;
+          if (mounted) apply();
+        }
+
         return SingleChildScrollView(
           padding: const EdgeInsets.only(bottom: 12),
           child: Column(
@@ -127,10 +138,7 @@ class _DevicesTabState extends ConsumerState<DevicesTab> {
                         color: OsmiumColors.brand(isDark),
                       )
                     : null,
-                onTap: () {
-                  Navigator.of(ctx).pop();
-                  setState(() => _onlineOnly = false);
-                },
+                onTap: () => select(() => setState(() => _onlineOnly = false)),
               ),
               const MobileDivider(indent: 52),
               MobileListTile(
@@ -144,10 +152,7 @@ class _DevicesTabState extends ConsumerState<DevicesTab> {
                         color: OsmiumColors.brand(isDark),
                       )
                     : null,
-                onTap: () {
-                  Navigator.of(ctx).pop();
-                  setState(() => _onlineOnly = true);
-                },
+                onTap: () => select(() => setState(() => _onlineOnly = true)),
               ),
               const MobileDivider(indent: 0, endIndent: 0),
               for (final mode in _DeviceSortMode.values) ...[
@@ -162,10 +167,7 @@ class _DevicesTabState extends ConsumerState<DevicesTab> {
                           color: OsmiumColors.brand(isDark),
                         )
                       : null,
-                  onTap: () {
-                    Navigator.of(ctx).pop();
-                    setState(() => _sortMode = mode);
-                  },
+                  onTap: () => select(() => setState(() => _sortMode = mode)),
                 ),
                 if (mode != _DeviceSortMode.values.last)
                   const MobileDivider(indent: 52),
@@ -175,23 +177,19 @@ class _DevicesTabState extends ConsumerState<DevicesTab> {
                 MobileListTile(
                   icon: Icons.search_rounded,
                   title: context.l10n.searchDevices,
-                  onTap: () {
-                    Navigator.of(ctx).pop();
-                    _toggleSearch();
-                  },
+                  onTap: () => select(_toggleSearch),
                 ),
                 const MobileDivider(indent: 52),
-                MobileListTile(
-                  icon: Icons.qr_code_scanner_rounded,
-                  title: context.l10n.qrSignIn,
-                  onTap: () {
-                    Navigator.of(ctx).pop();
-                    Navigator.of(context).push<bool>(
-                      MaterialPageRoute(builder: (_) => const QrScannerPage()),
-                    );
-                  },
-                ),
               ],
+              MobileListTile(
+                icon: Icons.qr_code_scanner_rounded,
+                title: context.l10n.scanQrCode,
+                onTap: () => select(() => LanDevicesPage.openScanner(
+                  context,
+                  localName: app.identity.deviceName,
+                  onConnect: widget.onConnect,
+                )),
+              ),
             ],
           ),
         );
@@ -199,12 +197,12 @@ class _DevicesTabState extends ConsumerState<DevicesTab> {
     );
   }
 
-  List<AccountDeviceDto> _filteredAndSorted(List<AccountDeviceDto> source) {
+  List<AccountDeviceDto> _filteredAndSorted(Iterable<AccountDeviceDto> source) {
     final query = _searchCtrl.text.trim().toLowerCase();
     final digitsQuery = DeviceIdentity.normalizeDeviceId(query);
 
     final list = source.where((d) {
-      if (_onlineOnly && (!d.isOnline || !d.supportsRemoteHost)) return false;
+      if (_onlineOnly && !d.isOnline) return false;
       if (query.isEmpty) return true;
       if (d.displayName.toLowerCase().contains(query)) return true;
       if (digitsQuery.isNotEmpty && d.deviceId.contains(digitsQuery)) {
@@ -231,6 +229,137 @@ class _DevicesTabState extends ConsumerState<DevicesTab> {
     return list;
   }
 
+  Widget _buildDeviceResults(BuildContext context, AppController app) {
+    final devices = app.settings.showControllerOnlyDevices
+        ? app.accountDevices
+        : app.accountDevices.where((device) => device.supportsRemoteHost);
+    if (devices.isEmpty) {
+      if (app.refreshingDevices) {
+        return _DeviceListSkeleton(gridMode: _gridMode);
+      }
+      return _EmptyDevicesCard(onOpenConnect: widget.onOpenConnect);
+    }
+
+    final isDark = Theme.of(context).brightness == Brightness.dark;
+    final visibleDevices = _filteredAndSorted(devices);
+    final onlineDevices = visibleDevices.where((d) => d.isOnline).toList();
+    final offlineDevices = visibleDevices.where((d) => !d.isOnline).toList();
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      children: [
+        _FilterSection(
+          key: const ValueKey('empty-filter'),
+          child: visibleDevices.isEmpty
+              ? MobileCard(
+                  padding: const EdgeInsets.symmetric(
+                    horizontal: 20,
+                    vertical: 28,
+                  ),
+                  child: Column(
+                    children: [
+                      Text(
+                        context.l10n.noMatchingDevices,
+                        style: TextStyle(
+                          fontFamily: OsmiumTheme.fontFamily,
+                          fontSize: 15.5,
+                          fontWeight: FontWeight.w600,
+                          color: OsmiumColors.textPrimary(isDark),
+                        ),
+                      ),
+                      const SizedBox(height: 14),
+                      MobilePillButton(
+                        label: context.l10n.resetFilters,
+                        active: true,
+                        onTap: () {
+                          setState(() {
+                            _onlineOnly = false;
+                            _searchCtrl.clear();
+                          });
+                        },
+                      ),
+                    ],
+                  ),
+                )
+              : null,
+        ),
+        _FilterSection(
+          key: ValueKey((app.account?.userId, 'online')),
+          child: onlineDevices.isEmpty
+              ? null
+              : _DeviceGroup(
+                  label: context.l10n.onlineDevices,
+                  count: onlineDevices.length,
+                  expanded: _onlineExpanded,
+                  expandedBottomGap: 20,
+                  collapsedBottomGap: 8,
+                  onTap: () {
+                    OsmiumHaptics.selection();
+                    setState(() => _onlineExpanded = !_onlineExpanded);
+                  },
+                  child: _AnimatedDeviceGroupLayout(
+                    devices: [
+                      for (final device in onlineDevices)
+                        _DeviceCardData.account(
+                          device,
+                          app.wallpaperPathFor(device.deviceId),
+                          () => _openDeviceDetail(device),
+                        ),
+                    ],
+                    gridMode: _gridMode,
+                  ),
+                ),
+        ),
+        _FilterSection(
+          key: ValueKey((app.account?.userId, 'offline')),
+          child: offlineDevices.isEmpty
+              ? null
+              : _DeviceGroup(
+                  label: context.l10n.offlineDevices,
+                  count: offlineDevices.length,
+                  expanded: _offlineExpanded,
+                  expandedBottomGap: 14,
+                  onTap: () {
+                    OsmiumHaptics.selection();
+                    setState(() => _offlineExpanded = !_offlineExpanded);
+                  },
+                  child: _AnimatedDeviceGroupLayout(
+                    devices: [
+                      for (final device in offlineDevices)
+                        _DeviceCardData.account(
+                          device,
+                          app.wallpaperPathFor(device.deviceId),
+                          () => _openDeviceDetail(device),
+                        ),
+                    ],
+                    gridMode: _gridMode,
+                  ),
+                ),
+        ),
+      ],
+    );
+  }
+
+  static Widget _layoutResults(Widget? current, List<Widget> outgoing) {
+    return Stack(
+      alignment: Alignment.topCenter,
+      clipBehavior: Clip.none,
+      children: [
+        for (final layer in [...outgoing, ?current])
+          TickerMode(
+            key: layer.key,
+            enabled: layer == current,
+            child: IgnorePointer(
+              ignoring: layer != current,
+              child: ExcludeSemantics(
+                excluding: layer != current,
+                child: ExcludeFocus(excluding: layer != current, child: layer),
+              ),
+            ),
+          ),
+      ],
+    );
+  }
+
   @override
   Widget build(BuildContext context) {
     final app = ref.watch(appControllerProvider);
@@ -239,11 +368,6 @@ class _DevicesTabState extends ConsumerState<DevicesTab> {
     final topPad = MediaQuery.paddingOf(context).top;
     final keyboardInset = MediaQuery.viewInsetsOf(context).bottom;
     final scrollBottom = keyboardInset > 0 ? 20.0 : widget.bottomInset + 24;
-
-    final hasAnyDevices = app.accountDevices.isNotEmpty;
-    final visibleDevices = _filteredAndSorted(app.accountDevices);
-    final onlineDevices = visibleDevices.where((d) => d.isOnline).toList();
-    final offlineDevices = visibleDevices.where((d) => !d.isOnline).toList();
 
     return SizedBox.expand(
       child: Padding(
@@ -277,35 +401,69 @@ class _DevicesTabState extends ConsumerState<DevicesTab> {
                     title: isZh ? '可控设备' : context.l10n.tabDevices,
                     padding: const EdgeInsets.fromLTRB(0, 10, 0, 16),
                     trailing: Row(
-                            mainAxisSize: MainAxisSize.min,
-                            children: [
-                              if (app.isLoggedIn) ...[
-                              _ViewModeToggleButton(
-                                gridMode: _gridMode,
-                                onTap: () {
-                                  OsmiumHaptics.selection();
-                                  setState(() => _gridMode = !_gridMode);
-                                },
-                              ),
-                              const SizedBox(width: 8),
-                              MobilePillButton(
-                                icon: Icons.devices_outlined,
-                                label: _onlineOnly
-                                    ? context.l10n.onlineDevices
-                                    : context.l10n.allDevices,
-                                active: _onlineOnly,
-                                onTap: _openFilterSheet,
-                              ),
-                              ],
-                              ?widget.messageEntry,
-                            ],
+                      mainAxisSize: MainAxisSize.min,
+                      children: [
+                        if (app.isLoggedIn) ...[
+                          _ViewModeToggleButton(
+                            gridMode: _gridMode,
+                            onTap: () {
+                              OsmiumHaptics.selection();
+                              setState(() => _gridMode = !_gridMode);
+                            },
                           ),
+                          const SizedBox(width: 8),
+                          AnimatedCrossFade(
+                            duration: OsmiumMotion.durationOr(
+                              context,
+                              OsmiumMotion.small,
+                            ),
+                            alignment: Alignment.centerRight,
+                            layoutBuilder: (top, topKey, bottom, bottomKey) => Stack(
+                              clipBehavior: Clip.none,
+                              alignment: Alignment.centerRight,
+                              children: [
+                                Positioned(key: bottomKey, right: 0, child: bottom),
+                                Positioned(key: topKey, child: top),
+                              ],
+                            ),
+                            sizeCurve: MiuixMotion.standardDecelerate,
+                            crossFadeState: _onlineOnly
+                                ? CrossFadeState.showSecond
+                                : CrossFadeState.showFirst,
+                            firstChild: MobilePillButton(
+                              icon: Icons.devices_outlined,
+                              label: context.l10n.allDevices,
+                              onTap: _openFilterSheet,
+                            ),
+                            secondChild: MobilePillButton(
+                              icon: Icons.devices_outlined,
+                              label: context.l10n.onlineDevices,
+                              active: true,
+                              onTap: _openFilterSheet,
+                            ),
+                          ),
+                        ],
+                        ?widget.messageEntry,
+                      ],
+                    ),
                   ),
 
-                  if (_searchVisible && app.isLoggedIn) ...[
-                    Container(
+                  AnimatedCrossFade(
+                    duration: OsmiumMotion.durationOr(
+                      context,
+                      OsmiumMotion.small,
+                    ),
+                    sizeCurve: MiuixMotion.standardDecelerate,
+                    alignment: Alignment.topCenter,
+                    crossFadeState: _searchVisible && app.isLoggedIn
+                        ? CrossFadeState.showSecond
+                        : CrossFadeState.showFirst,
+                    firstChild: LanDevicesEntry(
+                      localName: app.identity.deviceName,
+                      onConnect: widget.onConnect,
+                    ),
+                    secondChild: Container(
                       height: 42,
-                      margin: const EdgeInsets.only(bottom: 14),
                       padding: const EdgeInsets.only(left: 14, right: 6),
                       decoration: BoxDecoration(
                         color: OsmiumColors.cardBg(isDark),
@@ -353,113 +511,28 @@ class _DevicesTabState extends ConsumerState<DevicesTab> {
                         ],
                       ),
                     ),
-                  ],
+                  ),
+                  const SizedBox(height: 14),
 
                   if (!app.isLoggedIn)
                     _UnloggedDevicesCard(
                       onLogin: _openLogin,
                       onOpenConnect: widget.onOpenConnect,
                     )
-                  else if (!hasAnyDevices && app.refreshingDevices) ...[
-                    if (_gridMode)
-                      const Padding(
-                        padding: EdgeInsets.only(bottom: 12),
-                        child: Row(
-                          children: [
-                            Expanded(
-                              child: _DeviceCardSkeleton(
-                                index: 0,
-                                compact: true,
-                              ),
-                            ),
-                            SizedBox(width: 12),
-                            Expanded(
-                              child: _DeviceCardSkeleton(
-                                index: 1,
-                                compact: true,
-                              ),
-                            ),
-                          ],
-                        ),
-                      )
-                    else
-                      for (var i = 0; i < 2; i++)
-                        Padding(
-                          padding: const EdgeInsets.only(bottom: 14),
-                          child: _DeviceCardSkeleton(index: i),
-                        ),
-                  ] else if (!hasAnyDevices)
-                    _EmptyDevicesCard(onOpenConnect: widget.onOpenConnect)
-                  else if (visibleDevices.isEmpty)
-                    MobileCard(
-                      padding: const EdgeInsets.symmetric(
-                        horizontal: 20,
-                        vertical: 28,
+                  else
+                    AnimatedSwitcher(
+                      key: ValueKey(app.account?.userId),
+                      duration: OsmiumMotion.durationOr(
+                        context,
+                        OsmiumMotion.pagePush,
                       ),
-                      child: Column(
-                        children: [
-                          Text(
-                            context.l10n.noMatchingDevices,
-                            style: TextStyle(
-                              fontFamily: OsmiumTheme.fontFamily,
-                              fontSize: 15.5,
-                              fontWeight: FontWeight.w600,
-                              color: OsmiumColors.textPrimary(isDark),
-                            ),
-                          ),
-                          const SizedBox(height: 14),
-                          MobilePillButton(
-                            label: context.l10n.resetFilters,
-                            active: true,
-                            onTap: () {
-                              setState(() {
-                                _onlineOnly = false;
-                                _searchCtrl.clear();
-                              });
-                            },
-                          ),
-                        ],
-                      ),
-                    )
-                  else ...[
-                    if (onlineDevices.isNotEmpty)
-                      _DeviceGroup(
-                        key: const ValueKey('online-devices'),
-                        label: isZh ? '在线设备' : context.l10n.onlineDevices,
-                        count: onlineDevices.length,
-                        expanded: _onlineExpanded,
-                        expandedBottomGap: 20,
-                        collapsedBottomGap: 8,
-                        onTap: () {
-                          OsmiumHaptics.selection();
-                          setState(() => _onlineExpanded = !_onlineExpanded);
-                        },
-                        child: _AnimatedDeviceGroupLayout(
-                          devices: onlineDevices,
-                          gridMode: _gridMode,
-                          wallpaperPathFor: app.wallpaperPathFor,
-                          onTapDevice: _openDeviceDetail,
-                        ),
-                      ),
-                    if (offlineDevices.isNotEmpty)
-                      _DeviceGroup(
-                        key: const ValueKey('offline-devices'),
-                        label: isZh ? '离线设备' : 'Offline',
-                        count: offlineDevices.length,
-                        expanded: _offlineExpanded,
-                        expandedBottomGap: 14,
-                        onTap: () {
-                          OsmiumHaptics.selection();
-                          setState(() => _offlineExpanded = !_offlineExpanded);
-                        },
-                        child: _AnimatedDeviceGroupLayout(
-                          devices: offlineDevices,
-                          gridMode: _gridMode,
-                          wallpaperPathFor: app.wallpaperPathFor,
-                          onTapDevice: _openDeviceDetail,
-                        ),
-                      ),
-                  ],
+                      switchInCurve: Curves.easeInOutSine,
+                      switchOutCurve: Curves.easeInOutSine,
+                      transitionBuilder: (child, animation) =>
+                          FadeTransition(opacity: animation, child: child),
+                      layoutBuilder: _layoutResults,
+                      child: _buildDeviceResults(context, app),
+                    ),
                 ],
               );
             },
@@ -470,26 +543,162 @@ class _DevicesTabState extends ConsumerState<DevicesTab> {
   }
 }
 
-/// Morphs device cards smoothly between the 2-column grid view and the
-/// 1-column list view, animating each card's position, size, and group height
-/// along the shared critically damped spring.
-class _AnimatedDeviceGroupLayout extends StatelessWidget {
-  const _AnimatedDeviceGroupLayout({
-    required this.devices,
-    required this.gridMode,
-    required this.wallpaperPathFor,
-    required this.onTapDevice,
-  });
+class _FilterSection extends StatefulWidget {
+  const _FilterSection({required super.key, required this.child});
 
-  final List<AccountDeviceDto> devices;
-  final bool gridMode;
-  final String? Function(String deviceId) wallpaperPathFor;
-  final ValueChanged<AccountDeviceDto> onTapDevice;
+  final Widget? child;
+
+  @override
+  State<_FilterSection> createState() => _FilterSectionState();
+}
+
+class _FilterSectionState extends State<_FilterSection> {
+  Widget? _outgoing;
+
+  @override
+  void didUpdateWidget(_FilterSection oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    if (widget.child != null || OsmiumMotion.reduced(context)) {
+      _outgoing = null;
+    } else {
+      _outgoing ??= oldWidget.child;
+    }
+  }
 
   @override
   Widget build(BuildContext context) {
-    if (devices.isEmpty) return const SizedBox.shrink();
-    final shortViewport = MediaQuery.sizeOf(context).height < 500;
+    final visible = widget.child != null;
+    return TweenAnimationBuilder<double>(
+      tween: Tween(end: visible ? 1.0 : 0.0),
+      duration: OsmiumMotion.durationOr(context, OsmiumMotion.tabSwitch),
+      curve: Curves.easeInOutCubic,
+      onEnd: () {
+        if (widget.child == null && _outgoing != null) {
+          setState(() => _outgoing = null);
+        }
+      },
+      child: IgnorePointer(
+        ignoring: !visible,
+        child: ExcludeSemantics(
+          excluding: !visible,
+          child: ExcludeFocus(
+            excluding: !visible,
+            child: widget.child ?? _outgoing ?? const SizedBox.shrink(),
+          ),
+        ),
+      ),
+      builder: (context, progress, child) => ClipRect(
+        clipBehavior: progress == 1 ? Clip.none : Clip.hardEdge,
+        child: Align(
+          alignment: Alignment.topCenter,
+          heightFactor: progress,
+          child: Opacity(opacity: progress, child: child),
+        ),
+      ),
+    );
+  }
+}
+
+double _deviceCardHeight(BuildContext context, double width, bool compact) {
+  if (MediaQuery.sizeOf(context).height < 500) return compact ? 136 : 152;
+  return compact
+      ? (width * 0.92).clamp(156.0, 184.0)
+      : (width / 1.62).clamp(192.0, 232.0);
+}
+
+class _DeviceCardData {
+  _DeviceCardData.account(
+    AccountDeviceDto device,
+    this.wallpaperPath,
+    this.onTap,
+  ) : deviceId = device.deviceId,
+      displayName = device.displayName,
+      isOnline = device.isOnline,
+      isBeingControlled = device.isBeingControlled,
+      supportsRemoteHost = device.supportsRemoteHost,
+      osVersion = device.osVersion,
+      tagColor = device.tagColor,
+      endpoint = null,
+      onForget = null;
+
+  _DeviceCardData.lan(
+    LanPeer peer,
+    this.isOnline,
+    this.onTap,
+    this.onForget,
+  ) : deviceId = peer.id,
+      displayName = peer.name,
+      endpoint = peer.endpoint,
+      isBeingControlled = false,
+      supportsRemoteHost = true,
+      osVersion = '',
+      wallpaperPath = null,
+      tagColor = null;
+
+  final String deviceId;
+  final String displayName;
+  final bool isOnline;
+  final bool isBeingControlled;
+  final bool supportsRemoteHost;
+  final String osVersion;
+  final String? tagColor;
+  final String? wallpaperPath;
+  final String? endpoint;
+  final VoidCallback onTap;
+  final VoidCallback? onForget;
+
+  String subtitle(BuildContext context, bool compact) {
+    if (endpoint case final address?) return address;
+    final id = DeviceIdentity.formatDeviceId(deviceId);
+    if (!isOnline) return context.l10n.deviceIdOffline(id);
+    if (isBeingControlled) return context.l10n.deviceIdControlled(id);
+    return osVersion.isNotEmpty && !compact ? '$id - $osVersion' : id;
+  }
+}
+
+/// Morphs device cards smoothly between the 2-column grid view and the
+/// 1-column list view, animating each card's position, size, and group height
+/// along the shared critically damped spring.
+class _AnimatedDeviceGroupLayout extends StatefulWidget {
+  const _AnimatedDeviceGroupLayout({
+    required this.devices,
+    required this.gridMode,
+  });
+
+  final List<_DeviceCardData> devices;
+  final bool gridMode;
+
+  @override
+  State<_AnimatedDeviceGroupLayout> createState() =>
+      _AnimatedDeviceGroupLayoutState();
+}
+
+class _AnimatedDeviceGroupLayoutState extends State<_AnimatedDeviceGroupLayout> {
+  final _leaving = <String, (int, _DeviceCardData)>{};
+  Set<String> _entering = const {};
+
+  @override
+  void didUpdateWidget(_AnimatedDeviceGroupLayout oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    if (OsmiumMotion.reduced(context)) {
+      _leaving.clear();
+      _entering = const {};
+      return;
+    }
+    final nextIds = widget.devices.map((device) => device.deviceId).toSet();
+    _leaving.removeWhere((id, _) => nextIds.contains(id));
+    _entering = {...nextIds};
+    for (final (index, device) in oldWidget.devices.indexed) {
+      if (!_entering.remove(device.deviceId)) {
+        _leaving[device.deviceId] = (index, device);
+      }
+    }
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final devices = widget.devices;
+    final gridMode = widget.gridMode;
     final duration = OsmiumMotion.durationOr(context, OsmiumMotion.pagePush);
     final curve = OsmiumMotion.curveOr(context, OsmiumMotion.pushCurve);
 
@@ -500,12 +709,56 @@ class _AnimatedDeviceGroupLayout extends StatelessWidget {
         final double itemWidth = gridMode
             ? ((availableWidth - gap) / 2).clamp(1.0, double.infinity)
             : availableWidth;
-        final double itemHeight = gridMode
-            ? (shortViewport ? 136.0 : (itemWidth * 0.92).clamp(156.0, 184.0))
-            : (shortViewport ? 152.0 : (itemWidth / 1.62).clamp(192.0, 232.0));
+        final itemHeight = _deviceCardHeight(context, itemWidth, gridMode);
         final int cols = gridMode ? 2 : 1;
         final int rows = (devices.length + cols - 1) ~/ cols;
         final double totalHeight = rows * itemHeight + (rows - 1) * gap;
+
+        Widget card(int index, _DeviceCardData device, {bool leaving = false}) {
+          final id = device.deviceId;
+          return AnimatedPositioned(
+            key: ValueKey(id),
+            duration: duration,
+            curve: curve,
+            left: (index % cols) * (itemWidth + gap),
+            top: (index ~/ cols) * (itemHeight + gap),
+            width: itemWidth,
+            height: itemHeight,
+            child: TweenAnimationBuilder<double>(
+              duration: OsmiumMotion.durationOr(
+                context,
+                leaving ? OsmiumMotion.quick : OsmiumMotion.small,
+              ),
+              curve: MiuixMotion.standardDecelerate,
+              tween: Tween(
+                begin: _entering.contains(id) ? 0.0 : 1.0,
+                end: leaving ? 0.0 : 1.0,
+              ),
+              onEnd: () {
+                if (_leaving.containsKey(id)) {
+                  setState(() => _leaving.remove(id));
+                }
+              },
+              builder: (context, progress, child) => Opacity(
+                opacity: progress,
+                child: Transform.scale(scale: 0.96 + 0.04 * progress, child: child),
+              ),
+              child: IgnorePointer(
+                ignoring: leaving,
+                child: ExcludeSemantics(
+                  excluding: leaving,
+                  child: ExcludeFocus(
+                    excluding: leaving,
+                    child: _DeviceWallpaperCard(
+                      device: device,
+                      compact: gridMode,
+                    ),
+                  ),
+                ),
+              ),
+            ),
+          );
+        }
 
         return AnimatedContainer(
           duration: duration,
@@ -513,24 +766,11 @@ class _AnimatedDeviceGroupLayout extends StatelessWidget {
           height: totalHeight,
           width: availableWidth,
           child: Stack(
-            clipBehavior: Clip.none,
+            clipBehavior: _leaving.isEmpty ? Clip.none : Clip.hardEdge,
             children: [
-              for (var i = 0; i < devices.length; i++)
-                AnimatedPositioned(
-                  key: ValueKey(devices[i].deviceId),
-                  duration: duration,
-                  curve: curve,
-                  left: (i % cols) * (itemWidth + gap),
-                  top: (i ~/ cols) * (itemHeight + gap),
-                  width: itemWidth,
-                  height: itemHeight,
-                  child: _DeviceWallpaperCard(
-                    device: devices[i],
-                    wallpaperPath: wallpaperPathFor(devices[i].deviceId),
-                    compact: gridMode,
-                    onTap: () => onTapDevice(devices[i]),
-                  ),
-                ),
+              for (final (index, device) in _leaving.values)
+                card(index, device, leaving: true),
+              for (final (index, device) in devices.indexed) card(index, device),
             ],
           ),
         );
@@ -727,33 +967,22 @@ class _DeviceGroupHeader extends StatelessWidget {
 class _DeviceWallpaperCard extends StatelessWidget {
   const _DeviceWallpaperCard({
     required this.device,
-    this.wallpaperPath,
     required this.compact,
-    required this.onTap,
   });
 
-  final AccountDeviceDto device;
-  final String? wallpaperPath;
+  final _DeviceCardData device;
   final bool compact;
-  final VoidCallback onTap;
 
   @override
   Widget build(BuildContext context) {
     final isDark = Theme.of(context).brightness == Brightness.dark;
     final online = device.isOnline;
     final controlled = device.isBeingControlled;
-    final hasWallpaper = wallpaperPath != null && wallpaperPath!.isNotEmpty;
+    final wallpaperPath = device.wallpaperPath;
+    final hasWallpaper = wallpaperPath != null && wallpaperPath.isNotEmpty;
 
-    final String idFormatted = DeviceIdentity.formatDeviceId(device.deviceId);
-    final String subtitle = !online
-        ? context.l10n.deviceIdOffline(idFormatted)
-        : (controlled
-              ? context.l10n.deviceIdControlled(idFormatted)
-              : (device.osVersion.isNotEmpty && !compact
-                    ? '$idFormatted · ${device.osVersion}'
-                    : idFormatted));
+    final subtitle = device.subtitle(context, compact);
 
-    final bool shortViewport = MediaQuery.sizeOf(context).height < 500;
     final layoutDuration = OsmiumMotion.durationOr(
       context,
       OsmiumMotion.pagePush,
@@ -770,7 +999,7 @@ class _DeviceWallpaperCard extends StatelessWidget {
     );
     final Widget rawWallpaper = hasWallpaper
         ? Image.file(
-            File(wallpaperPath!),
+            File(wallpaperPath),
             fit: BoxFit.cover,
             gaplessPlayback: true,
             filterQuality: FilterQuality.medium,
@@ -797,13 +1026,7 @@ class _DeviceWallpaperCard extends StatelessWidget {
         final double cardWidth = constraints.maxWidth;
         final double cardHeight = constraints.hasBoundedHeight
             ? constraints.maxHeight
-            : (compact
-                  ? (shortViewport
-                        ? 136
-                        : (cardWidth * 0.92).clamp(156.0, 184.0))
-                  : (shortViewport
-                        ? 152
-                        : (cardWidth / 1.62).clamp(192.0, 232.0)));
+            : _deviceCardHeight(context, cardWidth, compact);
 
         return TweenAnimationBuilder<double>(
           tween: Tween<double>(end: compact ? 1.0 : 0.0),
@@ -816,7 +1039,7 @@ class _DeviceWallpaperCard extends StatelessWidget {
             final double chevronFactor = 1.0 - t;
 
             return MiuixPressable(
-              onPressed: onTap,
+              onPressed: device.onTap,
               borderRadius: br,
               feedbackType: MiuixPressFeedbackType.sink,
               sinkAmount: 0.985,
@@ -953,11 +1176,18 @@ class _DeviceWallpaperCard extends StatelessWidget {
                                               SizedBox(height: 5.0 - 1.0 * t),
                                               Row(
                                                 children: [
-                                                  MobileOsBadge(
-                                                    osVersion: device.osVersion,
-                                                    online: online,
-                                                    size: 17.0 - 2.0 * t,
-                                                  ),
+                                                  if (device.endpoint != null)
+                                                    Icon(
+                                                      Icons.lan_outlined,
+                                                      size: 17.0 - 2.0 * t,
+                                                      color: subtitleColor,
+                                                    )
+                                                  else
+                                                    MobileOsBadge(
+                                                      osVersion: device.osVersion,
+                                                      online: online,
+                                                      size: 17.0 - 2.0 * t,
+                                                    ),
                                                   const SizedBox(width: 6),
                                                   Expanded(
                                                     child: Text(
@@ -1005,6 +1235,16 @@ class _DeviceWallpaperCard extends StatelessWidget {
                                 ],
                               ),
                             ),
+                            if (device.onForget != null)
+                              Positioned(
+                                top: 2,
+                                right: 2,
+                                child: IconButton.filledTonal(
+                                  tooltip: context.l10n.lanForget,
+                                  onPressed: device.onForget,
+                                  icon: const Icon(Icons.link_off_rounded, size: 18),
+                                ),
+                              ),
                             Positioned.fill(
                               child: IgnorePointer(
                                 child: DecoratedBox(
@@ -1037,89 +1277,117 @@ class _DeviceWallpaperCard extends StatelessWidget {
   }
 }
 
-class _DeviceCardSkeleton extends StatefulWidget {
-  const _DeviceCardSkeleton({required this.index, this.compact = false});
+class _DeviceListSkeleton extends StatefulWidget {
+  const _DeviceListSkeleton({required this.gridMode});
 
-  final int index;
-  final bool compact;
+  final bool gridMode;
 
   @override
-  State<_DeviceCardSkeleton> createState() => _DeviceCardSkeletonState();
+  State<_DeviceListSkeleton> createState() => _DeviceListSkeletonState();
 }
 
-class _DeviceCardSkeletonState extends State<_DeviceCardSkeleton>
+class _DeviceListSkeletonState extends State<_DeviceListSkeleton>
     with SingleTickerProviderStateMixin {
-  late final AnimationController _breath = AnimationController(
+  late final _pulse = AnimationController(
     vsync: this,
-    duration: const Duration(milliseconds: 1400),
-    value: 0.45 + widget.index * 0.16,
+    duration: const Duration(milliseconds: 850),
+    value: 0.5,
   );
+  late final _opacity = _pulse
+      .drive(CurveTween(curve: Curves.easeInOutSine))
+      .drive(Tween<double>(begin: 0.32, end: 1));
 
   @override
   void didChangeDependencies() {
     super.didChangeDependencies();
     if (OsmiumMotion.reduced(context)) {
-      _breath.value = 0.6;
-    } else if (!_breath.isAnimating) {
-      _breath.repeat(reverse: true, min: 0.35, max: 0.72);
+      _pulse.value = 0.5;
+    } else if (!_pulse.isAnimating) {
+      _pulse.repeat(reverse: true);
     }
   }
 
   @override
   void dispose() {
-    _breath.dispose();
+    _pulse.dispose();
     super.dispose();
   }
 
   @override
   Widget build(BuildContext context) {
+    final compact = widget.gridMode;
     final isDark = Theme.of(context).brightness == Brightness.dark;
-    final compact = widget.compact;
-    final tint = OsmiumColors.inputFill(isDark);
-    final strong = isDark
-        ? Colors.white.withValues(alpha: 0.10)
-        : Colors.black.withValues(alpha: 0.08);
-    return FadeTransition(
-      opacity: _breath,
-      child: MobileCard(
+    final ink = OsmiumColors.textPrimary(isDark);
+    final fill = ink.withValues(alpha: isDark ? 0.18 : 0.16);
+    final strong = ink.withValues(alpha: isDark ? 0.25 : 0.22);
+
+    Widget bar(double width, double height, Color color) => Container(
+      width: width,
+      height: height,
+      decoration: BoxDecoration(
+        color: color,
+        borderRadius: BorderRadius.circular(6),
+      ),
+    );
+
+    final card = LayoutBuilder(
+      builder: (context, constraints) => MobileCard(
         radius: compact ? 14 : 16,
         child: SizedBox(
-          height: compact ? 168 : 204,
-          child: Column(
-            children: [
-              Expanded(child: Container(color: tint)),
-              Container(
-                padding: compact
-                    ? const EdgeInsets.fromLTRB(12, 10, 12, 11)
-                    : const EdgeInsets.fromLTRB(16, 13, 16, 14),
-                color: OsmiumColors.cardBg(isDark),
-                child: Column(
-                  crossAxisAlignment: CrossAxisAlignment.start,
-                  children: [
-                    Container(
-                      width: compact ? 88 : 144,
-                      height: compact ? 14 : 16,
-                      decoration: BoxDecoration(
-                        color: strong,
-                        borderRadius: BorderRadius.circular(6),
-                      ),
-                    ),
-                    SizedBox(height: compact ? 6 : 8),
-                    Container(
-                      width: compact ? 68 : 108,
-                      height: compact ? 11 : 12,
-                      decoration: BoxDecoration(
-                        color: tint,
-                        borderRadius: BorderRadius.circular(5),
-                      ),
-                    ),
-                  ],
+          height: _deviceCardHeight(context, constraints.maxWidth, compact),
+          child: FadeTransition(
+            opacity: _opacity,
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.stretch,
+              children: [
+                Expanded(child: ColoredBox(color: fill)),
+                Padding(
+                  padding: compact
+                      ? const EdgeInsets.fromLTRB(12, 10, 12, 11)
+                      : const EdgeInsets.fromLTRB(16, 13, 16, 14),
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                      bar(compact ? 88 : 144, compact ? 14 : 16, strong),
+                      SizedBox(height: compact ? 6 : 8),
+                      bar(compact ? 68 : 108, compact ? 11 : 12, fill),
+                    ],
+                  ),
                 ),
-              ),
-            ],
+              ],
+            ),
           ),
         ),
       ),
+    );
+
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      children: [
+        Padding(
+          padding: const EdgeInsets.fromLTRB(2, 10, 2, 16),
+          child: Align(
+            alignment: Alignment.centerLeft,
+            child: FadeTransition(
+              opacity: _opacity,
+              child: bar(86, 14, strong),
+            ),
+          ),
+        ),
+        if (compact)
+          Row(
+            children: [
+              Expanded(child: card),
+              const SizedBox(width: 12),
+              Expanded(child: card),
+            ],
+          )
+        else ...[
+          card,
+          const SizedBox(height: 14),
+          card,
+        ],
+      ],
     );
   }
 }
@@ -1136,7 +1404,6 @@ class _UnloggedDevicesCard extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final isDark = Theme.of(context).brightness == Brightness.dark;
-    final isZh = Localizations.localeOf(context).languageCode == 'zh';
 
     return MobileCard(
       radius: 16,
@@ -1168,9 +1435,7 @@ class _UnloggedDevicesCard extends StatelessWidget {
           ),
           const SizedBox(height: 6),
           Text(
-            isZh
-                ? '登录 Osmium 账号即可同步您的电脑设备列表，随时一键进入桌面。'
-                : 'Sign in to Osmium to sync your devices and connect with one tap.',
+            context.l10n.signInToSyncDevices,
             textAlign: TextAlign.center,
             style: TextStyle(
               fontFamily: OsmiumTheme.fontFamily,

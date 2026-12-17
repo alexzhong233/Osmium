@@ -3,16 +3,18 @@ import 'package:macos_glass/macos_glass.dart';
 import 'package:macos_ui/macos_ui.dart';
 import 'package:osmium_message_center/osmium_message_center.dart';
 
+import '../../core/strings.dart';
 import '../theme/osmium_mac_theme.dart';
 import '../theme/osmium_typography.dart';
 import '../widgets/osmium_card.dart';
+import '../widgets/osmium_page.dart';
 import '../widgets/osmium_dialogs.dart';
 
 String messageCenterLabel(BuildContext context) =>
-    _localized(context, '消息中心', 'Message center');
+    context.l10n.messageCenter;
 
-String _localized(BuildContext context, String zh, String en) =>
-    Localizations.localeOf(context).languageCode == 'zh' ? zh : en;
+String layoutShareTitle(BuildContext context) =>
+    context.l10n.layoutShareMessageTitle;
 
 class MacMessageCenterPage extends StatelessWidget {
   const MacMessageCenterPage({
@@ -25,93 +27,158 @@ class MacMessageCenterPage extends StatelessWidget {
   final Future<bool> Function(String) openLink;
 
   String _loadFailed(BuildContext context) =>
-      _localized(context, '消息加载失败，请重试。', 'Could not load messages. Try again.');
+      context.l10n.messageCenterLoadFailed;
+
+  Future<void> _menu(
+    BuildContext context,
+    InboxMessage message,
+    Offset at,
+  ) async {
+    final label = context.l10n.messageCenterDelete;
+    final choice = await showGlassMenu<int>(
+      context,
+      anchor: Rect.fromLTWH(at.dx, at.dy, 0, 0),
+      minWidth: 144,
+      items: [GlassMenuItem(value: 1, label: label)],
+    );
+    if (!context.mounted || choice?.value != 1 || !center.owns(message)) return;
+    if (!center.signedIn) {
+      OsmiumToast.show(
+        context,
+        context.l10n.messageCenterDeleteSignIn,
+      );
+      return;
+    }
+    final confirmed = await showOsmiumConfirm(
+      context,
+      title: context.l10n.messageCenterDeleteTitle,
+      message: context.l10n.messageCenterDeleteBody,
+      confirmLabel: label,
+      cancelLabel: context.l10n.actionCancel,
+      destructive: true,
+    );
+    if (!confirmed || !context.mounted || !center.owns(message)) return;
+    try {
+      await center.delete(message);
+    } catch (_) {
+      if (context.mounted) {
+        OsmiumToast.show(
+          context,
+          context.l10n.messageCenterDeleteFailed,
+        );
+      }
+    }
+  }
 
   Future<void> _showPreview(BuildContext context, InboxMessage message) async {
     final document = center.open(message);
     await showCupertinoDialog<void>(
       context: context,
       barrierDismissible: true,
-      builder: (context) => Center(
-        child: ConstrainedBox(
-          constraints: BoxConstraints(
-            maxWidth: (MediaQuery.sizeOf(context).width - 48)
-                .clamp(240.0, 700.0)
-                .toDouble(),
-            maxHeight: (MediaQuery.sizeOf(context).height - 48)
-                .clamp(220.0, 650.0)
-                .toDouble(),
-          ),
-          child: CupertinoPopupSurface(
-            child: Padding(
-              padding: const EdgeInsets.all(22),
-              child: DefaultTextStyle(
-                style: MacosTheme.of(context).typography.body,
-                child: Column(
-                  crossAxisAlignment: CrossAxisAlignment.start,
-                  children: [
-                    Row(
-                      children: [
-                        Expanded(
-                          child: OsmiumText(
-                            message.title,
-                            style: MacosTheme.of(context).typography.title2,
-                          ),
-                        ),
-                        MacosIconButton(
-                          icon: const MacosIcon(CupertinoIcons.xmark),
-                          onPressed: () => Navigator.of(context).pop(),
-                        ),
-                      ],
-                    ),
-                    OsmiumText(
-                      _published(message.publishedAt),
-                      style: TextStyle(
-                        color: OsmiumMacTheme.secondaryText(context),
-                      ),
-                    ),
-                    const SizedBox(height: 15),
-                    Expanded(
-                      child: FutureBuilder<MessageDocument>(
-                        future: document,
-                        builder: (context, snapshot) {
-                          if (snapshot.hasError) {
-                            return OsmiumText(_loadFailed(context));
-                          }
-                          final blocks = snapshot.data?.blocks;
-                          if (blocks == null) {
-                            return const Center(
-                              child: CupertinoActivityIndicator(),
-                            );
-                          }
-                          return ListView.builder(
-                            itemCount: blocks.length,
-                            itemBuilder: (context, index) => MessageBlockView(
-                              key: ValueKey(index),
-                              block: blocks[index],
-                              linkColor: GlassTheme.of(context).accent,
-                              secondaryColor: OsmiumMacTheme.secondaryText(
-                                context,
-                              ),
-                              openLink: (uri) async {
-                                if (!await openLink(uri.toString()) &&
-                                    context.mounted) {
-                                  OsmiumToast.show(
-                                    context,
-                                    _localized(
-                                      context,
-                                      '无法打开链接',
-                                      'Could not open the link',
-                                    ),
-                                  );
-                                }
-                              },
+      builder: (context) => ListenableBuilder(
+        listenable: center,
+        builder: (context, child) => center.owns(message)
+            ? child!
+            : Center(
+                child: CupertinoButton(
+                  onPressed: () => Navigator.of(context).pop(),
+                  child: Text(_loadFailed(context)),
+                ),
+              ),
+        child: Center(
+          child: ConstrainedBox(
+            constraints: BoxConstraints(
+              maxWidth: (MediaQuery.sizeOf(context).width - 48)
+                  .clamp(240.0, 700.0)
+                  .toDouble(),
+              maxHeight: (MediaQuery.sizeOf(context).height - 48)
+                  .clamp(220.0, 650.0)
+                  .toDouble(),
+            ),
+            child: CupertinoPopupSurface(
+              child: Padding(
+                padding: const EdgeInsets.all(22),
+                child: DefaultTextStyle(
+                  style: MacosTheme.of(context).typography.body,
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                      Row(
+                        children: [
+                          Expanded(
+                            child: OsmiumText(
+                              message.title,
+                              style: MacosTheme.of(context).typography.title2,
                             ),
-                          );
-                        },
+                          ),
+                          MacosIconButton(
+                            icon: const MacosIcon(CupertinoIcons.xmark),
+                            onPressed: () => Navigator.of(context).pop(),
+                          ),
+                        ],
                       ),
-                    ),
-                  ],
+                      OsmiumText(
+                        _published(message.publishedAt),
+                        style: TextStyle(
+                          color: OsmiumMacTheme.secondaryText(context),
+                        ),
+                      ),
+                      const SizedBox(height: 15),
+                      Expanded(
+                        child: FutureBuilder<MessageDocument>(
+                          future: document,
+                          builder: (context, snapshot) {
+                            if (snapshot.hasError) {
+                              return OsmiumText(_loadFailed(context));
+                            }
+                            final blocks = snapshot.data?.blocks;
+                            if (blocks == null) {
+                              return const Center(
+                                child: CupertinoActivityIndicator(),
+                              );
+                            }
+                            if (snapshot.data?.sender case final sender?) {
+                              return SingleChildScrollView(
+                                child: LayoutShareView(
+                                  sender: sender,
+                                  senderLabel: context.l10n.layoutShareSender,
+                                  noEmailLabel: context.l10n.messageNoEmail,
+                                  description: context.l10n.sharedLayoutDescription(message.preview),
+                                  guide: snapshot.data!.accepted
+                                      ? context.l10n.youAcceptedThisLayout
+                                      : context.l10n.signInWithTheSameAccountOnMobile,
+                                  secondaryColor: OsmiumMacTheme.secondaryText(
+                                    context,
+                                  ),
+                                  fallbackIcon: CupertinoIcons.person,
+                                ),
+                              );
+                            }
+                            return ListView.builder(
+                              itemCount: blocks.length,
+                              itemBuilder: (context, index) => MessageBlockView(
+                                key: ValueKey(index),
+                                block: blocks[index],
+                                linkColor: GlassTheme.of(context).accent,
+                                secondaryColor: OsmiumMacTheme.secondaryText(
+                                  context,
+                                ),
+                                openLink: (uri) async {
+                                  if (!await openLink(uri.toString()) &&
+                                      context.mounted) {
+                                    OsmiumToast.show(
+                                      context,
+                                      context.l10n.couldNotOpenTheLink,
+                                    );
+                                  }
+                                },
+                              ),
+                            );
+                          },
+                        ),
+                      ),
+                    ],
+                  ),
                 ),
               ),
             ),
@@ -127,83 +194,80 @@ class MacMessageCenterPage extends StatelessWidget {
     builder: (context, _) {
       final messages = center.messages;
       final secondary = OsmiumMacTheme.secondaryText(context);
-      return ListView(
-        padding: const EdgeInsets.fromLTRB(26, 20, 26, 30),
-        children: [
-          Row(
-            children: [
-              Expanded(
-                child: OsmiumText(
-                  messageCenterLabel(context),
-                  style: MacosTheme.of(context).typography.largeTitle,
-                ),
-              ),
-              CupertinoButton(
-                onPressed: center.canMarkAllRead ? center.markAllRead : null,
-                child: OsmiumText(
-                  _localized(context, '一键已读', 'Mark all as read'),
-                ),
-              ),
-              MacosIconButton(
-                icon: const MacosIcon(CupertinoIcons.refresh),
-                onPressed: center.refresh,
-              ),
-            ],
+      return OsmiumPage(
+        title: messageCenterLabel(context),
+        actions: [
+          OsmiumButton(
+            secondary: true,
+            onPressed: center.canMarkAllRead ? center.markAllRead : null,
+            child: OsmiumText(context.l10n.messageCenterMarkAllRead),
           ),
-          const SizedBox(height: 20),
+          OsmiumButton(
+            secondary: true,
+            onPressed: center.loading ? null : center.refresh,
+            child: OsmiumText(context.l10n.refresh),
+          ),
+        ],
+        spacing: 4,
+        children: [
           if (center.loading) const CupertinoActivityIndicator(),
           if (!center.loading && messages.isEmpty)
             OsmiumText(
               center.failed
                   ? _loadFailed(context)
-                  : _localized(context, '暂无消息', 'No messages'),
+                  : context.l10n.messageCenterEmpty,
             ),
           for (final message in messages)
             Padding(
               padding: const EdgeInsets.only(bottom: 8),
-              child: CupertinoButton(
-                padding: EdgeInsets.zero,
-                onPressed: () => _showPreview(context, message),
-                child: OsmiumCard(
-                  padding: const EdgeInsets.fromLTRB(14, 10, 14, 10),
-                  child: Row(
-                    crossAxisAlignment: CrossAxisAlignment.start,
-                    children: [
-                      SizedBox(
-                        width: 14,
-                        child: center.isUnread(message)
-                            ? const Icon(
-                                CupertinoIcons.circle_fill,
-                                size: 8,
-                                color: CupertinoColors.systemRed,
-                              )
-                            : null,
-                      ),
-                      Expanded(
-                        child: Column(
-                          crossAxisAlignment: CrossAxisAlignment.start,
-                          children: [
-                            OsmiumText(
-                              message.title,
-                              style: MacosTheme.of(context).typography.body
-                                  .copyWith(fontWeight: FontWeight.w600),
-                            ),
-                            const SizedBox(height: 3),
-                            OsmiumText(
-                              message.preview,
-                              maxLines: 2,
-                              overflow: TextOverflow.ellipsis,
-                              style: TextStyle(color: secondary),
-                            ),
-                          ],
+              child: GestureDetector(
+                behavior: HitTestBehavior.opaque,
+                onSecondaryTapUp: (details) =>
+                    _menu(context, message, details.globalPosition),
+                child: CupertinoButton(
+                  padding: EdgeInsets.zero,
+                  onPressed: () => _showPreview(context, message),
+                  child: OsmiumCard(
+                    padding: const EdgeInsets.fromLTRB(14, 10, 14, 10),
+                    child: Row(
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      children: [
+                        SizedBox(
+                          width: 14,
+                          child: center.isUnread(message)
+                              ? const Icon(
+                                  CupertinoIcons.circle_fill,
+                                  size: 8,
+                                  color: CupertinoColors.systemRed,
+                                )
+                              : null,
                         ),
-                      ),
-                      const SizedBox(width: 12),
-                      OsmiumText(
-                        _published(message.publishedAt),
-                        style: TextStyle(color: secondary),
-                      ),
-                    ],
+                        Expanded(
+                          child: Column(
+                            crossAxisAlignment: CrossAxisAlignment.start,
+                            children: [
+                              OsmiumText(
+                                message.title,
+                                style: MacosTheme.of(context).typography.body
+                                    .copyWith(fontWeight: FontWeight.w600),
+                              ),
+                              const SizedBox(height: 3),
+                              OsmiumText(
+                                message.preview,
+                                maxLines: 2,
+                                overflow: TextOverflow.ellipsis,
+                                style: TextStyle(color: secondary),
+                              ),
+                            ],
+                          ),
+                        ),
+                        const SizedBox(width: 12),
+                        OsmiumText(
+                          _published(message.publishedAt),
+                          style: TextStyle(color: secondary),
+                        ),
+                      ],
+                    ),
                   ),
                 ),
               ),
@@ -221,7 +285,7 @@ class MacMessageCenterPage extends StatelessWidget {
                         }
                       }
                     },
-              child: Text(_localized(context, '加载更多', 'Load more')),
+              child: Text(context.l10n.messageCenterMore),
             ),
         ],
       );

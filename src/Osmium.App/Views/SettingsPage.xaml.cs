@@ -108,6 +108,10 @@ public sealed partial class SettingsPage : Page
         App.Engine.AccountService.SameAccountDevicesChanged += OnSameAccountDevicesChanged;
         SystemServiceHelper.StatusChanged -= OnSystemServiceStatusChanged;
         SystemServiceHelper.StatusChanged += OnSystemServiceStatusChanged;
+        InputDriverSetup.StateChanged -= RefreshInputDriverSettings;
+        InputDriverSetup.StateChanged += RefreshInputDriverSettings;
+        App.Engine.SettingsService.OsdPositionLockChanged -= RefreshOsdPositionLock;
+        App.Engine.SettingsService.OsdPositionLockChanged += RefreshOsdPositionLock;
 
         _loading = true;
         ApplyLocalization();
@@ -136,6 +140,8 @@ public sealed partial class SettingsPage : Page
 
     private void SettingsPage_Unloaded(object sender, RoutedEventArgs e)
     {
+        App.Engine.SettingsService.OsdPositionLockChanged -= RefreshOsdPositionLock;
+        InputDriverSetup.StateChanged -= RefreshInputDriverSettings;
         if (App.MainWindowInstance is { } window)
             window.BackgroundChanged -= RefreshBackgroundSettings;
         App.Engine.AccountService.SessionChanged -= OnAccountSessionChanged;
@@ -204,7 +210,7 @@ public sealed partial class SettingsPage : Page
         HostLockWindowDuringRemoteSwitch.IsEnabled = !locked;
         HostLockScreenAfterSessionSwitch.IsEnabled = !locked;
         InstallSystemServiceBtn.IsEnabled = !locked;
-        InstallDriversBtn.IsEnabled = !locked;
+        InstallDriversBtn.IsEnabled = CanManageInputDrivers;
         InstallVddDriverBtn.IsEnabled = !locked && WindowsCompatibility.SupportsVirtualDisplay;
         if (locked)
         {
@@ -532,6 +538,7 @@ public sealed partial class SettingsPage : Page
         BypassProxySwitch.IsOn = s.BypassLocalProxy;
         SelectByTag(ConnectionModeCombo, ((int)s.ConnectionMode).ToString());
         AutomaticRelayFallbackSwitch.IsOn = s.AutomaticRelayFallback;
+        IPv6DirectSwitch.IsOn = s.EnableIPv6Direct;
         ConservativeNatPunchSwitch.IsOn = s.ConservativeNatPunch;
         EnableEncryptionSwitch.IsOn = s.EnableEncryption;
 
@@ -562,6 +569,7 @@ public sealed partial class SettingsPage : Page
         EnableHdrSwitch.IsOn = s.EnableHdr;
         EnableYuv444Switch.IsOn = s.EnableYuv444;
         PerfOverlaySwitch.IsOn = s.ShowPerformanceOverlay;
+        RefreshOsdPositionLock();
         ConnWarningsSwitch.IsOn = s.ShowConnectionWarnings;
         ConfWarningsSwitch.IsOn = s.ShowConfigurationWarnings;
 
@@ -734,6 +742,7 @@ public sealed partial class SettingsPage : Page
         RowHostAllowVirtualKeyboard.Title = LocalizationService.GetString("Host_RowAllowVirtualKeyboard");
         RowHostAllowVirtualKeyboard.Description = LocalizationService.GetString("Host_RowAllowVirtualKeyboardDesc");
         RowHostHidMaestro.Title = LocalizationService.GetString("Host_HidMaestro");
+        UninstallHidMaestroBtn.Content = LocalizationService.GetString("Host_DriversUninstallBtn");
         RefreshHidMaestroSetting();
         RowHostRequireDriverConfirm.Title = LocalizationService.GetString("Host_RowRequireDriverConfirm");
         RowHostRequireDriverConfirm.Description = LocalizationService.GetString("Host_RowRequireDriverConfirmDesc");
@@ -830,6 +839,8 @@ public sealed partial class SettingsPage : Page
         RowHdr.Description = LocalizationService.GetString("Set_HdrDesc");
         RowYuv444.Title = LocalizationService.GetString("Set_Yuv444");
         RowPerfOverlay.Title = LocalizationService.GetString("Set_PerfOverlay");
+        RowOsdPositionLock.Title = LocalizationService.GetString("Session_OsdPositionLock");
+        RowOsdPositionLock.Description = LocalizationService.GetString("Set_OsdPositionLockDesc");
         RowConnWarn.Title = LocalizationService.GetString("Set_ConnWarn");
         RowConfWarn.Title = LocalizationService.GetString("Set_ConfWarn");
 
@@ -875,6 +886,8 @@ public sealed partial class SettingsPage : Page
         LocalizationService.SetComboItems(ConnectionModeCombo,
             ("Set_ConnModeAuto", "0"), ("Set_ConnModePunch", "1"), ("Set_ConnModeDirect", "2"),
             ("Set_ConnModeRelay", "3"));
+        RowIPv6Direct.Title = LocalizationService.GetString("Set_IPv6Direct");
+        RowIPv6Direct.Description = LocalizationService.GetString("Set_IPv6DirectDesc");
         RowConservativeNatPunch.Title = LocalizationService.GetString("Set_ConservativeNatPunch");
         RowConservativeNatPunch.Description = LocalizationService.GetString("Set_ConservativeNatPunchDesc");
         RowUdpPort.Title = LocalizationService.GetString("Set_UdpPort");
@@ -1122,9 +1135,11 @@ public sealed partial class SettingsPage : Page
             (7680, 4320, "8K - 7680×4320")
         };
 
+        var nativeSizes = new HashSet<(int Width, int Height)>();
         foreach (var d in App.Engine.Displays)
         {
-            if (d.Width > 0 && d.Height > 0 && !entries.Any(x => x.w == d.Width && x.h == d.Height))
+            if (d.Width <= 0 || d.Height <= 0 || !nativeSizes.Add((d.Width, d.Height))) continue;
+            if (!entries.Any(x => x.w == d.Width && x.h == d.Height))
             {
                 entries.Add((d.Width, d.Height,
                     LocalizationService.Format("Set_ResNativeLabel", d.Index + 1, d.Width, d.Height)));
@@ -1138,7 +1153,11 @@ public sealed partial class SettingsPage : Page
         for (int i = 0; i < entries.Count; i++)
         {
             var e = entries[i];
-            ClientResCombo.Items.Add(new ComboBoxItem { Content = e.label, Tag = $"{e.w}x{e.h}" });
+            ClientResCombo.Items.Add(new ComboBoxItem
+            {
+                Content = NativeOptionLabel(e.label, nativeSizes.Contains((e.w, e.h))),
+                Tag = $"{e.w}x{e.h}"
+            });
             if (e.w == currentW && e.h == currentH)
                 matchedIdx = i;
         }
@@ -1155,6 +1174,9 @@ public sealed partial class SettingsPage : Page
 
         ClientResCombo.SelectedIndex = matchedIdx;
     }
+
+    private static string NativeOptionLabel(string label, bool isNative) =>
+        isNative ? LocalizationService.Format("Set_NativeOptionFmt", label) : label;
 
     private void PopulateFpsCombo(int currentFps)
     {
@@ -1177,7 +1199,7 @@ public sealed partial class SettingsPage : Page
             bool isNative = App.Engine.Displays.Any(d => d.RefreshRate == r);
             ClientFpsCombo.Items.Add(new ComboBoxItem
             {
-                Content = isNative ? LocalizationService.Format("Set_FpsNativeLabel", r) : LocalizationService.Format("Settings_FrameRateFmt", r),
+                Content = NativeOptionLabel(LocalizationService.Format("Settings_FrameRateFmt", r), isNative),
                 Tag = r.ToString()
             });
         }

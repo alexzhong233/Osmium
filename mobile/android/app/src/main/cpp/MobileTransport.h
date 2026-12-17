@@ -48,11 +48,14 @@ namespace osmium::mobile
     class MobileTransport
     {
     public:
-        MobileTransport();
+        explicit MobileTransport(bool enableIPv6Direct = false);
         ~MobileTransport();
 
         MobileTransport(const MobileTransport&) = delete;
         MobileTransport& operator=(const MobileTransport&) = delete;
+
+        bool InitializeLan(uint32_t localAddress, uint16_t& port);
+        bool ConnectLanPeer(uint32_t peerAddress, uint16_t port, const uint8_t key[32]);
 
         bool InitializeAndProbeStun(
             const char* stunHost,
@@ -89,7 +92,7 @@ namespace osmium::mobile
         {
             m_VideoReassemblyStalled.store(stalled, std::memory_order_relaxed);
         }
-#if defined(__ANDROID__) || defined(OSMIUM_IOS_CLIENT)
+#if defined(__ANDROID__) || defined(OSMIUM_IOS_CLIENT) || defined(OSMIUM_OHOS_CLIENT)
         bool IsVideoReassemblyStalled() const
         {
             const auto changedAt = m_DirectPathChangedAt.load(std::memory_order_acquire);
@@ -105,7 +108,7 @@ namespace osmium::mobile
         bool ManagesDirectRecovery() const { return m_Ipv4StandbyActive.load(std::memory_order_acquire); }
 #endif
         uint8_t GetPeerCaps() const { return m_PeerCaps.load(std::memory_order_acquire); }
-        int32_t SetRelayPreference(bool enabled, bool automaticFallback = false);
+        int32_t SetRelayPreference(bool enabled, bool automaticFallback = false, bool resumeDirect = false);
         void ConfigureP2pUpgrade(
             bool enabled,
             const char* stunHost,
@@ -115,7 +118,8 @@ namespace osmium::mobile
 
         bool SendEncrypted(proto::AppPacketType type, const void* appPayload, size_t len);
         // KCP messages have no individual wire sequence and report zero.
-        int ReceiveEncrypted(std::vector<uint8_t>& outPlain, int timeoutMs, uint64_t* wireSequence = nullptr);
+        int ReceiveEncrypted(std::vector<uint8_t>& outPlain, int timeoutMs, uint64_t* wireSequence = nullptr,
+                             MobileTransport* handoff = nullptr);
 
         int32_t AuthenticateClient(
             const uint8_t authTag[32],
@@ -166,7 +170,6 @@ namespace osmium::mobile
         {
             return m_LocalRole == proto::PeerRole::Host ? proto::PeerRole::Client : proto::PeerRole::Host;
         }
-        bool ResolveIPv4(const char* host, uint16_t port, sockaddr_in& outAddr);
         void CloseExtraSockets(int keep = -1);
         void CloseExtraV6Sockets(int keep = -1);
         bool RawSendTo(int sock, const sockaddr_storage& target, socklen_t addrLen, const void* data, size_t len);
@@ -197,6 +200,10 @@ namespace osmium::mobile
             const std::string& candidatesJson, bool standby = false, uint8_t flags = 0);
         bool VerifyProbeDirectEncrypted(MobileTransport& probe, bool separateKey);
         bool UsesPersistentRoutes() const;
+        bool CanStartProbe(bool fromRelay) const
+        {
+            return m_StandbyPolicy.CanProbe(fromRelay, m_EncryptionEnabled.load(std::memory_order_acquire), GetPeerCaps());
+        }
         bool IsLanPath() const;
         bool WaitForAlternateDirect(MobileTransport& probe, int32_t fromRoute);
         bool ConfirmProbeOnRelay(uint16_t round, const uint8_t token[16]);
@@ -216,6 +223,8 @@ namespace osmium::mobile
         bool IsOnLinkIPv6Peer(const sockaddr_storage& addr) const;
 
         int m_Sock4 = -1;
+        const bool m_EnableIPv6Direct;
+        bool m_LanOnly = false;
         int m_Sock6 = -1;
         std::atomic<int> m_ActiveSock{-1};
         std::atomic<bool> m_UdpConnected{false};
@@ -266,7 +275,7 @@ namespace osmium::mobile
         std::atomic<bool> m_ProbeCancelled{false};
         std::atomic<bool> m_AutomaticRelayFallback{true};
         std::atomic<bool> m_VideoReassemblyStalled{false};
-#if defined(__ANDROID__) || defined(OSMIUM_IOS_CLIENT)
+#if defined(__ANDROID__) || defined(OSMIUM_IOS_CLIENT) || defined(OSMIUM_OHOS_CLIENT)
         std::atomic<bool> m_ReceivingVideo{false};
         std::atomic<bool> m_Ipv4StandbyEnabled{false};
         std::atomic<bool> m_Ipv4StandbyActive{false};
@@ -327,11 +336,15 @@ namespace osmium::mobile
 
         std::mutex m_UpgradeMutex;
         std::condition_variable m_UpgradeCv;
+        relaypath::StandbyPolicy m_StandbyPolicy;
         bool m_UpgradeEnabled = false;
         bool m_RelayPreferred = false;
         bool m_AutomaticRelayRequested = false;
         bool m_UpgradeStop = false;
         bool m_UpgradeDeclined = false;
+        bool m_ResumeDirectRequested = false;
+        bool m_ResumeProbeNow = false;
+        std::atomic<bool> m_UpgradeLoopRunning{false};
         relaypath::RelayCycleBudget m_RelayCycles;
         uint16_t m_LastHostProbeRound = 0;
         bool m_HostUpgradeRunning = false;

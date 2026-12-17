@@ -249,6 +249,7 @@ public static class Program
     {
         exitCode = 0;
         if (args == null || args.Length == 0) return false;
+        if (args.Length == 1 && InputDriverSetup.TryRunCommand(args[0], out exitCode)) return true;
 
         for (int i = 0; i < args.Length; i++)
         {
@@ -393,6 +394,8 @@ public static class Program
             };
             engine.Coordinator.HostSessionEnded += _ =>
                 ServiceAutoStartHelper.SetNativeEventState(streamingEvt, false);
+            engine.Coordinator.HostCleanupDeferred += () =>
+                HostConnectionNotification.ShowFromService(engine, info: null);
 
             LocalizationService.Initialize(engine.SettingsService.Settings.Language);
             if (!engine.Initialize(LocalizationService.GetString("Set_KeepAwake")))

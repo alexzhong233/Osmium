@@ -44,6 +44,7 @@ class _TouchLayoutExchangePageState extends State<TouchLayoutExchangePage> {
   final _cloud = <TouchLayoutPreset>[];
   final _cloudMembership = <String, TouchLayoutPreset?>{};
   final _items = <LayoutExchangeItem>[];
+  Timer? _reviewTimer;
   final _history = <String?>[];
   LayoutGameChoice? _game;
   bool _favoritesOnly = false;
@@ -65,6 +66,7 @@ class _TouchLayoutExchangePageState extends State<TouchLayoutExchangePage> {
 
   @override
   void dispose() {
+    _reviewTimer?.cancel();
     _searchInput.dispose();
     super.dispose();
   }
@@ -92,7 +94,23 @@ class _TouchLayoutExchangePageState extends State<TouchLayoutExchangePage> {
     _next = next;
   }
 
-  Future<void> _load({int direction = 0}) async {
+  void _watchIcons(int generation) {
+    if (_view != LayoutExchangeView.mine ||
+        !_items.any((item) => item.status == 'pending')) {
+      return;
+    }
+    _reviewTimer = Timer(const Duration(seconds: 12), () {
+      if (!mounted || generation != _generation) return;
+      if (_action || ModalRoute.of(context)?.isCurrent != true) {
+        _watchIcons(generation);
+        return;
+      }
+      unawaited(_load(silent: true));
+    });
+  }
+
+  Future<void> _load({int direction = 0, bool silent = false}) async {
+    _reviewTimer?.cancel();
     final generation = ++_generation;
     final view = _view;
     final cursor = direction > 0
@@ -100,10 +118,12 @@ class _TouchLayoutExchangePageState extends State<TouchLayoutExchangePage> {
         : direction < 0
         ? _history.last
         : _cursor;
-    setState(() {
-      _loading = true;
-      _notice = null;
-    });
+    if (!silent) {
+      setState(() {
+        _loading = true;
+        _notice = null;
+      });
+    }
     final scope = widget.scope;
     if (view == null) {
       final local = cursor == null
@@ -193,6 +213,7 @@ class _TouchLayoutExchangePageState extends State<TouchLayoutExchangePage> {
         );
       _rememberPage(direction, cursor, data.next);
     });
+    if (response.data != null) _watchIcons(generation);
   }
 
   void _searchMarket() {
@@ -367,7 +388,6 @@ class _TouchLayoutExchangePageState extends State<TouchLayoutExchangePage> {
       MaterialPageRoute(
         builder: (_) => TouchLayoutWorkspacePage(
           initial: draft,
-          lockLandscape: preset == null || copy,
           onSave: (updated) async {
             if (utf8.encode(jsonEncode(updated.toJson())).length > TouchLayoutPreset.maxBytes) {
               return l10n.touchLayoutTooLarge;
@@ -484,6 +504,7 @@ class _TouchLayoutExchangePageState extends State<TouchLayoutExchangePage> {
     if (!result.ok || saved == null) {
       if (result.code == OsmiumErrorCode.concurrentOperation && mounted) await _load();
       return switch (result.code) {
+        OsmiumErrorCode.layoutButtonTextRejected => l10n.touchButtonTextRejected,
         OsmiumErrorCode.concurrentOperation => l10n.touchLayoutsConflict,
         OsmiumErrorCode.touchLayoutLimitExceeded => l10n.touchLayoutLimit(
           _cloudQuota?.$2 ?? TouchLayoutPreset.maxAccountSaved,
@@ -972,9 +993,7 @@ class _TouchLayoutExchangePageState extends State<TouchLayoutExchangePage> {
                                   : Icons.keyboard_outlined,
                               title: _items[i].name,
                               subtitle: view == LayoutExchangeView.mine
-                                  ? (_items[i].status == 'published'
-                                        ? l10n.layoutExchangePublished
-                                        : l10n.layoutExchangeRejected)
+                                  ? layoutPublicationStatus(l10n, _items[i].status)
                                   : view == LayoutExchangeView.market
                                   ? [
                                       _items[i].publisher?.username ??

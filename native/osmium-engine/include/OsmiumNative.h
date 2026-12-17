@@ -283,7 +283,10 @@ OSMIUM_API int32_t Osmium_ProbeCapabilities(OsmiumCapabilities* outCaps);
 OSMIUM_API int32_t Osmium_EnumDisplays(OsmiumDisplayInfo* outDisplays, int32_t maxCount);
 OSMIUM_API int32_t Osmium_EnumMicDevices(OsmiumAudioDeviceInfo* outDevices, int32_t maxCount);
 OSMIUM_API int32_t Osmium_EnumGpus(OsmiumGpuInfo* outGpus, int32_t maxCount);
+OSMIUM_API void* Osmium_AcquireVideoWarmup(const char* preferredGpuId);
 OSMIUM_API int32_t Osmium_GetDriverStatus(int32_t* outHasUsbIp, int32_t* outIsElevated, int32_t* outIsSystem);
+OSMIUM_API int32_t Osmium_InstallUsbIpDriver(void);
+OSMIUM_API int32_t Osmium_UninstallUsbIpDriver(void);
 OSMIUM_API int32_t Osmium_InstallVirtualDrivers(void);
 OSMIUM_API int32_t Osmium_UninstallVirtualDrivers(void);
 OSMIUM_API int32_t Osmium_GetVirtualDisplayDriverStatus(int32_t* outInstalled, int32_t* outReady, int32_t* outActiveCount);
@@ -315,6 +318,10 @@ OSMIUM_API int32_t Osmium_GetConnectedGamepads(OsmiumGamepadInfo* outGamepads, i
 OSMIUM_API int32_t Osmium_PollGamepadState(int32_t joystickIndex, OsmiumGamepadLiveState* outState);
 OSMIUM_API int32_t Osmium_AddGamepadMapping(const char* mappingString);
 
+
+OSMIUM_API int32_t Osmium_CreateSessionTransport(
+    const char* stunHost, uint16_t stunPort, int32_t interfaceOnly, int32_t enableIPv6Direct,
+    void** outTransport, char* outLocalCandidatesJson, int32_t jsonBufLen);
 
 OSMIUM_API int32_t Osmium_CreateTransport(
     const char* stunHost,
@@ -470,6 +477,8 @@ OSMIUM_API void Osmium_ClientSetDesktopPairViews(void* clientHandle, int32_t ena
 OSMIUM_API int32_t Osmium_ClientIsDesktopPairDisplayed(void* clientHandle);
 OSMIUM_API void Osmium_ClientSetSessionVirtualDisplay(
     void* clientHandle, uint32_t requestId, int32_t width, int32_t height, int32_t refreshRate);
+OSMIUM_API int32_t Osmium_ClientSetSuperScreen(
+    void* clientHandle, uint32_t requestId, int32_t width, int32_t height, int32_t refreshRate);
 OSMIUM_API void Osmium_HostSetSessionVirtualDisplayPermission(void* hostHandle, int32_t allowed);
 OSMIUM_API void Osmium_ClientSetHostDisplaySetting(void* clientHandle, uint32_t displayToken,
                                                   int32_t displayIndex, int32_t setting, int32_t value);
@@ -516,6 +525,8 @@ OSMIUM_API void Osmium_ClientSetVsync(void* clientHandle, int32_t enableVsync);
 OSMIUM_API void Osmium_ClientSetOutputVolume(void* clientHandle, float volume);
 
 OSMIUM_API void Osmium_ClientSetMute(void* clientHandle, int32_t muted);
+OSMIUM_API void Osmium_ClientMarkInterrupted(void* clientHandle);
+OSMIUM_API int32_t Osmium_ClientPollRecovery(void* clientHandle, int32_t visible);
 OSMIUM_API int32_t Osmium_ClientSendAuxData(void* clientHandle, const uint8_t* data, int32_t length);
 
 OSMIUM_API int32_t Osmium_RunClientSession(

@@ -6,12 +6,16 @@ import 'dart:isolate';
 import 'dart:math';
 
 import 'package:flutter/foundation.dart';
+import 'package:osmium_network/lan_channel.dart';
+import 'package:osmium_network/lan_network.dart';
 
+import '../../core/strings.dart';
 import '../../core/constants/osmium_constants.dart';
 import '../../core/models/device_identity.dart';
 import '../../core/models/osmium_settings.dart';
 import '../engine/osmium_engine.dart';
 import '../engine/platform_bridge.dart';
+import '../network/lan_media.dart';
 import '../signaling/signaling_client.dart';
 import 'aux_channel.dart';
 import 'host_file_workspace.dart';
@@ -106,8 +110,12 @@ class HostSessionController extends ChangeNotifier {
     Future<void> Function(int address)? stopHost,
   }) : _standaloneFileRoots = standaloneFileRoots ??
            (() => _settings().standaloneFileTransferRoots),
-       _createTransportFn = createTransport ?? _createTransport,
-       _createLocalTransportFn = createLocalTransport ?? _createLocalTransport,
+       _createTransportFn = createTransport == null
+           ? _createTransport
+           : ((stun, port, _) => createTransport(stun, port)),
+       _createLocalTransportFn = createLocalTransport == null
+           ? ((ipv6) => _createTransport(null, 0, ipv6, interfaceOnly: true))
+           : ((_) => createLocalTransport()),
        _punchFn = punchPeer ?? _punch,
        _createVirtualDisplayFn = createVirtualDisplay,
        _destroyVirtualDisplayFn = destroyVirtualDisplay,
@@ -130,11 +138,13 @@ class HostSessionController extends ChangeNotifier {
       final attempt = file?.request.sessionId == sid
           ? file
           : owner?.request.sessionId == sid ? owner : _replacement;
-      if (attempt == null || attempt.request.sessionId != sid) return;
+      if (attempt == null || attempt.lan != null || attempt.request.sessionId != sid) return;
       if (event.$2 == SignalingClient.peerOfflineReason &&
           _isDirectRoute(attempt.transport)) {
         return;
       }
+      attempt.interrupted = event.$2 == 'NETWORK_PATH_LOST' || event.$2 == 'LAN_PATH_LOST' ||
+          event.$2 == SignalingClient.peerOfflineReason;
       _cancelAttempt(attempt, notifyPeer: false);
     });
   }
@@ -149,9 +159,9 @@ class HostSessionController extends ChangeNotifier {
   final PlatformBridge _platform;
   final OsmiumSettings Function() _settings;
   final List<String> Function() _standaloneFileRoots;
-  final Future<(int, String)?> Function(String? stun, int port)
+  final Future<(int, String)?> Function(String? stun, int port, bool enableIpv6Direct)
   _createTransportFn;
-  final Future<(int, String)?> Function() _createLocalTransportFn;
+  final Future<(int, String)?> Function(bool enableIpv6Direct) _createLocalTransportFn;
   final Future<bool> Function(int address, Uint8List token, String candidates)
   _punchFn;
   final Future<VirtualDisplayCreateResult?> Function({
@@ -251,34 +261,38 @@ class HostSessionController extends ChangeNotifier {
     if (!_settings().allowRemoteControl) return null;
     if (_usesSystemSettings) {
       if (_macInputMissing && _settings().hostAllowInputControl) {
-        return '授权键鼠控制';
+        return appStrings.allowKeyboardAndMouseControl;
       }
       return switch (_remainingMacPermissions) {
         0 => null,
-        2 => '授权远程连接（还需 2 项权限）',
-        1 => '授权远程连接（还需 1 项权限）',
-        _ => '授权远程连接',
+        2 => appStrings.authorizeRemoteAccess2PermissionsNeeded,
+        1 => appStrings.authorizeRemoteAccess1PermissionNeeded,
+        _ => appStrings.authorizeRemoteAccess,
       };
     }
     if (!_usesWaylandPortal) {
       return _usesLinuxAuthorization && !_enabled && _error != null
-          ? '重新检查远程连接'
+          ? appStrings.checkRemoteAccessAgain
           : null;
     }
-    if (_requestingPortal) return '正在等待系统授权…';
+    if (_requestingPortal) return appStrings.waitingForSystemPermission;
     final permissions = _portalPermissions;
-    if (permissions == null) return _enabled ? null : '授权远程连接';
+    if (permissions == null) return _enabled ? null : appStrings.authorizeRemoteAccess;
     final missing = [
-      if (!permissions.screen) '屏幕共享',
-      if (_settings().hostAllowInputControl && !permissions.input) '键鼠控制',
+      if (!permissions.screen) appStrings.screenSharing,
+      if (_settings().hostAllowInputControl && !permissions.input) appStrings.keyboardAndMouse,
     ];
-    if (missing.isEmpty) return _enabled ? null : '授权远程连接';
-    return '授权远程连接（还需 ${missing.length} 项权限 · ${missing.join('、')}）';
+    if (missing.isEmpty) return _enabled ? null : appStrings.authorizeRemoteAccess;
+    return appStrings.remotePermissionsRequired(
+      missing.length,
+      missing.join(appStrings.listSeparator),
+    );
   }
   String get code => _enabled ? _code : '';
   String? get error => _error;
   String? get controllerName => _attempt?.request.clientName;
   IncomingConnectEvent? get controllerRequest => _attempt?.request;
+  Future<void>? get lanSessionClosed => _attempt?.lan == null ? null : _attempt?.cancelled.future;
 
   /// Keychain-backed fixed code; used only with
   /// [OsmiumSettings.useFixedAccessCode].
@@ -298,6 +312,8 @@ class HostSessionController extends ChangeNotifier {
       streaming && _attempt?.aux?.canSendClipboard == true;
   SessionClipboard? get clipboard => streaming ? _attempt?.clipboard : null;
   bool Function()? shouldWatchClipboard;
+  void Function(IncomingConnectEvent request)? onDesktopStarted;
+  void Function(String sessionId, bool interrupted)? onDesktopEnded;
 
   bool get clipboardSharingPaused => !_settings().hostAllowClipboard;
   bool get canSendFile => streaming && _attempt?.aux?.canSendFile == true;
@@ -358,33 +374,33 @@ class HostSessionController extends ChangeNotifier {
   }) async {
     final normTarget = DeviceIdentity.normalizeDeviceId(targetDeviceId);
     if (normTarget.isEmpty) {
-      return (ok: false, code: 'INVALID_DEVICE_ID', message: '目标设备识别码无效');
+      return (ok: false, code: 'INVALID_DEVICE_ID', message: appStrings.invalidDeviceId);
     }
     if (!isLoggedIn || !_signaling.isAccountAuthenticated) {
       return (
         ok: false,
         code: 'ACCOUNT_AUTH_REQUIRED',
-        message: '需要登录同一账号后才能使用无线扩展显示器',
+        message: appStrings.signInToTheSameAccountToUse,
       );
     }
     if (!peerOnline) {
-      return (ok: false, code: 'DEVICE_OFFLINE', message: '目标设备当前不在线');
+      return (ok: false, code: 'DEVICE_OFFLINE', message: appStrings.theTargetDeviceIsCurrentlyOffline);
     }
     if (!peerSupported) {
       return (
         ok: false,
         code: 'UNSUPPORTED_TARGET_PLATFORM',
-        message: '仅支持将同账号下的手机、平板或 macOS 设备作为无线扩展显示器',
+        message: appStrings.wirelessDisplayEligibility,
       );
     }
     if (isDeviceExtendedDisplayActive(normTarget)) {
-      return (ok: true, code: 'ALREADY_CONNECTED', message: '该设备已作为扩展屏连接');
+      return (ok: true, code: 'ALREADY_CONNECTED', message: appStrings.displayAlreadyConnected);
     }
     if (_extendedDisplays.length >= maxConcurrentExtendedDisplays) {
       return (
         ok: false,
         code: 'LIMIT_REACHED',
-        message: '已达到最多 $maxConcurrentExtendedDisplays 块无线扩展屏的上限',
+        message: appStrings.wirelessDisplayLimit(maxConcurrentExtendedDisplays),
       );
     }
     final perms = await _queryHostPermissions();
@@ -393,8 +409,8 @@ class HostSessionController extends ChangeNotifier {
         ok: false,
         code: 'DRIVER_UNAVAILABLE',
         message: !_engine.isVirtualDisplaySupported
-            ? '当前 macOS 版本不支持虚拟扩展显示器（需要 macOS 12.3 及以上）'
-            : '请先在系统设置中授予 Osmium 屏幕录制权限',
+            ? appStrings.virtualDisplaysRequireMacos123OrLater
+            : appStrings.screenRecordingPermissionHint,
       );
     }
 
@@ -417,7 +433,7 @@ class HostSessionController extends ChangeNotifier {
         hostDeviceName: localDeviceName,
       );
       if (!sent) {
-        return (ok: false, code: 'SIGNALING_OFFLINE', message: '信令连接不可用，请重试');
+        return (ok: false, code: 'SIGNALING_OFFLINE', message: appStrings.signalingUnavailableTryAgain);
       }
       final reply = await replyComp.future.timeout(
         const Duration(seconds: 45),
@@ -434,11 +450,11 @@ class HostSessionController extends ChangeNotifier {
             ? reply.reason
             : (reply.code.isNotEmpty ? reply.code : 'DECLINED');
         final msg = switch (code.toUpperCase()) {
-          'TIMEOUT' => '等待目标设备确认超时',
-          'USER_DECLINED' || 'DECLINED' => '对方已拒绝作为扩展屏连接',
-          'BUSY' => '目标设备当前正忙，无法作为扩展屏',
-          'DEVICE_OFFLINE' => '目标设备当前不在线',
-          _ => '邀请失败：$code',
+          'TIMEOUT' => appStrings.deviceConfirmationTimedOut,
+          'USER_DECLINED' || 'DECLINED' => appStrings.displayInvitationDeclined,
+          'BUSY' => appStrings.displayDeviceBusy,
+          'DEVICE_OFFLINE' => appStrings.theTargetDeviceIsCurrentlyOffline,
+          _ => appStrings.displayInviteFailed(code),
         };
         return (ok: false, code: code, message: msg);
       }
@@ -678,24 +694,24 @@ class HostSessionController extends ChangeNotifier {
       _updateEnabled(false);
       _macInputMissing = false;
       _remainingMacPermissions = null;
-      _error = '暂时无法读取受控权限，请重试。';
+      _error = appStrings.couldNotReadHostPermissionsTryAgain;
       _changed();
       return;
     }
     _error = switch (permission) {
       'ready' when _engine.isAvailable => null,
       'input' when _usesSystemSettings && _engine.isAvailable => null,
-      'screen' => '请在系统设置中允许 Osmium 屏幕录制。',
-      'input' => '请在系统设置中允许 Osmium 使用辅助功能。',
-      'wayland_cancelled' => '已取消共享授权。点击「授权远程连接」可以重新申请。',
-      'wayland_screen' => '请在系统弹窗中选择要共享的屏幕。',
-      'wayland_input' => '请在系统弹窗中同时允许键盘和鼠标控制。',
-      'wayland_error' => '无法开启 Wayland 屏幕共享。请检查当前桌面的远程控制门户，再重试。',
+      'screen' => appStrings.screenRecordingSettingsHint,
+      'input' => appStrings.accessibilityPermissionHint,
+      'wayland_cancelled' => appStrings.screenSharingCancelled,
+      'wayland_screen' => appStrings.systemScreenPickerHint,
+      'wayland_input' => appStrings.keyboardMousePermissionHint,
+      'wayland_error' => appStrings.waylandPortalHint,
       'unsupported' =>
         _usesSystemSettings
-            ? '受控需要 macOS 12.3 或更新版本。'
-            : '当前桌面缺少远程控制支持。请使用 X11 或支持远程控制门户的 Wayland 桌面。',
-      _ => '受控引擎不可用。',
+            ? appStrings.hostingRequiresMacos123OrLater
+            : appStrings.linuxDisplayRequirements,
+      _ => appStrings.hostEngineUnavailable,
     };
     if (_error != null && _usesLinuxAuthorization) {
       await _releaseRemotePermissions();
@@ -745,6 +761,10 @@ class HostSessionController extends ChangeNotifier {
   void disconnect() => _end();
 
   bool isControlledByDevice(String deviceId) {
+    if (deviceId.startsWith('lan:')) {
+      final link = _attempt?.lan;
+      return link != null && 'lan:${link.fingerprint}' == deviceId && !link.closed;
+    }
     final target = DeviceIdentity.normalizeDeviceId(deviceId);
     if (target.isEmpty) return false;
     final attempt = _attempt;
@@ -756,19 +776,50 @@ class HostSessionController extends ChangeNotifier {
   }
 
   bool isControllingDevice(String deviceId) =>
-      _controllerTargetId == DeviceIdentity.normalizeDeviceId(deviceId);
+      _controllerTargetId == (deviceId.startsWith('lan:') ? deviceId : DeviceIdentity.normalizeDeviceId(deviceId));
 
   VoidCallback? reserveControllerSession(String targetDeviceId) {
     if (_controllerTargetId != null || isControlledByDevice(targetDeviceId)) {
       return null;
     }
-    _controllerTargetId = DeviceIdentity.normalizeDeviceId(targetDeviceId);
+    _controllerTargetId = targetDeviceId.startsWith('lan:') ? targetDeviceId : DeviceIdentity.normalizeDeviceId(targetDeviceId);
     return () {
       _controllerTargetId = null;
     };
   }
 
+  Timer? _lockGrace;
+  (String, String?)? _recoveringPeer;
+
+  (String, String?) _owner(_HostAttempt attempt) => (
+    attempt.lan?.fingerprint ?? attempt.request.clientId,
+    attempt.request.controllerUserId,
+  );
+
+  void _finishLockGrace({bool restored = false}) {
+    if (_lockGrace == null) return;
+    _lockGrace!.cancel();
+    _lockGrace = null;
+    _recoveringPeer = null;
+    if (!restored && !_engine.requestScreenLock()) {
+      _error = appStrings.screenLockFailed;
+      if (!_disposed) _changed();
+    }
+  }
+
+  void _lockAfterSession(_HostAttempt attempt) {
+    if (!Platform.isMacOS || !_settings().hostLockScreenAfterSession) return;
+    if (attempt.interrupted && _enabled && !_disposed) {
+      _finishLockGrace();
+      _recoveringPeer = _owner(attempt);
+      _lockGrace = Timer(const Duration(seconds: 15), () => _finishLockGrace());
+    } else if (!_engine.requestScreenLock()) {
+      _error = appStrings.screenLockFailed;
+    }
+  }
+
   void _end() {
+    _finishLockGrace();
     if (_replacement case final pending?) _cancelAttempt(pending);
     if (_attempt case final owner?) _cancelAttempt(owner);
   }
@@ -810,7 +861,11 @@ class HostSessionController extends ChangeNotifier {
     attempt.standaloneFiles?.close();
     final transport = attempt.transport;
     if (transport != null) _engine.cancelHostTransport(transport);
-    if (notifyPeer) _signalEnd(attempt.request);
+    if (attempt.lan != null) {
+      attempt.lan!.close();
+    } else if (notifyPeer) {
+      _signalEnd(attempt.request);
+    }
   }
 
   void _signalEnd(
@@ -919,6 +974,14 @@ class HostSessionController extends ChangeNotifier {
     Timer? retry;
     StreamSubscription<RelayFallbackEvent>? relaySub;
     Future<bool>? audioSetup;
+    Future<(int, String)?>? pendingVideo;
+    void discardProbe(Future<(int, String)?> probe) {
+      probe.then((result) {
+        if (result != null) {
+          _engine.destroyTransport(Pointer<Void>.fromAddress(result.$1));
+        }
+      }).ignore();
+    }
     var authenticated = false;
     var tunnelReady = false;
     String? endReason;
@@ -987,8 +1050,8 @@ class HostSessionController extends ChangeNotifier {
           _enabled = false;
           refreshHostAccess();
           _error = _authorization == _HostAuthorization.x11
-              ? '远程控制暂不可用，请重新检查。'
-              : '受控权限已失效，请点击「授权远程连接」。';
+              ? appStrings.remoteAccessUnavailableCheckAgain
+              : appStrings.hostPermissionsExpired;
           if (_usesLinuxAuthorization) unawaited(_releaseRemotePermissions());
           return _reject(
             request,
@@ -1058,6 +1121,27 @@ class HostSessionController extends ChangeNotifier {
       })) {
         return;
       }
+      _engine.setNatPunchConservative(settings.conservativeNatPunch);
+      final (stunHost, stunPort) = _signaling.stunEndpoint(
+        relayOnly: relayOnly,
+        portOverride: settings.stunPortOverride,
+      );
+      final effectiveStunHost =
+          (!relayOnly &&
+              settings.stunPortOverride <= 0 &&
+              request.stunHost.isNotEmpty)
+          ? request.stunHost
+          : stunHost;
+      final effectiveStunPort =
+          (!relayOnly &&
+              settings.stunPortOverride <= 0 &&
+              request.stunPort > 0)
+          ? request.stunPort
+          : stunPort;
+      if (request.sameAccountVerified && !fileOnly && !relayOnly) {
+        pendingVideo = _createTransportFn(effectiveStunHost, effectiveStunPort, settings.enableIpv6Direct);
+        pendingVideo.ignore();
+      }
       final proof = await auth;
       if (!attempt.active || proof == null) return;
       if (fileOnly && !filesAllowed()) {
@@ -1082,6 +1166,7 @@ class HostSessionController extends ChangeNotifier {
         if (!_enabled || isControllingDevice(request.clientId)) {
           return _reject(request, 'HOST_BUSY', 'Mac host is busy');
         }
+        previous.interrupted = _owner(previous) == _owner(attempt);
         _cancelAttempt(previous);
         final released = await attempt.race(
           previous.released.future,
@@ -1096,45 +1181,23 @@ class HostSessionController extends ChangeNotifier {
         _error = null;
         _changed();
       }
-      _engine.setNatPunchConservative(settings.conservativeNatPunch);
-      final (stunHost, stunPort) = _signaling.stunEndpoint(
-        relayOnly: relayOnly,
-        portOverride: settings.stunPortOverride,
-      );
-      final effectiveStunHost =
-          (!relayOnly &&
-              settings.stunPortOverride <= 0 &&
-              request.stunHost.isNotEmpty)
-          ? request.stunHost
-          : stunHost;
-      final effectiveStunPort =
-          (!relayOnly &&
-              settings.stunPortOverride <= 0 &&
-              request.stunPort > 0)
-          ? request.stunPort
-          : stunPort;
       Future<(int, String)?> claimHostTransport() async {
-        final probe = _createTransportFn(effectiveStunHost, effectiveStunPort);
+        final probe = pendingVideo ?? _createTransportFn(effectiveStunHost, effectiveStunPort, settings.enableIpv6Direct);
+        pendingVideo = null;
         try {
           final res = relayOnly
               ? await probe
               : await probe.timeout(const Duration(milliseconds: 3500));
           if (res != null) return res;
         } on TimeoutException {
-          unawaited(
-            probe.then((late) {
-              if (late != null) {
-                _engine.destroyTransport(Pointer<Void>.fromAddress(late.$1));
-              }
-            }),
-          );
+          discardProbe(probe);
         }
         if (!attempt.active) return null;
         if (!relayOnly) {
-          final local = await _createLocalTransportFn();
+          final local = await _createLocalTransportFn(settings.enableIpv6Direct);
           if (local != null) return local;
         }
-        return _createTransportFn(null, 0);
+        return _createTransportFn(null, 0, settings.enableIpv6Direct);
       }
 
       final created = await claimHostTransport();
@@ -1160,13 +1223,14 @@ class HostSessionController extends ChangeNotifier {
       final captureAudio = !fileOnly &&
           settings.hostCaptureAudio &&
           await _platform.supportsHostAudio();
-      if (captureAudio && attempt.active) {
+      if (captureAudio && !request.audioMuxOnly && attempt.active) {
         final audioKey = _engine.deriveAudioKey(material.aesKey32);
         if (audioKey != null) {
           try {
             final audio = await _createTransportFn(
               effectiveStunHost,
               effectiveStunPort,
+              settings.enableIpv6Direct,
             );
             if (audio != null) {
               final pointer = Pointer<Void>.fromAddress(audio.$1);
@@ -1376,6 +1440,7 @@ class HostSessionController extends ChangeNotifier {
         tunnelReady = true;
         workspace.start();
         await workspace.ended;
+        if (workspace.interrupted) endReason = 'NETWORK_PATH_LOST';
         return;
       }
       final tag = material.authTag32;
@@ -1446,124 +1511,28 @@ class HostSessionController extends ChangeNotifier {
         });
       }
       if (!viewOnly) {
-        final aux = attempt.aux = AuxTransferChannel(
-          isHost: true,
-          sendRaw: (bytes) =>
-              attempt.active && _engine.sendHostAux(handle, bytes),
-          reliableUnderlyingTransport:
-              attempt.relay != null || route.kcpEnabled,
-        );
-        if (request.encrypted) {
-          attempt.portMapping = HostPortMapping(
-            aux,
-            (address, port) async {
-              final confirm = confirmPortMapping;
-              if (confirm == null || !attempt.active) return false;
-              return await confirm(request, address, port) && attempt.active;
-            },
-            approveShell: !viewOnly && (Platform.isLinux || Platform.isMacOS)
-                ? () async {
-                    final confirm = confirmShell;
-                    if (confirm == null ||
-                        !attempt.active ||
-                        !attempt.streaming ||
-                        !_settings().hostAllowInputControl) {
-                      return false;
-                    }
-                    return await confirm(request) &&
-                        attempt.active &&
-                        attempt.streaming &&
-                        _settings().hostAllowInputControl;
-                  }
-                : null,
-          );
-        }
-        aux.sendFeatureConfig(
-          sharedClipboard: settings.hostAllowClipboard,
-          fileTransfer: settings.hostAllowFileTransfer,
-          clipboardInlineLimitBytes: settings.clipboardInlineLimitBytes,
-        );
-        attempt.clipboard = SessionClipboard(
-          platform: _platform,
-          channel: aux,
-          canShare: () => attempt.active && attempt.streaming,
-          canWatch: () => shouldWatchClipboard?.call() ?? true,
-          onChanged: () {
-            if (attempt.active) _changed();
-          },
-        );
-        aux.progressStream.listen((progress) {
-          if (!attempt.active) return;
-          attempt.transfer = progress;
-          _changed();
-        });
-        var drainingAux = false;
-        void drainAux() {
-          if (!attempt.active) return;
-          drainingAux = _engine.pollHostAux(handle, aux.handleIncomingPacket);
-          if (drainingAux) Timer.run(drainAux);
-        }
-
-        attempt.auxPoll = Timer.periodic(const Duration(milliseconds: 20), (_) {
-          if (!attempt.active) return;
-          final current = _settings();
-          final old = (aux.canSendClipboard, aux.canSendFile);
-          aux.sendFeatureConfig(
-            sharedClipboard: current.hostAllowClipboard,
-            fileTransfer: current.hostAllowFileTransfer,
-            clipboardInlineLimitBytes: current.clipboardInlineLimitBytes,
-          );
-          if (!drainingAux) drainAux();
-          final reports = _engine.pollHostGamepads(handle);
-          if (reports.isNotEmpty) {
-            unawaited(_platform.setHostGamepadReports(reports));
-          }
-          if (old != (aux.canSendClipboard, aux.canSendFile)) _changed();
-        });
+        _attachHostAux(attempt, handle, reliable: attempt.relay != null || route.kcpEnabled);
       }
       final clock = Stopwatch()..start();
       var lastConfirm = -2000;
       while (attempt.active) {
         final status = _engine.hostStatus(host);
         if (status < 0) {
+          if (status == -3) {
+            attempt.interrupted = true;
+            endReason = 'NETWORK_PATH_LOST';
+          }
           if (status == -2) {
             if (_usesSystemSettings) await refreshAuthorization();
             if (Platform.isMacOS) endReason = 'HOST_CAPTURE_INIT_FAILED';
             _error = Platform.isLinux
-                ? '屏幕共享已中止，请检查授权或重新开启「允许远程控制」。'
-                : '无法共享屏幕，请检查显示器连接、屏幕录制和辅助功能权限。';
+                ? appStrings.screenSharingStopped
+                : appStrings.screenSharingFailed;
           }
           break;
         }
         if (!attempt.streaming && status == 1) {
-          attempt.streaming = true;
-          attempt.streamingSince = DateTime.now();
-          final aux = attempt.aux;
-          if (Platform.isMacOS &&
-              aux != null &&
-              request.sameAccountVerified &&
-              request.encrypted) {
-            unawaited(
-              _platform.desktopWallpaperPreview().then((bytes) {
-                if (attempt.active && attempt.streaming && bytes != null) {
-                  aux.sendDesktopWallpaper(bytes);
-                }
-              }),
-            );
-          }
-          final current = _settings();
-          attempt.lockWindow = current.hostLockWindowDuringRemote;
-          unawaited(
-            _platform.hostSessionStarted(
-              controllerName: request.clientName.trim().isEmpty
-                  ? request.clientId
-                  : request.clientName,
-              notify: current.hostNotifyOnConnect,
-              dockAttention: current.hostFlashDockOnConnect,
-              lockWindow: attempt.lockWindow,
-            ),
-          );
-          _changed();
+          _markStreaming(attempt);
         }
         if (attempt.streaming &&
             clock.elapsedMilliseconds - lastConfirm >= 2000 &&
@@ -1572,7 +1541,7 @@ class HostSessionController extends ChangeNotifier {
           lastConfirm = clock.elapsedMilliseconds;
         }
         if (!attempt.streaming && clock.elapsedMilliseconds >= 15000) {
-          _error = '屏幕采集超时。';
+          _error = appStrings.screenCaptureTimedOut;
           if (Platform.isMacOS) endReason = 'HOST_CAPTURE_INIT_FAILED';
           break;
         }
@@ -1584,7 +1553,7 @@ class HostSessionController extends ChangeNotifier {
       }
     } catch (_) {
       if (attempt.active) {
-        if (identical(_attempt, attempt)) _error = '无法建立远程控制连接。';
+        if (identical(_attempt, attempt)) _error = appStrings.couldNotConnectToTheRemoteDevice;
         if (!tunnelReady) {
           _reject(request, 'TRANSPORT_ERROR', fileOnly ? 'Cannot start file session' : 'Cannot start Mac host session');
         }
@@ -1603,6 +1572,7 @@ class HostSessionController extends ChangeNotifier {
         }
         attempt.cancelled.complete();
       }
+      if (pendingVideo != null) discardProbe(pendingVideo!);
       retry?.cancel();
       attempt.auxPoll?.cancel();
       attempt.clipboard?.dispose();
@@ -1616,11 +1586,10 @@ class HostSessionController extends ChangeNotifier {
       attempt.audioRelay?.close();
       if (host != null) await _stopHost(host.address);
       if (attempt.streaming) {
+        onDesktopEnded?.call(request.sessionId, attempt.interrupted && _enabled && !_disposed);
         await _platform.hostSessionEnded();
         attempt.lockWindow = false;
-        if (lockScreen && !_engine.requestScreenLock()) {
-          _error = '未能自动锁屏，请检查 Osmium 的辅助功能权限。';
-        }
+        if (lockScreen) _lockAfterSession(attempt);
         _changed();
       }
       await audioSetup;
@@ -1645,6 +1614,224 @@ class HostSessionController extends ChangeNotifier {
       attempt.released.complete(true);
       _changed();
     }
+  }
+
+  Future<void> acceptLan(LanChannel link, String name, String ip, int port, bool Function() authorized) async {
+    if (_disposed || !canAcceptConnection || !authorized() || isControllingDevice('lan:${link.fingerprint}')) {
+      await link.reject(LanError.busy);
+      return;
+    }
+    final settings = _settings();
+    final viewOnly = !inputEnabled || !settings.hostAllowInputControl;
+    final request = IncomingConnectEvent({
+      'sessionId': 'LAN:${LanNetwork.hex(LanNetwork.randomBytes(16))}',
+      'clientName': name,
+      'observedClientIp': ip,
+      'enableEncryption': true,
+      'viewOnlyRequested': viewOnly,
+    });
+    final attempt = _HostAttempt(request, viewOnly, lan: link);
+    _attempt = attempt;
+    _error = null;
+    _changed();
+    bool active() => !_disposed && attempt.active && _enabled && !link.closed && authorized() &&
+        (viewOnly || (inputEnabled && _settings().hostAllowInputControl));
+    Pointer<Void>? handle;
+    final setup = Timer(const Duration(seconds: 45), () => _cancelAttempt(attempt));
+    try {
+      if (settings.requireApprovalDialog) {
+        final confirm = confirmIncoming;
+        if (confirm == null ||
+            await attempt.race(confirm(request, viewOnly), const Duration(seconds: 45)) != true) {
+          if (active()) await link.reject(LanError.declined);
+          return;
+        }
+      }
+      if (!active()) return;
+      final permission = await _platform.hostPermissions(input: !viewOnly);
+      if (!active()) return;
+      if (permission != 'ready') {
+        await link.reject(LanError.unavailable);
+        await refreshAuthorization();
+        return;
+      }
+      final displayId = Platform.isMacOS && settings.hostMacDisplayUuid.isNotEmpty
+          ? await _platform.macDisplayId(settings.hostMacDisplayUuid) ?? 0 : null;
+      final audio = settings.hostCaptureAudio && await _platform.supportsHostAudio();
+      final capture = HostCaptureConfig.fromSettings(settings, macDisplayId: displayId, viewOnly: viewOnly,
+          privacyWallpaperPath: !viewOnly && settings.hostAllowPrivacyScreen && settings.hostUsePrivacyWallpaper
+              ? await _platform.privacyWallpaperPath() : null);
+      if (!active()) return;
+      final (transport, localPort) = LanMedia.create(link.localIp);
+      attempt.transport = transport;
+      _engine.setTransportHostRole(transport);
+      final offer = LanNetwork.randomBytes(34);
+      ByteData.sublistView(offer).setUint16(0, localPort);
+      Uint8List? tag;
+      try {
+        tag = LanMedia.connect(transport, link.remoteIp, port, Uint8List.sublistView(offer, 2));
+        await link.send(LanMessage.mediaOffer, offer);
+        if (!active()) return;
+        final (result, address) = await _startHost(
+            transport.address, tag, viewOnly, settings.hostCaptureCursor, audio, 4000, capture);
+        if (address != 0) handle = Pointer<Void>.fromAddress(address);
+        if (!active() || result != 1 || handle == null) return;
+      } finally {
+        offer.fillRange(0, offer.length, 0);
+        tag?.fillRange(0, 32, 0);
+      }
+      await link.expect(LanMessage.ready, seconds: 45);
+      if (!active() || _engine.hostStatus(handle) < 0) return;
+      setup.cancel();
+      if (!viewOnly) _attachHostAux(attempt, handle, reliable: false);
+      _markStreaming(attempt);
+      await link.send(LanMessage.established);
+      unawaited(link.waitForClose().then<void>(
+        (_) => _cancelAttempt(attempt),
+        onError: (Object error) {
+          if (attempt.active && error is SocketException) attempt.interrupted = true;
+          _cancelAttempt(attempt);
+        },
+      ));
+      while (active() && _engine.hostStatus(handle) >= 0) {
+        await Future<void>.delayed(const Duration(milliseconds: 200));
+      }
+      if (active() && _engine.hostStatus(handle) == -3) attempt.interrupted = true;
+    } finally {
+      setup.cancel();
+      if (attempt.active) attempt.cancelled.complete();
+      link.close();
+      attempt.auxPoll?.cancel();
+      attempt.clipboard?.dispose();
+      attempt.aux?.dispose();
+      try {
+        if (handle != null) await _stopHost(handle.address);
+        if (attempt.aux != null) await _platform.setHostGamepadReports(const []);
+        if (attempt.streaming) {
+          await _platform.hostSessionEnded();
+          _lockAfterSession(attempt);
+        }
+      } finally {
+        _engine.destroyTransport(attempt.transport);
+        if (identical(_attempt, attempt)) _attempt = null;
+        attempt.released.complete(true);
+        _changed();
+      }
+    }
+  }
+
+  void _attachHostAux(_HostAttempt attempt, Pointer<Void> handle, {required bool reliable}) {
+    final request = attempt.request;
+    final lan = attempt.lan != null;
+    final settings = _settings();
+    final aux = attempt.aux = AuxTransferChannel(
+      isHost: true,
+      clipboardOnly: lan,
+      sendRaw: (bytes) =>
+          attempt.active && _engine.sendHostAux(handle, bytes),
+      reliableUnderlyingTransport: reliable,
+    );
+    if (request.encrypted && !lan) {
+      attempt.portMapping = HostPortMapping(
+        aux,
+        (address, port) async {
+          final confirm = confirmPortMapping;
+          if (confirm == null || !attempt.active) return false;
+          return await confirm(request, address, port) && attempt.active;
+        },
+        approveShell: Platform.isLinux || Platform.isMacOS
+            ? () async {
+                final confirm = confirmShell;
+                if (confirm == null ||
+                    !attempt.active ||
+                    !attempt.streaming ||
+                    !_settings().hostAllowInputControl) {
+                  return false;
+                }
+                return await confirm(request) &&
+                    attempt.active &&
+                    attempt.streaming &&
+                    _settings().hostAllowInputControl;
+              }
+            : null,
+      );
+    }
+    aux.sendFeatureConfig(
+      sharedClipboard: settings.hostAllowClipboard,
+      fileTransfer: settings.hostAllowFileTransfer,
+      clipboardInlineLimitBytes: settings.clipboardInlineLimitBytes,
+    );
+    attempt.clipboard = SessionClipboard(
+      platform: _platform,
+      channel: aux,
+      canShare: () => attempt.active && attempt.streaming,
+      canWatch: () => shouldWatchClipboard?.call() ?? true,
+      onChanged: () {
+        if (attempt.active) _changed();
+      },
+    );
+    aux.progressStream.listen((progress) {
+      if (!attempt.active) return;
+      attempt.transfer = progress;
+      _changed();
+    });
+    var drainingAux = false;
+    void drainAux() {
+      if (!attempt.active) return;
+      drainingAux = _engine.pollHostAux(handle, aux.handleIncomingPacket);
+      if (drainingAux) Timer.run(drainAux);
+    }
+
+    attempt.auxPoll = Timer.periodic(const Duration(milliseconds: 20), (_) {
+      if (!attempt.active) return;
+      final current = _settings();
+      final old = (aux.canSendClipboard, aux.canSendFile);
+      aux.sendFeatureConfig(
+        sharedClipboard: current.hostAllowClipboard,
+        fileTransfer: current.hostAllowFileTransfer,
+        clipboardInlineLimitBytes: current.clipboardInlineLimitBytes,
+      );
+      if (!drainingAux) drainAux();
+      final reports = _engine.pollHostGamepads(handle);
+      if (reports.isNotEmpty) {
+        unawaited(_platform.setHostGamepadReports(reports));
+      }
+      if (old != (aux.canSendClipboard, aux.canSendFile)) _changed();
+    });
+  }
+
+  void _markStreaming(_HostAttempt attempt) {
+    _finishLockGrace(restored: _recoveringPeer == _owner(attempt));
+    final request = attempt.request;
+    attempt.streaming = true;
+    attempt.streamingSince = DateTime.now();
+    onDesktopStarted?.call(request);
+    final aux = attempt.aux;
+    if (Platform.isMacOS &&
+        aux != null &&
+        request.sameAccountVerified &&
+        request.encrypted) {
+      unawaited(
+        _platform.desktopWallpaperPreview().then((bytes) {
+          if (attempt.active && attempt.streaming && bytes != null) {
+            aux.sendDesktopWallpaper(bytes);
+          }
+        }),
+      );
+    }
+    final current = _settings();
+    attempt.lockWindow = current.hostLockWindowDuringRemote;
+    unawaited(
+      _platform.hostSessionStarted(
+        controllerName: request.clientName.trim().isEmpty
+            ? request.clientId
+            : request.clientName,
+        notify: current.hostNotifyOnConnect,
+        dockAttention: current.hostFlashDockOnConnect,
+        lockWindow: attempt.lockWindow,
+      ),
+    );
+    _changed();
   }
 
   Future<bool> _connectAudio(
@@ -1917,7 +2104,7 @@ class HostSessionController extends ChangeNotifier {
           : stunPort;
 
       Future<(int, String)?> claimHostTransport() async {
-        final probe = _createTransportFn(effectiveStunHost, effectiveStunPort);
+        final probe = _createTransportFn(effectiveStunHost, effectiveStunPort, settings.enableIpv6Direct);
         try {
           final res = relayOnly
               ? await probe
@@ -1934,10 +2121,10 @@ class HostSessionController extends ChangeNotifier {
         }
         if (!rt.active) return null;
         if (!relayOnly) {
-          final local = await _createLocalTransportFn();
+          final local = await _createLocalTransportFn(settings.enableIpv6Direct);
           if (local != null) return local;
         }
-        return _createTransportFn(null, 0);
+        return _createTransportFn(null, 0, settings.enableIpv6Direct);
       }
 
       final created = await claimHostTransport();
@@ -2350,7 +2537,8 @@ class _ExtendedDisplayRuntime implements _ActiveSignal {
 }
 
 class _HostAttempt implements _ActiveSignal {
-  _HostAttempt(this.request, this.viewOnly);
+  _HostAttempt(this.request, this.viewOnly, {this.lan});
+  final LanChannel? lan;
   final IncomingConnectEvent request;
   final bool viewOnly;
   final cancelled = Completer<void>();
@@ -2359,6 +2547,7 @@ class _HostAttempt implements _ActiveSignal {
   @override
   bool get active => !cancelled.isCompleted;
   bool streaming = false;
+  bool interrupted = false;
   bool lockWindow = false;
   DateTime? streamingSince;
   Pointer<Void>? transport;
@@ -2397,19 +2586,18 @@ class _HostAttempt implements _ActiveSignal {
 }
 
 // Keep isolate closures outside the controller so they copy only FFI arguments.
-Future<(int, String)?> _createTransport(String? stun, int port) =>
-    Isolate.run(() {
-      final created = OsmiumEngine().createTransport(
-        stunHost: stun,
-        stunPort: port,
-      );
-      return created == null
-          ? null
-          : (created.handle.address, created.candidatesJson);
-    });
-
-Future<(int, String)?> _createLocalTransport() => Isolate.run(() {
-  final created = OsmiumEngine().createLocalTransport();
+Future<(int, String)?> _createTransport(
+  String? stun,
+  int port,
+  bool enableIpv6Direct, {
+  bool interfaceOnly = false,
+}) => Isolate.run(() {
+  final created = OsmiumEngine().createTransport(
+    stunHost: stun,
+    stunPort: port,
+    enableIpv6Direct: enableIpv6Direct,
+    interfaceOnly: interfaceOnly,
+  );
   return created == null
       ? null
       : (created.handle.address, created.candidatesJson);
@@ -2549,12 +2737,16 @@ class _HostRelay {
       }
       opened = ws;
       if (commit == null) _ws = ws;
+      var socketBound = false;
       bool bindNative() {
+        if (socketBound) return true;
+        if (closed()) return false;
         if (!_bound &&
             !engine.enableRelay(transport: transport, sessionToken16: token)) {
           return false;
         }
         _bound = true;
+        socketBound = true;
         return true;
       }
 
@@ -2576,12 +2768,16 @@ class _HostRelay {
       var mediaAllowed = allocation == null || commit != null;
       var flow = inbound.flowControl ?? false;
       var sent = 0, acked = 0, received = 0;
+      var mediaStarted = false;
+      var hasEnded = false;
       final rxClock = Stopwatch()..start();
       var lastRxMs = rxClock.elapsedMilliseconds;
       void ended(String reason) {
+        if (hasEnded) return;
+        hasEnded = true;
         if (!ready.isCompleted) {
           ready.complete(false);
-        } else {
+        } else if (socketBound && !closed() && identical(_ws, ws)) {
           connectionLost?.call(reason);
         }
       }
@@ -2606,10 +2802,14 @@ class _HostRelay {
                 }
               }
             } catch (_) {}
-          } else if (mediaAllowed && raw is List<int>) {
-            if (!ready.isCompleted && raw.length >= 10)
+          } else if (raw is List<int>) {
+            if (!ready.isCompleted && raw.length >= 10) {
+              mediaAllowed = true;
               ready.complete(bindNative());
-            if (!_bound) return;
+            }
+            if (!mediaAllowed) return;
+            mediaStarted = true;
+            if (!socketBound) return;
             engine.pushRelayBatch(
               transport,
               raw is Uint8List ? raw : Uint8List.fromList(raw),
@@ -2642,10 +2842,15 @@ class _HostRelay {
           sent += batch.length;
         } catch (_) {}
       });
-      final paired =
-          await attempt.race(ready.future, const Duration(seconds: 12)) ??
-          false;
-      if (!paired) {
+      var paired = await attempt.race(ready.future, const Duration(seconds: 12));
+      if (paired == null && attempt.active && !closed() && identical(_ws, ws)) {
+        debugPrint('[OsmiumRelay] host peer not ready after 12s; keeping route open');
+        mediaAllowed = true;
+        paired = bindNative();
+        if (!ready.isCompleted) ready.complete(paired);
+      }
+      final routeReady = paired == true;
+      if (!routeReady) {
         if (attempt.active && !closed()) {
           debugPrint(
             '[OsmiumRelay] host peer_ready_timeout (node=${uri.scheme}://${uri.authority}${uri.path}, session=${uri.queryParameters['sessionId'] ?? ''})',
@@ -2661,17 +2866,18 @@ class _HostRelay {
             timer.cancel();
             return;
           }
-          if (mediaAllowed && rxClock.elapsedMilliseconds - lastRxMs >= 4000) {
+          final idleLimitMs = mediaStarted ? 4000 : 15000;
+          if (mediaAllowed && rxClock.elapsedMilliseconds - lastRxMs >= idleLimitMs) {
             timer.cancel();
             debugPrint(
-              '[OsmiumRelay] host silent for >= 4s; requesting replacement route',
+              '[OsmiumRelay] host silent for >= ${idleLimitMs}ms; requesting replacement route',
             );
             unawaited(ws.close());
             ended('media_timeout');
           }
         });
       }
-      return paired && !closed();
+      return routeReady && !closed();
     } catch (e) {
       if (opened != null && identical(_ws, opened)) _closeSocket();
       final sanitized = e.toString().replaceAll(

@@ -509,6 +509,7 @@ class _SessionViewState extends State<SessionView>
                   ? RepaintBoundary(
                       child: NetworkOsd(
                         stats: widget.signals.stats,
+                        readouts: widget.signals.osdStats,
                         size: settings.networkOsdSize,
                       ),
                     )
@@ -1095,7 +1096,7 @@ class _OsdHost extends StatelessWidget {
           child: show
               ? ValueListenableBuilder<SessionStatsSnapshot>(
                   key: const ValueKey('osd'),
-                  valueListenable: signals.stats,
+                  valueListenable: signals.osdStats,
                   builder: (context, stats, _) =>
                       OsdCapsule(level: level, stats: stats),
                 )
@@ -1124,6 +1125,7 @@ class _ClipboardStatus extends StatelessWidget {
           ClipboardTransferPhase.failed => l10n.clipboardTransferFailed,
           ClipboardTransferPhase.tooLarge => l10n.clipboardTooLargeToPaste,
           ClipboardTransferPhase.disabled => l10n.clipboardTransferDisabled,
+          ClipboardTransferPhase.hostDenied => l10n.clipboardHostDenied,
         };
         if (label == null) return const SizedBox.shrink();
         return IgnorePointer(

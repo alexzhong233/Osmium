@@ -7,28 +7,68 @@ import 'package:flutter/services.dart';
 import 'package:flutter_miuix/miuix.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:mobile_scanner/mobile_scanner.dart';
+import 'package:osmium_network/lan_network.dart';
 
+import 'package:osmium_mobile/core/mobile_platform.dart';
 import 'package:osmium_mobile/core/models/account_models.dart';
 import 'package:osmium_mobile/core/theme/osmium_motion.dart';
+import 'package:osmium_mobile/services/engine/harmony_platform.dart';
 import 'package:osmium_mobile/state/app_controller.dart';
+import 'package:osmium_mobile/ui/auth/login_page.dart';
 import 'package:osmium_mobile/ui/auth/qr_login_confirm_page.dart';
+import 'package:osmium_mobile/ui/shared/miuix_dialogs.dart';
 import 'package:osmium_mobile/core/i18n/osmium_l10n.dart';
 
 class QrScannerPage extends ConsumerStatefulWidget {
-  const QrScannerPage({super.key});
+  const QrScannerPage({super.key, this.lanOnly = false});
+
+  final bool lanOnly;
+
+  static Future<LanPairingCode?> scan(BuildContext context, {bool lanOnly = false}) =>
+      Navigator.of(context).push<LanPairingCode>(
+        MaterialPageRoute(builder: (_) => QrScannerPage(lanOnly: lanOnly)),
+      );
 
   @override
   ConsumerState<QrScannerPage> createState() => _QrScannerPageState();
 }
 
 class _QrScannerPageState extends ConsumerState<QrScannerPage> {
-  final MobileScannerController _controller = MobileScannerController(
+  late final MobileScannerController _controller = MobileScannerController(
     formats: const [BarcodeFormat.qrCode],
     detectionSpeed: DetectionSpeed.normal,
     autoStart: true,
   );
 
   bool _handling = false;
+  bool _scanning = false;
+
+  @override
+  void initState() {
+    super.initState();
+    if (isHarmonyOS) {
+      WidgetsBinding.instance.addPostFrameCallback((_) => _scanHarmony());
+    }
+  }
+
+  Future<void> _scanHarmony() async {
+    if (!mounted || _scanning || _handling) return;
+    _scanning = true;
+    try {
+      final raw = await HarmonyPlatform.scan();
+      if (!mounted) return;
+      if (raw == null) {
+        Navigator.of(context).pop();
+        return;
+      }
+      await _handleCodes([raw]);
+    } on PlatformException {
+      if (mounted) _showInvalidNotice(context.l10n.canTStartTheCamera);
+    } finally {
+      _scanning = false;
+    }
+  }
+
   String? _invalidNotice;
   Timer? _noticeTimer;
   double _pinchScale = 1.0;
@@ -42,7 +82,7 @@ class _QrScannerPageState extends ConsumerState<QrScannerPage> {
   @override
   void dispose() {
     _noticeTimer?.cancel();
-    _controller.dispose();
+    if (!isHarmonyOS) _controller.dispose();
     super.dispose();
   }
 
@@ -85,32 +125,63 @@ class _QrScannerPageState extends ConsumerState<QrScannerPage> {
   }
 
   Future<void> _onDetect(BarcodeCapture capture) async {
-    if (_handling || !mounted) return;
-    String? raw;
-    for (final barcode in capture.barcodes) {
-      final candidate = barcode.rawValue?.trim();
-      if (candidate != null && candidate.isNotEmpty) {
-        raw = candidate;
-        break;
-      }
-    }
-    if (raw == null) return;
+    if (capture.barcodes.isEmpty) return;
+    await _handleCodes(capture.barcodes.map((barcode) => barcode.rawValue));
+  }
 
-    final parsed = QrParsedRequest.tryParseInApp(
-      raw,
-      expectedBaseUrl: ref.read(accountServiceProvider).apiBaseUrl,
-    );
-    if (parsed == null) {
-      _showInvalidNotice(context.l10n.scanTheQrCodeShownInTheOsmiumDesktopApp);
-      return;
-    }
+  String get _hint => widget.lanOnly
+      ? context.l10n.lanScanHint
+      : context.l10n.scanTheQrCodeShownInTheOsmiumDesktopApp;
 
+  void _acceptCode() {
     _handling = true;
     OsmiumHaptics.confirm();
-    unawaited(_controller.stop());
+    if (!isHarmonyOS) unawaited(_controller.stop());
+  }
 
-    if (!mounted) return;
-    await Navigator.of(context).pushReplacement<bool, bool>(
+  Future<void> _handleCodes(Iterable<String?> values) async {
+    if (_handling || !mounted || ModalRoute.isCurrentOf(context) != true) return;
+    for (final value in values) {
+      if (value == null || value.length > 2048) continue;
+      final raw = value.trim();
+      final code = LanPairingCode.tryParse(raw);
+      if (code != null) {
+        _acceptCode();
+        Navigator.of(context).pop(code);
+        return;
+      }
+      if (widget.lanOnly) continue;
+      final baseUrl = ref.read(accountServiceProvider).apiBaseUrl;
+      QrParsedRequest? parsed;
+      try {
+        parsed = QrParsedRequest.tryParseInApp(raw, expectedBaseUrl: baseUrl);
+      } on FormatException {
+        continue;
+      } on ArgumentError {
+        continue;
+      }
+      if (parsed != null) {
+        await _openLoginCode(parsed, baseUrl);
+        return;
+      }
+    }
+    _showInvalidNotice(context.l10n.invalidQrCode);
+  }
+
+  Future<void> _openLoginCode(QrParsedRequest parsed, String baseUrl) async {
+    _acceptCode();
+    final account = ref.read(accountServiceProvider);
+    if (!account.isLoggedIn) {
+      await Navigator.of(context).push<bool>(
+        MaterialPageRoute(builder: (_) => const LoginPage()),
+      );
+      if (!mounted || ModalRoute.isCurrentOf(context) != true) return;
+      if (!account.isLoggedIn || account.apiBaseUrl != baseUrl) {
+        Navigator.of(context).pop();
+        return;
+      }
+    }
+    await Navigator.of(context).pushReplacement<bool, LanPairingCode>(
       MaterialPageRoute(
         builder: (_) => QrLoginConfirmPage(request: parsed),
       ),
@@ -119,6 +190,10 @@ class _QrScannerPageState extends ConsumerState<QrScannerPage> {
 
   void _showInvalidNotice(String message) {
     if (!mounted) return;
+    if (isHarmonyOS) {
+      showMiuixToast(context, message);
+      return;
+    }
     if (_invalidNotice != message) {
       OsmiumHaptics.selection();
       setState(() => _invalidNotice = message);
@@ -131,6 +206,18 @@ class _QrScannerPageState extends ConsumerState<QrScannerPage> {
 
   @override
   Widget build(BuildContext context) {
+    if (isHarmonyOS) {
+      return Scaffold(
+        appBar: AppBar(),
+        body: Center(
+          child: TextButton.icon(
+            onPressed: _scanHarmony,
+            icon: const Icon(Icons.qr_code_scanner_rounded),
+            label: Text(_hint),
+          ),
+        ),
+      );
+    }
     final media = MediaQuery.of(context);
     final colors = MiuixTheme.of(context).colors;
     final canAdjustCamera = !kIsWeb &&

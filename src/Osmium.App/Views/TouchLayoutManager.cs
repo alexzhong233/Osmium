@@ -11,7 +11,7 @@ using Windows.System;
 
 namespace Osmium.App.Views;
 
-internal sealed class TouchLayoutManager : IDisposable
+internal sealed partial class TouchLayoutManager : IDisposable
 {
     private enum Mode { Owned, Inbox, Market, Mine }
 
@@ -145,8 +145,12 @@ internal sealed class TouchLayoutManager : IDisposable
     }
 
     private void ShowError<T>(AccountApiResult<T> result) =>
-        _status.Text = result.Code == 4003 ? Tr("Layouts_Conflict") :
-            _account.FormatFriendlyError(result.Code, result.HttpStatusCode, result.RetryAfter);
+        _status.Text = result.Code switch
+        {
+            4003 => Tr("Layouts_Conflict"),
+            4031 => Tr("Layouts_ButtonTextRejected"),
+            _ => _account.FormatFriendlyError(result.Code, result.HttpStatusCode, result.RetryAfter)
+        };
 
     private Task SearchAsync()
     {
@@ -184,7 +188,14 @@ internal sealed class TouchLayoutManager : IDisposable
                 var summary = _mode switch
                 {
                     Mode.Market => LocalizationService.Format("Layouts_Engagement", item.Game ?? "", item.Uses, item.Shares),
-                    Mode.Mine => Tr(item.Status == "published" ? "Layouts_Published" : "Layouts_Rejected"),
+                    Mode.Mine => Tr(item.Status switch
+                    {
+                        "published" => "Layouts_Published",
+                        "pending" => "Layouts_IconPending",
+                        "icon_rejected" => "Layouts_IconUpdateRejected",
+                        "unavailable" => "Layouts_IconUnavailable",
+                        _ => "Layouts_Rejected"
+                    }),
                     _ => null
                 };
                 AddRow(panel, item.Name, summary, () => ShowSharedAsync(view, item.Id));
@@ -275,14 +286,16 @@ internal sealed class TouchLayoutManager : IDisposable
         var name = new TextBox { Text = layout.Name, MaxLength = 48, Header = Tr("Layouts_Name") };
         var (delete, confirm) = DeleteControls("Layouts_Delete", "Layouts_DeletePrompt", () => EditAsync(null, layout.Id));
         panel.Children.Add(name);
+        var readButtons = AddButtonNameEditor(panel, layout.Buttons);
         panel.Children.Add(new StackPanel
         {
             Orientation = Orientation.Horizontal,
             Spacing = 8,
             Children =
             {
-                ActionButton("Acc_SaveBtn", () => name.Text.Trim() is { Length: > 0 } title
-                    ? EditAsync(layout with { Name = title }, null) : Task.CompletedTask),
+                ActionButton("Acc_SaveBtn", () => name.Text.Trim() is { Length: > 0 } title &&
+                    readButtons() is JsonElement buttons
+                    ? EditAsync(layout with { Name = title, Buttons = buttons }, null) : Task.CompletedTask),
                 delete
             }
         });

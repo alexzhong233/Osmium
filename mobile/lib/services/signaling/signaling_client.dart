@@ -4,10 +4,13 @@ import 'dart:io';
 import 'dart:math';
 
 import 'package:osmium_mobile/core/constants/osmium_constants.dart';
+import 'package:osmium_mobile/core/mobile_platform.dart';
 import 'package:osmium_mobile/core/models/account_models.dart';
 import 'package:osmium_mobile/core/models/device_identity.dart';
 import 'package:osmium_mobile/core/i18n/osmium_l10n.dart';
+import 'package:osmium_network/relay_probe.dart';
 import 'package:osmium_network/route_ipv4.dart';
+import 'package:osmium_network/socket_timeout.dart';
 
 enum RelayWaitPhase { allocating, queued, connecting, peer, timedOut }
 
@@ -272,7 +275,8 @@ class SignalingClient {
   final _challengeCtrl = StreamController<ConnectChallengeEvent>.broadcast();
   final _authVerifiedCtrl = StreamController<String>.broadcast();
   final _bridgeReadyCtrl = StreamController<BridgeReadyEvent>.broadcast();
-  final _messageCenterChanges = StreamController<void>.broadcast();
+  final _avatarReviewChanges = StreamController<void>.broadcast();
+  final _messageCenterChanges = StreamController<Map<String, dynamic>>.broadcast();
   final _relayBitrateCtrl = StreamController<String>.broadcast();
   Stream<String> get relayBitrateStream => _relayBitrateCtrl.stream;
   bool _guestControllerPolicy = false;
@@ -311,7 +315,8 @@ class SignalingClient {
   Stream<ConnectChallengeEvent> get challengeStream => _challengeCtrl.stream;
   Stream<String> get authVerifiedStream => _authVerifiedCtrl.stream;
   Stream<BridgeReadyEvent> get bridgeReadyStream => _bridgeReadyCtrl.stream;
-  Stream<void> get messageCenterChanges => _messageCenterChanges.stream;
+  Stream<void> get avatarReviewChanges => _avatarReviewChanges.stream;
+  Stream<Map<String, dynamic>> get messageCenterChanges => _messageCenterChanges.stream;
   Stream<RelayFallbackEvent> get relayFallbackStream =>
       _relayFallbackCtrl.stream;
   Stream<ConnectRejectEvent> get rejectStream => _rejectCtrl.stream;
@@ -459,7 +464,7 @@ class SignalingClient {
         'deviceName': _deviceName,
         'allowRemote': false,
         'clientVersion': OsmiumConstants.protocolVersion,
-        'osVersion': Platform.isAndroid ? 'Android' : Platform.operatingSystem,
+        'osVersion': mobilePlatformName,
         'ltoken': _ltoken,
       });
     }
@@ -651,8 +656,10 @@ class SignalingClient {
     _setState(SignalingConnectionState.connecting);
 
     try {
-      final ws = await WebSocket.connect(_serverUrl)
-          .timeout(const Duration(seconds: 5));
+      final ws = await connectSignalingSocket(
+        _serverUrl,
+        const Duration(seconds: 5),
+      );
       if (!_running || epoch != _socketEpoch) {
         try {
           await ws.close();
@@ -677,7 +684,7 @@ class SignalingClient {
         'deviceName': _deviceName,
         'allowRemote': false,
         'clientVersion': OsmiumConstants.protocolVersion,
-        'osVersion': Platform.isAndroid ? 'Android' : Platform.operatingSystem,
+        'osVersion': mobilePlatformName,
         'ltoken': _ltoken,
       });
 
@@ -796,7 +803,11 @@ class SignalingClient {
     }
     _relayPathProbeRunning = true;
     try {
-      final results = await Future.wait(candidates.map(_measureRelayPath));
+      // Allow more time for TCP, TLS and the ping on cellular networks.
+      const timeout = Duration(milliseconds: 4000);
+      final results = await Future.wait(
+        candidates.map((candidate) => measureRelayPath(candidate, timeout)),
+      );
       if (identical(_ws, ws)) {
         sendJson({
           'type': 'relay_path_result',
@@ -807,74 +818,6 @@ class SignalingClient {
     } finally {
       _relayPathProbeRunning = false;
     }
-  }
-
-  Future<List<int>> _measureRelayPath(dynamic candidate) async {
-    final samples = [0, 0];
-    if (candidate is! Map || candidate['url'] is! String ||
-        candidate['address'] is! String) {
-      return samples;
-    }
-    final url = Uri.tryParse(candidate['url'] as String);
-    final ip = InternetAddress.tryParse(candidate['address'] as String);
-    if (url == null || url.scheme != 'https' || url.host.isEmpty ||
-        url.path != '/relay' || url.hasQuery || url.hasFragment ||
-        url.userInfo.isNotEmpty || ip == null ||
-        ip.type != InternetAddressType.IPv4) {
-      return samples;
-    }
-    final bytes = ip.rawAddress;
-    final a = bytes[0], b = bytes[1];
-    if (a == 0 || a == 10 || a == 127 || a >= 224 ||
-        a == 169 && b == 254 || a == 192 && b == 168 ||
-        a == 172 && b >= 16 && b <= 31 || a == 100 && b >= 64 && b <= 127) {
-      return samples;
-    }
-    for (var i = 0; i < samples.length; i++) {
-      // A phone on cellular needs a longer budget than a desktop: TCP + TLS +
-      // the ping round trip alone can exceed 1.5 s, and a sample of 0 makes the
-      // server treat the node as unreachable.
-      const timeout = Duration(milliseconds: 4000);
-      Socket? socket;
-      SecureSocket? secure;
-      final clock = Stopwatch()..start();
-      try {
-        socket = await Socket.connect(ip, url.port, timeout: timeout);
-        final tcpRtt = clock.elapsedMilliseconds.clamp(1, 2500).toInt();
-        socket.setOption(SocketOption.tcpNoDelay, true);
-        secure = await SecureSocket.secure(socket, host: url.host)
-            .timeout(timeout);
-        final random = Random.secure();
-        final nonce = List.generate(8, (_) => random.nextInt(256)
-            .toRadixString(16).padLeft(2, '0')).join();
-        clock.reset();
-        secure.add(ascii.encode('HEAD /relay-ping?n=$nonce HTTP/1.1\r\n'
-            'Host: ${url.authority}\r\nConnection: close\r\n\r\n'));
-        final headers = StringBuffer();
-        var size = 0;
-        await for (final chunk in secure.timeout(timeout)) {
-          size += chunk.length;
-          if (size > 2048 || clock.elapsed >= timeout) break;
-          headers.write(latin1.decode(chunk));
-          final text = headers.toString();
-          final end = text.indexOf('\r\n\r\n');
-          if (end < 0) continue;
-          final lines = text.substring(0, end).split('\r\n');
-          if (lines.first.startsWith('HTTP/1.1 404 ')) {
-            samples[i] = tcpRtt;
-          } else if (lines.first.startsWith('HTTP/1.1 204 ') &&
-              lines.skip(1).any((line) => line.toLowerCase() == 'x-osmium-pong: $nonce')) {
-            samples[i] = clock.elapsedMilliseconds.clamp(1, 2500).toInt();
-          }
-          break;
-        }
-      } catch (_) {
-      } finally {
-        secure?.destroy();
-        socket?.destroy();
-      }
-    }
-    return samples;
   }
 
   bool sendJson(Map<String, dynamic> payload) {
@@ -915,8 +858,11 @@ class SignalingClient {
         }
         break;
 
+      case 'avatar_review_changed':
+        _avatarReviewChanges.add(null);
+        break;
       case 'message_center_changed':
-        _messageCenterChanges.add(null);
+        _messageCenterChanges.add(root);
         break;
 
       case 'service_policy':
@@ -1294,6 +1240,7 @@ class SignalingClient {
       if (relayOnly) 'relayOnly': true,
       'ltoken': ltoken.isNotEmpty ? ltoken : _ltoken,
       'sameAccountConnect': sameAccountConnect,
+      'requestedProfile': const {'audioMuxOnly': true},
       'viewOnly': viewOnly,
       'candidates': const <dynamic>[],
     };
@@ -1703,6 +1650,7 @@ class SignalingClient {
     _challengeCtrl.close();
     _authVerifiedCtrl.close();
     _bridgeReadyCtrl.close();
+    _avatarReviewChanges.close();
     _messageCenterChanges.close();
     _relayFallbackCtrl.close();
     _relayQueueCtrl.close();

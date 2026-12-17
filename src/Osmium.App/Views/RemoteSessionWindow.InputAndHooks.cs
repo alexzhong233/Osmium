@@ -41,8 +41,11 @@ public sealed partial class RemoteSessionWindow : Window
 
     private void VideoInputSurface_PointerEntered(object sender, PointerRoutedEventArgs e)
     {
+        if (_draggedOsd != null) return;
+        _hoveredOsd = null;
         if (IsViewOnly) return;
         UpdateCachedVideoSurfaceBounds();
+        QueueVideoCursorRefresh();
         if (_clientHandle == IntPtr.Zero || _isCursorCaptured || _isClosed || _remoteSessionEnded ||
             _openFlyoutCount > 0) return;
         var pt = e.GetCurrentPoint(VideoInputSurface);
@@ -107,6 +110,7 @@ public sealed partial class RemoteSessionWindow : Window
 
     private void VideoInputSurface_PointerReleased(object sender, PointerRoutedEventArgs e)
     {
+        QueueVideoCursorRefresh();
         if (_isPanningView)
         {
             EndViewPan();
@@ -172,6 +176,8 @@ public sealed partial class RemoteSessionWindow : Window
 
     private void VideoInputSurface_PointerMoved(object sender, PointerRoutedEventArgs e)
     {
+        if (_activeRemoteCursor != IntPtr.Zero && !Win32CursorHelper.IsCurrentCursor(_activeRemoteCursor))
+            QueueVideoCursorRefresh();
         if (_isPanningView)
         {
             TryContinueViewPan(e.GetCurrentPoint(VideoInputSurface).Position);
@@ -205,7 +211,10 @@ public sealed partial class RemoteSessionWindow : Window
         if (!_isWindowFocused)
         {
             if (IsSessionWindowForeground(out IntPtr fg) && fg == _hwnd)
+            {
                 _isWindowFocused = true;
+                if (_mouseMode == 0) ApplyRemoteCursorShapeToSurface();
+            }
             else if (_mouseMode != 0)
                 return;
         }
@@ -326,14 +335,14 @@ public sealed partial class RemoteSessionWindow : Window
     private void RemoteSessionWindow_Activated(object sender, WindowActivatedEventArgs args)
     {
         ImmersiveWindowHelper.SyncContentBridges(this);
-        bool wasFocused = _isWindowFocused;
         _isWindowFocused = args.WindowActivationState != WindowActivationState.Deactivated &&
                            !IsWindowMinimizedOrHidden();
         if (_desktopPairPresenter is { } presenter) presenter.IsAlwaysOnTop = _isWindowFocused;
         if (!_isWindowFocused)
         {
+            FinishOsdDrag();
+            _hoveredOsd = null;
             if (_pinStage == LockPinStage.Preparing) _pinStage = LockPinStage.Done;
-            if (wasFocused) RememberClipboardOnDeactivation();
             ReleaseCursorCapture(manualPause: false);
             SyncSessionKeyboardCapture();
             ReleaseHeldRemoteInput(includeKeys: false);
@@ -715,7 +724,6 @@ public sealed partial class RemoteSessionWindow : Window
                                                ((((uint)wParam.ToInt64()) >> 16) & 0xFFFFU) != 0));
                     if (minimizingOrDeactivating)
                     {
-                        if (win._isWindowFocused) win.RememberClipboardOnDeactivation();
                         win._isWindowFocused = false;
                         win.ReleaseCursorCaptureWin32();
                         if (msg != WmActivate || !IsKeyboardWindowForeground(win._hwnd))
@@ -771,7 +779,13 @@ public sealed partial class RemoteSessionWindow : Window
                     win.ProcessSessionRawInput(lParam);
                 }
 
-                if (msg == WmSetCursor && (lParam.ToInt64() & 0xFFFF) == 1 && win.TrySetRemoteBitmapCursor())
+                if (msg == WmRefreshVideoCursor)
+                {
+                    win.TrySetVideoCursor(hwnd);
+                    return IntPtr.Zero;
+                }
+
+                if (msg == WmSetCursor && (lParam.ToInt64() & 0xFFFF) == 1 && win.TrySetVideoCursor(hwnd))
                     return new IntPtr(1);
 
                 if (win._isCursorCaptured && win._isWindowFocused && !win._remoteSessionEnded &&
@@ -803,12 +817,12 @@ public sealed partial class RemoteSessionWindow : Window
                         return res;
                     }
                 }
-                else if (win._activeRemoteBitmap != IntPtr.Zero &&
+                else if (win._activeRemoteCursor != IntPtr.Zero &&
                          msg is WmMouseMove or WmPointerUpdate or WmPointerEnter or WmMouseActivate)
                 {
                     IntPtr result = CallWindowProc(entry.PrevWndProc, hwnd, msg, wParam, lParam);
-                    if (!Win32CursorHelper.IsCurrentCursor(win._activeRemoteBitmap))
-                        win.TrySetRemoteBitmapCursor();
+                    if (!Win32CursorHelper.IsCurrentCursor(win._activeRemoteCursor))
+                        win.TrySetVideoCursor(hwnd);
                     return result;
                 }
             }
@@ -882,13 +896,18 @@ public sealed partial class RemoteSessionWindow : Window
     }
 
     private bool TrySampleCurrentCursorNorm(out float nx, out float ny)
+        => TrySampleCurrentCursorNorm(out nx, out ny, out _);
+
+    private bool TrySampleCurrentCursorNorm(out float nx, out float ny, out IntPtr hovered)
     {
         nx = 0;
         ny = 0;
-        if (_hwnd == IntPtr.Zero || _pointerInTopBar) return false;
+        hovered = IntPtr.Zero;
+        if (_hwnd == IntPtr.Zero || _pointerInTopBar || IsOsdPointerActive) return false;
         if (!GetCursorPos(out var scr)) return false;
 
-        IntPtr hoveredRoot = GetAncestor(WindowFromPoint(scr), GaRoot);
+        hovered = WindowFromPoint(scr);
+        IntPtr hoveredRoot = GetAncestor(hovered, GaRoot);
         if (hoveredRoot != _hwnd) return false;
 
         if (!ScreenToClient(_hwnd, ref scr)) return false;

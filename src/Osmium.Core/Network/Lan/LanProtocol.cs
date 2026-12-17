@@ -23,7 +23,8 @@ internal enum LanMessage : byte
     MediaOffer,
     Ready,
     Established,
-    Rejected
+    Rejected,
+    PairQr = 13
 }
 
 internal enum LanRejection : byte
@@ -33,7 +34,9 @@ internal enum LanRejection : byte
     NotPaired,
     Busy,
     Unavailable,
-    TrustListFull
+    TrustListFull,
+    PairingRateLimited = 7,
+    InvalidPairingCode = 8
 }
 
 public sealed class LanRemoteException(string resourceKey) : IOException(resourceKey)
@@ -61,20 +64,43 @@ internal sealed class LanChannel : IDisposable
     public IPEndPoint Local { get; }
     public IPEndPoint Remote { get; }
     public string PeerFingerprint { get; }
+    public bool IsMobileController => _stream.RemoteCertificate is X509Certificate2 peer &&
+        peer.GetNameInfo(X509NameType.SimpleName, false) == "Osmium Mobile LAN";
 
     public static async Task<LanChannel> ConnectAsync(IPEndPoint target, X509Certificate2 identity,
         string? expectedFingerprint, CancellationToken cancellation)
     {
         var networks = LanNetwork.GetInterfaces();
-        var network = networks.Where(item => item.Reaches(target.Address)).OrderByDescending(item => item.Mask).FirstOrDefault();
-        if (network.Address is null || networks.Any(item => item.Address.Equals(target.Address)))
+        var candidates = networks.Where(item => item.Reaches(target.Address))
+            .OrderByDescending(item => item.Mask).DistinctBy(item => (item.Index, item.Address)).ToArray();
+        if (candidates.Length == 0 || networks.Any(item => item.Address.Equals(target.Address)))
             throw new LanRemoteException("Lan_ErrorAddress");
 
+        for (int i = 0; i < candidates.Length - 1; i++)
+        {
+            using var probe = CancellationTokenSource.CreateLinkedTokenSource(cancellation);
+            probe.CancelAfter(Math.Min(1200, 3400 / candidates.Length));
+            try
+            {
+                return await ConnectOnAsync(candidates[i], target, identity, expectedFingerprint, probe.Token)
+                    .ConfigureAwait(false);
+            }
+            catch (Exception ex) when (!cancellation.IsCancellationRequested &&
+                ex is not LanRemoteException && ex is SocketException or IOException or OperationCanceledException) { }
+        }
+        return await ConnectOnAsync(candidates[^1], target, identity, expectedFingerprint, cancellation)
+            .ConfigureAwait(false);
+    }
+
+    private static async Task<LanChannel> ConnectOnAsync(LanNetwork.Interface network, IPEndPoint target,
+        X509Certificate2 identity, string? expectedFingerprint, CancellationToken cancellation)
+    {
+        cancellation.ThrowIfCancellationRequested();
         var client = new TcpClient(AddressFamily.InterNetwork) { NoDelay = true };
         SslStream? stream = null;
         try
         {
-            client.Client.Bind(new IPEndPoint(network.Address, 0));
+            network.Bind(client.Client);
             await client.ConnectAsync(target, cancellation).ConfigureAwait(false);
             stream = new SslStream(client.GetStream());
             bool pinMismatch = false;
@@ -218,6 +244,8 @@ internal sealed class LanChannel : IDisposable
                 LanRejection.NotPaired => "Lan_ErrorNotPaired",
                 LanRejection.Busy => "Lan_ErrorBusy",
                 LanRejection.TrustListFull => "Lan_ErrorTrustFull",
+                LanRejection.PairingRateLimited => "Lan_ErrorPairingRateLimited",
+                LanRejection.InvalidPairingCode => "Lan_ErrorInvalidPairingCode",
                 _ => "Lan_ErrorUnavailable"
             });
         }

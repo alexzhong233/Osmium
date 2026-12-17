@@ -135,6 +135,8 @@ public sealed class IncomingConnectEventArgs : EventArgs
         init;
     }
 
+    public bool MultiplexedAudioOnly { get; init; }
+
     public required string CandidatesJson
     {
         get;
@@ -921,7 +923,8 @@ public sealed partial class SignalingClient : IDisposable
     public event Action<ConnectAuthVerifiedEventArgs>? ConnectAuthVerified;
     public event Action<BridgeReadyEventArgs>? BridgeReady;
     public event Action<ExtendedDisplayInviteReplyEventArgs>? ExtendedDisplayInviteReplyReceived;
-    public event Action? MessageCenterChanged;
+    public event Action? AvatarReviewChanged;
+    public event Action<string?, long?, MessageReadProgress?>? MessageCenterChanged;
     public event Action<RelayFallbackEventArgs>? RelayFallbackReceived;
     public event Action<string>? RelayBitrateChanged;
     private readonly object _relaySessionLock = new();
@@ -1264,7 +1267,7 @@ public sealed partial class SignalingClient : IDisposable
             sameAccountConnect,
             viewOnly,
             relayOnly,
-            requestedProfile = fileTransferOnly ? FileWorkspaceSignaling.RequestedProfile : null,
+            requestedProfile = fileTransferOnly ? FileWorkspaceSignaling.RequestedProfile : new { audioMuxOnly = true },
             candidates = candDoc.RootElement
         });
     }
@@ -1387,7 +1390,9 @@ public sealed partial class SignalingClient : IDisposable
             hostVersion,
             candidates = candDoc.RootElement,
             audioCandidates = audioCandDoc.RootElement,
-            transportCaps = fileWorkspace ? Array.Empty<string>() : LocalTransportCaps
+            transportCaps = fileWorkspace ? Array.Empty<string>() : audioCandidatesJson == null
+                ? LocalTransportCaps.Where(cap => cap != "audio-sep-v2")
+                : LocalTransportCaps
         }, ct);
     }
 

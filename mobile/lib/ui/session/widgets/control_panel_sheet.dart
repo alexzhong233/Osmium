@@ -9,17 +9,20 @@ import 'package:flutter_miuix/miuix.dart';
 
 import 'package:osmium_mobile/core/constants/osmium_strings.dart';
 import 'package:osmium_mobile/core/i18n/osmium_l10n.dart';
+import 'package:osmium_mobile/core/mobile_platform.dart';
 import 'package:osmium_mobile/core/models/host_status.dart';
 import 'package:osmium_mobile/core/models/osmium_settings.dart';
 import 'package:osmium_mobile/core/models/stream_display_options.dart';
 import 'package:osmium_mobile/core/theme/osmium_motion.dart';
 import 'package:osmium_mobile/core/theme/osmium_theme.dart';
+import 'package:osmium_mobile/services/engine/harmony_platform.dart';
 import 'package:osmium_mobile/services/permissions/file_permission_service.dart';
 import 'package:osmium_mobile/services/session/aux_channel.dart';
 import 'package:osmium_mobile/services/session/lock_pin.dart';
 import 'package:osmium_mobile/services/session/remote_session_controller.dart';
 import 'package:osmium_mobile/ui/session/widgets/session_panel_widgets.dart';
 import 'package:osmium_mobile/ui/session/widgets/session_signals.dart';
+import 'package:osmium_mobile/ui/session/widgets/super_screen_dialog.dart';
 import 'package:osmium_mobile/ui/session/widgets/virtual_keyboard_overlay.dart';
 import 'package:osmium_mobile/ui/shared/osmium_ui_kit.dart';
 import 'package:osmium_mobile/ui/shared/miuix_dialogs.dart';
@@ -179,6 +182,42 @@ class _ControlPanelSheetState extends State<ControlPanelSheet>
     _dragSpring.animateWith(
       SpringSimulation(OsmiumMotion.sheetExit, _dragExtent, 0, velocity * 0.35),
     );
+  }
+
+  Future<void> _exportReceivedFile() async {
+    final text = context.l10n;
+    try {
+      final files = await HarmonyPlatform.receivedFiles();
+      if (!mounted) return;
+      if (files.isEmpty) {
+        widget.controller.showToast(text.noReceivedFiles);
+        return;
+      }
+      final file = await showMiuixModalDialog<File>(
+        context: context,
+        title: text.exportReceivedFile,
+        scrollContent: false,
+        contentBuilder: (dialog) => SizedBox(
+          height: MediaQuery.sizeOf(dialog).height * 0.48,
+          child: ListView.builder(
+            itemCount: files.length,
+            itemBuilder: (context, index) {
+              final file = files[index];
+              return ListTile(
+                title: Text(file.uri.pathSegments.last, maxLines: 2, overflow: TextOverflow.ellipsis),
+                trailing: const Icon(Icons.download_outlined),
+                onTap: () => Navigator.of(dialog).pop(file),
+              );
+            },
+          ),
+        ),
+      );
+      if (!mounted || file == null) return;
+      final saved = await HarmonyPlatform.exportFile(file);
+      if (mounted && saved) widget.controller.showToast(text.receivedFileSaved);
+    } catch (_) {
+      if (mounted) widget.controller.showToast(text.receivedFileExportFailed);
+    }
   }
 
   Future<void> _pickAndSendFile() async {
@@ -966,15 +1005,52 @@ class _ControlPanelSheetState extends State<ControlPanelSheet>
     ),
   );
 
+  Future<void> _configureSuperScreen() async {
+    final ctrl = widget.controller;
+    final display = ctrl.superScreen;
+    if (display == null || !ctrl.canChangeSuperScreen) return;
+    if (!display.ready || ctrl.hostStatus.requiresSecureDesktopInput) {
+      ctrl.showToast(!display.ready ? context.l10n.superScreenDriver : context.l10n.superScreenRestricted);
+      return;
+    }
+    final request = ctrl.request;
+    final mode = await showSuperScreenDialog(context, display);
+    if (!mounted || mode == null || request != ctrl.request) return;
+    ctrl.setSuperScreen(mode.width, mode.height, mode.hz);
+  }
+
   Widget _buildDisplayGroup() {
     final s = widget.settings;
     final ctrl = widget.controller;
     final displays = ctrl.hostStatus.displays;
+    final screen = ctrl.superScreen;
     final extendedDisplay = widget.onChangeExtendedDisplayResolution != null;
     final applyVideo = widget.onSettingsChanged;
 
     return SessionGroup(
       children: [
+        if (screen != null) ...[
+          _LabeledRow(
+            label: context.l10n.superScreen,
+            labelWidth: 82,
+            child: SessionGroupButton(
+              icon: Icons.desktop_windows_outlined,
+              label: ctrl.superScreenPending
+                  ? context.l10n.superScreenPending
+                  : screen.exclusive
+                      ? '${screen.width}×${screen.height} - ${screen.refreshRate} Hz'
+                      : context.l10n.superScreenStart,
+              onTap: ctrl.canChangeSuperScreen ? _configureSuperScreen : null,
+            ),
+          ),
+          if (screen.exclusive)
+            SessionGroupButton(
+              icon: Icons.close_rounded,
+              label: context.l10n.superScreenExit,
+              onTap: ctrl.canChangeSuperScreen ? () => ctrl.setSuperScreen(0, 0, 0) : null,
+            ),
+          _panelDivider(),
+        ],
         if (displays.length > 1)
           _LabeledRow(
             label: context.l10n.display2,
@@ -1038,20 +1114,22 @@ class _ControlPanelSheetState extends State<ControlPanelSheet>
               ),
             ),
         ],
-        _streamDisplayRow(
-          label: context.l10n.streamResolution,
-          options: s.streamResolutionOptions(extendedDisplay: extendedDisplay),
-          fixedLabel: streamResolutionLabel,
-          onSelect: (option) =>
-              applyVideo(widget.settings.withStreamResolution(option)),
-        ),
-        _streamDisplayRow(
-          label: context.l10n.frameRate,
-          options: s.streamFrameRateOptions(extendedDisplay: extendedDisplay),
-          fixedLabel: streamFrameRateLabel,
-          onSelect: (option) =>
-              applyVideo(widget.settings.withStreamFrameRate(option)),
-        ),
+        if (screen?.exclusive != true) ...[
+          _streamDisplayRow(
+            label: context.l10n.streamResolution,
+            options: s.streamResolutionOptions(extendedDisplay: extendedDisplay),
+            fixedLabel: streamResolutionLabel,
+            onSelect: (option) =>
+                applyVideo(widget.settings.withStreamResolution(option)),
+          ),
+          _streamDisplayRow(
+            label: context.l10n.frameRate,
+            options: s.streamFrameRateOptions(extendedDisplay: extendedDisplay),
+            fixedLabel: streamFrameRateLabel,
+            onSelect: (option) =>
+                applyVideo(widget.settings.withStreamFrameRate(option)),
+          ),
+        ],
         _panelDivider(),
         SessionToggleRow(
           label: context.l10n.autoBitrate,
@@ -1091,11 +1169,11 @@ class _ControlPanelSheetState extends State<ControlPanelSheet>
             onChanged: (v) =>
                 applyVideo(s.copyWith(desiredBitrateKbps: v.round() * 1000)),
           ),
-        if (Platform.isAndroid)
+        if (usesAndroidVideoPolicy)
           _LabeledRow(
             label: 'HDR',
             child: Text(
-              context.l10n.androidHdrToneMapping,
+              isHarmonyOS ? context.l10n.harmonySdrHint : context.l10n.androidHdrToneMapping,
               style: TextStyle(
                 fontFamily: OsmiumTheme.fontFamily,
                 fontSize: 12,
@@ -1231,6 +1309,15 @@ class _ControlPanelSheetState extends State<ControlPanelSheet>
               title: isZh ? '文件传输' : context.l10n.sendFile,
               onTap: _pickAndSendFile,
             ),
+          if (isHarmonyOS)
+            Padding(
+              padding: const EdgeInsets.only(top: 8),
+              child: _MoreActionCard(
+                icon: Icons.file_download_outlined,
+                title: context.l10n.exportReceivedFile,
+                onTap: _exportReceivedFile,
+              ),
+            ),
           ValueListenableBuilder<AuxTransferProgressEvent?>(
             valueListenable: widget.signals.transfer,
             builder: (_, progress, _) {
@@ -1245,7 +1332,7 @@ class _ControlPanelSheetState extends State<ControlPanelSheet>
 
           // Card 2: Network Status with live ms (Image 7)
           ValueListenableBuilder<SessionStatsSnapshot>(
-            valueListenable: widget.signals.stats,
+            valueListenable: widget.signals.osdStats,
             builder: (_, stats, _) => Column(
               crossAxisAlignment: CrossAxisAlignment.stretch,
               children: [
@@ -1287,7 +1374,9 @@ class _ControlPanelSheetState extends State<ControlPanelSheet>
               subtitle: ctrl.isLanVideo
                   ? context.l10n.sessionLanDirectOnlyHint
                   : ctrl.relaySwitchPending
-                      ? context.l10n.sessionRelaySwitching
+                      ? ctrl.leavingRelay
+                          ? context.l10n.sessionDirectSwitching
+                          : context.l10n.sessionRelaySwitching
                       : context.l10n.sessionUseRelayHint,
               value: ctrl.relayToggleIsOn,
               onChanged: ctrl.relaySwitchPending || ctrl.isLanVideo

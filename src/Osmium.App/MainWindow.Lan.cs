@@ -19,6 +19,7 @@ public sealed partial class MainWindow
     {
         var engine = App.Engine;
         engine.LanRemote.DevicesChanged += OnLanDevicesChanged;
+        engine.Coordinator.RemoteSessionStateChanged += OnLanDevicesChanged;
         engine.LanRemote.ApprovePairingAsync = ConfirmLanPairingOnUiAsync;
         engine.Coordinator.ConfirmLanConnectionAsync = ConfirmLanAccessOnUiAsync;
         var settings = engine.SettingsService.Settings;
@@ -48,6 +49,7 @@ public sealed partial class MainWindow
         _lanScanTimer = null;
         _lanNavigationLifetime.Cancel();
         App.Engine.LanRemote.DevicesChanged -= OnLanDevicesChanged;
+        App.Engine.Coordinator.RemoteSessionStateChanged -= OnLanDevicesChanged;
         App.Engine.LanRemote.ApprovePairingAsync = null;
         App.Engine.Coordinator.ConfirmLanConnectionAsync = null;
         _lanNavigationLifetime.Dispose();
@@ -55,13 +57,28 @@ public sealed partial class MainWindow
 
     private void OnLanDevicesChanged() => DispatcherQueue.TryEnqueue(SyncLanNavigation);
 
+    internal void ApplyLanLayout()
+    {
+        bool sidebar = App.Engine.SettingsService.Settings.ShowLanPeersInSidebar;
+        NavLanText.Text = LocalizationService.GetString(sidebar ? "Lan_Manage" : "Lan_Settings");
+        NavLanLibraryText.Text = LocalizationService.GetString("Lan_Library");
+        NavLanItem.Icon = new SymbolIcon(sidebar ? Symbol.Add : Symbol.Setting);
+        NavLanLibraryItem.Visibility = sidebar ? Visibility.Collapsed : Visibility.Visible;
+        if (sidebar && ReferenceEquals(NavView.SelectedItem, NavLanLibraryItem))
+            NavView.SelectedItem = NavLanItem;
+        SyncLanNavigation();
+    }
+
+    internal void OpenLanLibrary() => NavView.SelectedItem = NavLanLibraryItem;
+
     private void SyncLanNavigation()
     {
         if (_lanScanTimer == null) return;
         IReadOnlyList<LanPeer> peers;
         try
         {
-            peers = App.Engine.LanRemote.GetDevices();
+            peers = App.Engine.SettingsService.Settings.ShowLanPeersInSidebar
+                ? App.Engine.LanRemote.GetDevices() : [];
         }
         catch (Exception ex)
         {
@@ -72,7 +89,7 @@ public sealed partial class MainWindow
         var shown = peers.Select(peer => peer.Fingerprint).ToHashSet(StringComparer.Ordinal);
         foreach (var key in _lanNavItems.Keys.Where(key => !shown.Contains(key)).ToArray())
         {
-            if (NavView.SelectedItem == _lanNavItems[key]) NavView.SelectedItem = NavLanItem;
+            if (ReferenceEquals(NavView.SelectedItem, _lanNavItems[key])) NavView.SelectedItem = NavLanItem;
             NavView.MenuItems.Remove(_lanNavItems[key]);
             _lanNavItems.Remove(key);
         }
@@ -92,30 +109,37 @@ public sealed partial class MainWindow
                 var label = new TextBlock { TextTrimming = TextTrimming.CharacterEllipsis, TextWrapping = TextWrapping.NoWrap };
                 if (Application.Current.Resources.TryGetValue("AppGlobalFont", out var appFont) && appFont is FontFamily family)
                     label.FontFamily = family;
-                item = new NavigationViewItem { Tag = "LanDevice:" + peer.Fingerprint, Icon = icon, Content = label };
+                item = new NavigationViewItem
+                {
+                    Tag = "LanDevice:" + peer.Fingerprint,
+                    Icon = peer.IsMobile ? new FontIcon { Glyph = "\uE8EA" } : icon,
+                    Content = label
+                };
                 _lanNavItems.Add(peer.Fingerprint, item);
                 NavView.MenuItems.Add(item);
             }
 
             ((TextBlock)item.Content).Text = peer.Name;
-            item.Opacity = peer.IsOnline ? 1 : 0.55;
-            string state = LocalizationService.GetString(peer.IsPaired ? "Lan_Paired" : "Lan_Unpaired");
-            ToolTipService.SetToolTip(item, $"{peer.Name} - {state} - {peer.Address}:{peer.Port}");
+            item.Opacity = peer.IsOnline || peer.ControllerOnly ? 1 : 0.55;
+            string state = LocalizationService.GetString(peer.IsMobile ? "Lan_MobileController" :
+                peer.ControllerOnly ? "Lan_ControllerOnly" : peer.IsPaired ? "Lan_Paired" : "Lan_Unpaired");
+            string address = peer.ControllerOnly ? peer.Address : $"{peer.Address}:{peer.Port}";
+            ToolTipService.SetToolTip(item, $"{peer.Name} - {state} - {address}");
         }
     }
 
     internal void NavigateToLanPeer(LanPeer peer)
     {
         SyncLanNavigation();
-        if (_lanNavItems.TryGetValue(peer.Fingerprint, out var item) && NavView.SelectedItem != item)
+        if (_lanNavItems.TryGetValue(peer.Fingerprint, out var item) && !ReferenceEquals(NavView.SelectedItem, item))
             NavView.SelectedItem = item;
         else
             NavigateSidebarPage(item ?? NavLanItem, typeof(LanDevicesPage), peer);
     }
 
     private Task<bool> ConfirmLanPairingOnUiAsync(LanPairingPrompt pairing, CancellationToken cancellation) =>
-        ConfirmLanOnUiAsync("Lan_PairTitle", LocalizationService.Format(pairing.Incoming ? "Lan_PairIncomingFmt" :
-            "Lan_PairOutgoingFmt", pairing.PeerName, pairing.PeerAddress, pairing.Code), cancellation, pairing: true);
+        ConfirmLanOnUiAsync("Lan_PairTitle", LocalizationService.Format("Lan_PairIncomingFmt",
+            pairing.PeerName, pairing.PeerAddress, pairing.Code), cancellation, pairing: true);
 
     private Task<bool> ConfirmLanAccessOnUiAsync(string name, string address, bool viewOnly, CancellationToken cancellation) =>
         ConfirmLanOnUiAsync(viewOnly ? "Dialog_IncomingViewTitle" : "Dialog_IncomingTitle",
@@ -128,25 +152,23 @@ public sealed partial class MainWindow
         var result = new TaskCompletionSource<bool>(TaskCreationOptions.RunContinuationsAsynchronously);
         if (!DispatcherQueue.TryEnqueue(async () =>
         {
+            bool approved = false;
             try
             {
                 cancellation.ThrowIfCancellationRequested();
-                if (pairing && App.Engine.Coordinator.HasActiveHostPipeline)
-                {
-                    result.TrySetResult(false);
-                    return;
-                }
+                if (pairing && App.Engine.Coordinator.HasActiveHostPipeline) return;
                 bool accepted = await ConfirmIncomingInSeparateWindowAsync(LocalizationService.GetString(titleKey), message,
                     cancellation, pairing ? LocalizationService.GetString("Lan_MatchingCodes") : null);
-                result.TrySetResult(accepted && (!pairing || !App.Engine.Coordinator.HasActiveHostPipeline));
+                approved = accepted && !cancellation.IsCancellationRequested && (!pairing || !App.Engine.Coordinator.HasActiveHostPipeline);
             }
             catch
             {
-                result.TrySetResult(false);
+                approved = false;
             }
             finally
             {
                 Volatile.Write(ref _lanApprovalPending, 0);
+                result.TrySetResult(approved);
             }
         }))
         {

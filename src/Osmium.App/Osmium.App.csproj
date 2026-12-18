@@ -6,9 +6,9 @@
         <SupportedOSPlatformVersion>10.0.19041.0</SupportedOSPlatformVersion>
         <RootNamespace>Osmium.App</RootNamespace>
         <AssemblyName>Osmium</AssemblyName>
-        <Version>1.3.5.0</Version>
-        <AssemblyVersion>1.3.5.0</AssemblyVersion>
-        <FileVersion>1.3.5.0</FileVersion>
+        <Version>1.4.0.0</Version>
+        <AssemblyVersion>1.4.0.0</AssemblyVersion>
+        <FileVersion>1.4.0.0</FileVersion>
         <Copyright>Copyright © Osmium Development Team</Copyright>
         <DefaultLanguage>zh-CN</DefaultLanguage>
         <SatelliteResourceLanguages>zh-CN;zh-Hans;en-US</SatelliteResourceLanguages>
@@ -113,6 +113,26 @@
             <CopyToPublishDirectory>PreserveNewest</CopyToPublishDirectory>
         </Content>
     </ItemGroup>
+
+    <Target Name="BuildDeploymentCli" AfterTargets="_CreateAppHost" Condition="'$(DesignTimeBuild)' != 'true' and Exists('$(AppHostSourcePath)')">
+        <CreateAppHost AppHostSourcePath="$(AppHostSourcePath)"
+                       AppHostDestinationPath="$(IntermediateOutputPath)Osmium-cli.exe"
+                       AppBinaryName="$(AssemblyName)$(TargetExt)"
+                       IntermediateAssembly="@(IntermediateAssembly->'%(FullPath)')"
+                       WindowsGraphicalUserInterface="false"
+                       DisableCetCompat="$(_DisableCetCompat)" />
+        <Copy SourceFiles="$(IntermediateOutputPath)Osmium-cli.exe" DestinationFolder="$(TargetDir)" />
+        <ItemGroup>
+            <FileWrites Include="$(TargetDir)Osmium-cli.exe;$(IntermediateOutputPath)Osmium-cli.exe" />
+        </ItemGroup>
+    </Target>
+
+    <Target Name="PublishDeploymentCli" AfterTargets="ComputeFilesToPublish">
+        <ItemGroup>
+            <ResolvedFileToPublish Include="$(TargetDir)Osmium-cli.exe" RelativePath="Osmium-cli.exe"
+                                   CopyToPublishDirectory="PreserveNewest" />
+        </ItemGroup>
+    </Target>
 
     <Target Name="GenerateGitBuildInfo" BeforeTargets="BeforeCompile;CoreCompile">
         <Exec Command="git -C &quot;$(MSBuildProjectDirectory)\..\..&quot; rev-parse --abbrev-ref HEAD" ConsoleToMSBuild="true" IgnoreExitCode="true" StandardOutputImportance="Low" StandardErrorImportance="Low">

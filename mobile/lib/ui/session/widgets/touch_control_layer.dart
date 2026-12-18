@@ -14,6 +14,7 @@ import 'package:osmium_mobile/core/theme/osmium_motion.dart';
 import 'package:osmium_mobile/core/theme/osmium_theme.dart';
 import 'package:osmium_mobile/services/session/remote_session_controller.dart';
 import 'package:osmium_mobile/services/session/touch_input_router.dart';
+import 'package:osmium_mobile/ui/session/widgets/session_display_slide.dart';
 import 'package:osmium_mobile/ui/session/widgets/session_signals.dart';
 import 'package:osmium_mobile/ui/session/widgets/virtual_keyboard_overlay.dart'
     show KeyboardCover;
@@ -76,6 +77,7 @@ class TouchControlLayer extends StatefulWidget {
     this.displayMode = DisplayMode.fit,
     this.devicePixelRatio = 1.0,
     required this.enableHaptics,
+    this.touchRipples = true,
     required this.onUserInteraction,
     this.keyboardCover,
     this.gesturesEnabled = true,
@@ -103,11 +105,13 @@ class TouchControlLayer extends StatefulWidget {
   /// Physical pixels per logical pixel, used by [DisplayMode.original].
   final double devicePixelRatio;
   final bool enableHaptics;
+  final bool touchRipples;
   final VoidCallback onUserInteraction;
   final bool gesturesEnabled;
   final Widget Function(
     TouchInputRouter input,
     Offset Function(Offset) placeCursor,
+    ValueChanged<Offset> moveCursor,
   )?
   inputOverlayBuilder;
 
@@ -311,7 +315,7 @@ class TouchControlLayerState extends State<TouchControlLayer>
       ..addListener(_onLiftTick);
     _cursorRepaint = Listenable.merge([_cursorNorm, _loupe]);
     widget.signals.textFocus.addListener(_updateLift);
-    widget.signals.video.addListener(_updateLift);
+    widget.signals.video.addListener(_onVideoChanged);
     widget.signals.hostStatus.addListener(_handleHostDesktopChanged);
     widget.signals.revision.addListener(_checkPhysicalMouse);
     widget.keyboardCover?.addListener(_followKeyboard);
@@ -344,8 +348,8 @@ class TouchControlLayerState extends State<TouchControlLayer>
     if (widget.signals != oldWidget.signals) {
       oldWidget.signals.textFocus.removeListener(_updateLift);
       widget.signals.textFocus.addListener(_updateLift);
-      oldWidget.signals.video.removeListener(_updateLift);
-      widget.signals.video.addListener(_updateLift);
+      oldWidget.signals.video.removeListener(_onVideoChanged);
+      widget.signals.video.addListener(_onVideoChanged);
       oldWidget.signals.hostStatus.removeListener(_handleHostDesktopChanged);
       widget.signals.hostStatus.addListener(_handleHostDesktopChanged);
       oldWidget.signals.revision.removeListener(_checkPhysicalMouse);
@@ -418,7 +422,7 @@ class TouchControlLayerState extends State<TouchControlLayer>
     _rippleTicker.dispose();
     _rippleRepaint.dispose();
     widget.signals.textFocus.removeListener(_updateLift);
-    widget.signals.video.removeListener(_updateLift);
+    widget.signals.video.removeListener(_onVideoChanged);
     widget.signals.hostStatus.removeListener(_handleHostDesktopChanged);
     widget.signals.revision.removeListener(_checkPhysicalMouse);
     widget.keyboardCover?.removeListener(_followKeyboard);
@@ -431,6 +435,14 @@ class TouchControlLayerState extends State<TouchControlLayer>
   }
 
   void _followKeyboard() => _updateLift(trackKeyboard: true);
+
+  void _onVideoChanged() {
+    if (widget.controller.displaySwitch.value?.ready == false &&
+        !_lastViewport.isEmpty) {
+      _pan = _clampPan(_pan, _zoom, _lastViewport);
+    }
+    _updateLift();
+  }
 
   void _updateLift({bool trackKeyboard = false}) {
     if (!mounted) return;
@@ -519,6 +531,7 @@ class TouchControlLayerState extends State<TouchControlLayer>
   }
 
   void _addRipple(Offset pos, {bool rightClick = false}) {
+    if (!widget.touchRipples) return;
     if (!_rippleTicker.isTicking) {
       _rippleClockUs = 0;
       _rippleTicker.start();
@@ -720,6 +733,40 @@ class TouchControlLayerState extends State<TouchControlLayer>
   void _sendPointer(Offset norm) {
     _cursorNorm.value = norm;
     widget.controller.sendAbsoluteMouse(norm.dx, norm.dy);
+  }
+
+  Offset _relativeFraction = Offset.zero;
+
+  void _moveMappedCursor(Offset step, Size viewport) {
+    if (!widget.gesturesEnabled) return;
+    final rect = _computeVideoRect(viewport);
+    if (rect.isEmpty) return;
+    final host = widget.signals.hostStatus.value;
+    final width = math.max(1, host.nativeWidth);
+    final height = math.max(1, host.nativeHeight);
+    final delta = Offset(
+      step.dx * widget.sensitivity / rect.width,
+      step.dy * widget.sensitivity / rect.height,
+    );
+    final current = _cursorNorm.value;
+    final next = Offset(
+      (current.dx + delta.dx).clamp(0.0, 1.0),
+      (current.dy + delta.dy).clamp(0.0, 1.0),
+    );
+    if (widget.signals.showsControllerCursor.value &&
+        !_input.isMouseButtonHeld(_rightButton)) {
+      _relativeFraction = Offset.zero;
+      _sendPointer(next);
+    } else {
+      final raw = Offset(delta.dx * width, delta.dy * height) + _relativeFraction;
+      final pixels = Offset(raw.dx.roundToDouble(), raw.dy.roundToDouble());
+      _relativeFraction = raw - pixels;
+      _cursorNorm.value = next;
+      if (pixels != Offset.zero) {
+        widget.controller.sendRelativeMouse(pixels.dx, pixels.dy);
+      }
+    }
+    _keepCursorInView(viewport);
   }
 
   void _moveCursorBy(Offset step, Size viewport, Duration elapsed) {
@@ -1666,42 +1713,42 @@ class TouchControlLayerState extends State<TouchControlLayer>
         }
         final zoomVisible = _zoom > 1.05 && _zoomBadgeVisible;
 
-        return Stack(
-          fit: StackFit.expand,
-          children: [
-            // Full-bleed black canvas + hardware-decoded SurfaceProducer Texture
-            Container(color: Colors.black),
-
-            // Only this subtree follows the video; it repaints on its own.
-            ValueListenableBuilder<SessionVideoInfo>(
-              valueListenable: widget.signals.video,
-              builder: (context, info, _) {
-                final id = info.textureId;
-                if (id == null || id < 0) return const SizedBox.shrink();
-                final rect = _rectForPixels(viewport, info.size);
-                return Positioned.fromRect(
-                  rect: rect,
-                  child: RepaintBoundary(
-                    child: FadeTransition(
-                      opacity: widget.videoReveal,
-                      child: ScaleTransition(
-                        scale: Tween<double>(begin: 1.03, end: 1).animate(
-                          CurvedAnimation(
-                            parent: widget.videoReveal,
-                            curve: MiuixMotion.standardDecelerate,
-                          ),
+        return SessionDisplaySlide(
+          controller: widget.controller,
+          viewport: viewport,
+          onPrepare: () {
+            _cancelGestures(widget.controller);
+            _setLoupe(false);
+          },
+          video: ValueListenableBuilder<SessionVideoInfo>(
+            valueListenable: widget.signals.video,
+            builder: (context, info, _) {
+              final id = info.textureId;
+              if (id == null || id < 0) return const SizedBox.shrink();
+              final rect = _rectForPixels(viewport, info.size);
+              return Positioned.fromRect(
+                rect: rect,
+                child: RepaintBoundary(
+                  child: FadeTransition(
+                    opacity: widget.videoReveal,
+                    child: ScaleTransition(
+                      scale: Tween<double>(begin: 1.03, end: 1).animate(
+                        CurvedAnimation(
+                          parent: widget.videoReveal,
+                          curve: MiuixMotion.standardDecelerate,
                         ),
-                        child: Texture(
-                          textureId: id,
-                          filterQuality: FilterQuality.medium,
-                        ),
+                      ),
+                      child: Texture(
+                        textureId: id,
+                        filterQuality: FilterQuality.medium,
                       ),
                     ),
                   ),
-                );
-              },
-            ),
-
+                ),
+              );
+            },
+          ),
+          overlays: [
             // Gesture surface
             if (widget.gesturesEnabled)
               ValueListenableBuilder<int>(
@@ -1846,6 +1893,7 @@ class TouchControlLayerState extends State<TouchControlLayer>
             ?widget.inputOverlayBuilder?.call(
               _input,
               (position) => _placeCursor(position, viewport),
+              (delta) => _moveMappedCursor(delta, viewport),
             ),
             if (_showDock) _buildFloatingVirtualMouse(context, viewport),
           ],

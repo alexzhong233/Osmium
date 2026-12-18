@@ -35,8 +35,8 @@ jobs:
           pod --version
       - name: Build unsigned iOS app
         run: |
-          flutter pub get
-          flutter analyze --no-pub --no-fatal-infos
+          flutter pub get --enforce-lockfile
+          flutter analyze --no-pub
           flutter build ios --release --no-codesign --no-pub
       - name: Verify native engine exports
         run: |

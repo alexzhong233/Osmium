@@ -15,6 +15,8 @@ class HostDisplayDto {
     required this.name,
     required this.deviceName,
     this.displayKey,
+    this.left,
+    this.top,
   });
 
   final int index;
@@ -25,17 +27,21 @@ class HostDisplayDto {
   final String name;
   final String deviceName;
   final String? displayKey;
+  final int? left;
+  final int? top;
 
   factory HostDisplayDto.fromJson(Map<String, dynamic> json) {
     return HostDisplayDto(
       index: (json['index'] as num?)?.toInt() ?? 0,
-      width: (json['width'] as num?)?.toInt() ?? 1920,
-      height: (json['height'] as num?)?.toInt() ?? 1080,
-      refreshRate: (json['refreshRate'] as num?)?.toInt() ?? 60,
+      width: (json['width'] as num?)?.toInt() ?? 0,
+      height: (json['height'] as num?)?.toInt() ?? 0,
+      refreshRate: (json['refreshRate'] as num?)?.toInt() ?? 0,
       isPrimary: json['isPrimary'] == true,
       name: (json['name'] ?? '').toString(),
       deviceName: (json['deviceName'] ?? '').toString(),
       displayKey: json['displayKey'] as String?,
+      left: (json['left'] as num?)?.toInt(),
+      top: (json['top'] as num?)?.toInt(),
     );
   }
 }
@@ -102,6 +108,7 @@ typedef HostInputBackend = ({
 class HostSessionStatusDto {
   const HostSessionStatusDto({
     this.activeDisplayIndex = 0,
+    this.displayFirstFrameId = 0,
     this.nativeWidth = 1920,
     this.nativeHeight = 1080,
     this.streamWidth = 1920,
@@ -136,6 +143,7 @@ class HostSessionStatusDto {
   });
 
   final int activeDisplayIndex;
+  final int displayFirstFrameId;
   final int nativeWidth;
   final int nativeHeight;
   final int streamWidth;
@@ -173,18 +181,11 @@ class HostSessionStatusDto {
   final HostSessionVirtualDisplayDto? sessionVirtualDisplay;
 
   factory HostSessionStatusDto.fromJson(Map<String, dynamic> json) {
-    final rawDisplays = json['displays'];
-    final displays = <HostDisplayDto>[];
-    if (rawDisplays is List) {
-      for (final item in rawDisplays) {
-        if (item is Map<String, dynamic>) {
-          displays.add(HostDisplayDto.fromJson(item));
-        }
-      }
-    }
+    final displays = hostDisplayEntries(json).map(HostDisplayDto.fromJson).toList();
     final desktopPair = json['desktopPair'];
     return HostSessionStatusDto(
       activeDisplayIndex: (json['activeDisplayIndex'] as num?)?.toInt() ?? 0,
+      displayFirstFrameId: (json['displayFirstFrameId'] as num?)?.toInt() ?? 0,
       nativeWidth: (json['nativeWidth'] as num?)?.toInt() ?? 1920,
       nativeHeight: (json['nativeHeight'] as num?)?.toInt() ?? 1080,
       streamWidth: (json['streamWidth'] as num?)?.toInt() ?? 1920,
